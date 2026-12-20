@@ -14,6 +14,20 @@ Synth-Werte lassen sich bei laufender Wiedergabe ändern, jede Änderung ist rü
 **Nicht enthalten:** Namen/Verweise in der GUI, Kurven, Ausdrücke, Bündel und Funktionstypen
 für Nutzer, Effekte, Schlagzeug, Speichern, Export. Das Datenmodell darf diese aber nicht verbauen.
 
+## Vorgabe: Prototyp zum Ausprobieren
+
+Stufe 1 ist ein MVP, der zeigen soll, ob das Konzept trägt. Daraus folgt:
+
+- **Kern, Auswertung und Klang sorgfältig**, denn daran wird das Konzept geprüft.
+- **GUI grob und schnell.** Standard-Widgets von egui, wo immer es geht. Kein Feinschliff,
+  kein eigenes Aussehen, keine Animationen. Eigene Widgets nur Timeline-Zeile und Kachel-Editor,
+  funktional statt hübsch. Das Muster `layout / paint / interact` gilt trotzdem.
+- **GUI-Tests schlank:** je Widget ein Bedienablauf und ein Bildvergleich, mehr nicht.
+- Bleibt das Paketieren (MSI, AppImage) hängen, wird es ans Ende der Stufe geschoben.
+  Die Prüf-CI (fmt, clippy, test) steht von Anfang an.
+- Fällt beim Bauen auf, dass das Konzept an einer Stelle nicht trägt: nicht still umbauen,
+  sondern in `docs/befunde.md` notieren und melden.
+
 ## Sprache im Code
 
 Bezeichner englisch, Oberfläche deutsch. Glossar (verbindlich):
