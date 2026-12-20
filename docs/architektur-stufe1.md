@@ -54,25 +54,42 @@ Später `postcard` 1.x für die Projektdatei (nicht `bincode`). Keine DSP-Biblio
 
 ### Datenmodell (unveränderlich)
 ```rust
-struct Project { bindings: Vec<Arc<Binding>>, tracks: Vec<BindingId>, next_id: u64 }
-struct Binding { id: BindingId, name: String, expr: Arc<Expr> }
+struct Project { bindings: Vec<Arc<Binding>>, tracks: Vec<Id<Binding>>, next_id: u64 }
+struct Binding { id: Id<Binding>, name: String, expr: Arc<Expr> }
 enum Expr {
-    Source { id: NodeId, source: Source },
-    Call   { id: NodeId, func: FuncId, inputs: Vec<(InputName, Arc<Expr>)> },
-    Ref    { id: NodeId, target: BindingId },
+    Source { id: Id<SourceNode>, source: Source },
+    Call   { id: Id<CallNode>, func: FuncId, inputs: Vec<(InputName, Arc<Expr>)> },
+    Ref    { id: Id<RefNode>, target: Id<Binding> },
 }
 enum Source { Number(f64, Unit), Tiles(Tiles), Arrangement(Arrangement) }
 ```
 - Eine Kette `a | f(x: 1)` ist `Call { f, inputs: [("in", a), ("x", 1)] }`. Der Haupteingang heißt `in`.
 - Jeder Knoten, jede Kachel, jeder Eintrag hat eine stabile ID, vergeben aus `next_id`.
   IDs überleben Bearbeitung und sind Grundlage für Auswahl, Fehleranzeige, Zustandsübernahme im Klang.
+
+### IDs und Typzustände
+```rust
+struct Id<T>(u64, PhantomData<fn() -> T>);      // Id<Tile>, Id<Entry>, Id<Binding>, Id<CallNode> ...
+enum AnyId { Binding(Id<Binding>), Source(Id<SourceNode>), Call(Id<CallNode>),
+             Ref(Id<RefNode>), Tile(Id<Tile>), Entry(Id<Entry>) }
+```
+- Eine ID trägt die *Art* ihres Ziels im Typ. Befehle verlangen die genaue Art
+  (`SetTileValue { tile: Id<Tile> }`, `SetInput { call: Id<CallNode> }`).
+- `AnyId` nur dort, wo Verschiedenartiges gemeint ist: Auswahl, Diagnosen.
+- Der *Verlaufstyp* eines Knotens steht bewusst nicht in der ID: Er entsteht zur Laufzeit
+  und ändert sich beim Bearbeiten, während die ID bleibt. Dafür ist der Typprüfer da.
+- Ob eine ID noch existiert, bleibt eine Laufzeitfrage (`Option` beim Nachschlagen).
+- Typzustand Projekt: `check(&Project) -> Checked` liefert `CheckedProject` (Projekt plus
+  vollständige Typtabelle und Diagnosen). Nur `CheckedProject` lässt sich kompilieren.
+- Typzustand Plan: `compile` liefert `Plan<Unprepared>`, `prepare(sample_rate)` macht daraus
+  `Plan<Prepared>`, nur dieser hat `process`.
 - Globale Bindings `tempo` (Zahl, BPM) und `key` (Tonart) existieren in jedem Projekt.
 - Änderungen erzeugen ein neues `Project` mit geteilter Struktur (`Arc`, `Arc::make_mut`).
 
 ### Kacheln
 ```rust
 struct Tiles { root: Tile, length: Time }            // natürliche Länge, Vorgabe 1 Takt
-struct Tile  { id: TileId, weight: u32, kind: TileKind }
+struct Tile  { id: Id<Tile>, weight: u32, kind: TileKind }
 enum TileKind { Rest, Value { value: Value, strength: f32 },
                 Seq(Vec<Tile>), Alt(Vec<Tile>), Stack(Vec<Tile>) }
 ```
@@ -83,7 +100,7 @@ enum TileKind { Rest, Value { value: Value, strength: f32 },
 ### Anordnung
 ```rust
 struct Arrangement { entries: Vec<Entry> }
-struct Entry { id: EntryId, start: Time, length: Time, content: Arc<Expr> }
+struct Entry { id: Id<Entry>, start: Time, length: Time, content: Arc<Expr> }
 ```
 Inhalt läuft in lokaler Zeit ab `start`. Außerhalb der Einträge: keine Ereignisse.
 
@@ -99,7 +116,7 @@ struct InputSpec { name, content: Content, accepts: &[TimeForm], default: Option
   `in_key(in: Events<Degree>, key: Key, octave: Number) → Events<Pitch>`,
   `synth(in: Events<Pitch>, wave, cutoff: Hz, attack/decay/release: s, sustain: Anteil) → Continuous<Amplitude>`,
   `gain(in: Continuous<Amplitude>, level: dB) → Continuous<Amplitude>`.
-- `check(&Project) -> Vec<Diagnostic { node: NodeId, message }>`. Prüft Typen, fehlende Ziele, Zyklen.
+- `check(&Project) -> CheckedProject` mit `Vec<Diagnostic { target: AnyId, message }>`. Prüft Typen, fehlende Ziele, Zyklen.
   Regeln: `Const` passt überall; `Events → Continuous` durch Halten; sonst Fehler.
 - Ein Projekt mit Diagnosen bleibt gültig und bearbeitbar. Fehlerhafte Spuren schweigen.
 
@@ -111,22 +128,21 @@ struct InputSpec { name, content: Content, accepts: &[TimeForm], default: Option
 ## musika-eval
 
 ### Ereignisse (träge Abfrage)
-`query(project, expr, span) -> Vec<Event { span: Span, value: Value, strength: f32, source: TileId }>`
+`query(project, expr, span) -> Vec<Event { span: Span, value: Value, strength: f32, source: Id<Tile> }>`
 - Reine Funktion mit exakter Zeit. Implementiert für `Tiles`, `Arrangement`, `Ref`, `in_key`.
 - `in_key`: Stufe + Tonart + Oktave → Tonhöhe als Halbtonzahl (`f64`, MIDI-Zählung).
 
 ### Klang (blockweise)
 ```rust
 trait AudioNode: Send {
-    fn node_id(&self) -> NodeId;
-    fn prepare(&mut self, sample_rate: f64, max_block: usize);
+    fn node_id(&self) -> Id<CallNode>;
     fn process(&mut self, ctx: &BlockCtx, out: &mut [[f32; 2]]);
     fn adopt(&mut self, old: &mut dyn AudioNode);   // Zustand vom Vorgänger gleicher ID übernehmen
 }
 struct BlockCtx { sample_pos: u64, sample_rate: f64, tempo_bpm: f64 }
 ```
-- `compile(&Project) -> Plan`: baut je fehlerfreier Spur einen Baum aus `AudioNode`, summiert die Spuren.
-- Stereo von Anfang an. Alle Werte in physikalischen Einheiten; die Abtastrate kommt nur über `prepare`.
+- `compile(&CheckedProject) -> Plan<Unprepared>`: baut je fehlerfreier Spur einen Baum aus `AudioNode`, summiert die Spuren.
+- Stereo von Anfang an. Alle Werte in physikalischen Einheiten; die Abtastrate kommt nur über `Plan::prepare`.
 - Stetige Eingänge kommen als `Param::Const(f32)` oder als Puffer mit einem Wert je Abtastwert.
 - `synth`: fragt je Block die Ereignisse seiner Spanne ab und startet Stimmen abtastgenau.
   Fester Stimmenvorrat (32), keine Speicheranforderung im `process`.
@@ -139,7 +155,7 @@ struct BlockCtx { sample_pos: u64, sample_rate: f64, tempo_bpm: f64 }
 - Ein Ausgabestrom über `cpal`. Der Callback ruft nur `plan.process`.
 - Im Echtzeit-Thread: keine Speicheranforderung, keine Sperren, keine Systemaufrufe.
 - **Plan-Tausch:** GUI-Thread baut den neuen `Plan` und schickt ihn über einen `rtrb`-Ring.
-  Der Audio-Thread tauscht an der Blockgrenze, ruft `adopt` je Knoten gleicher `NodeId`
+  Der Audio-Thread tauscht an der Blockgrenze, ruft `adopt` je Knoten gleicher ID
   und schickt den alten Plan über einen zweiten Ring zum Freigeben zurück.
 - **Transport:** Befehle (Start, Stopp, Sprung, Schleife) über denselben Ring; Abspielposition als Atomic zur GUI.
 - Tempo ist in Stufe 1 fest, steckt aber hinter einer Schnittstelle Takte ↔ Sekunden.
