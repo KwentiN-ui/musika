@@ -2,7 +2,7 @@
 //! Eine Stimme je Ereignis, fester Vorrat, keine Speicheranforderung im `process`.
 use crate::consts::number_input;
 use crate::plan::{AudioNode, BlockCtx};
-use crate::query::{query_into, Event};
+use crate::query::{query_bounded, Event};
 use musika_core::{CallNode, Expr, Id, Project, Value, Wave};
 use std::any::Any;
 use std::f64::consts::PI;
@@ -55,6 +55,8 @@ struct Voice {
     ic1: f32,
     ic2: f32,
     rel_step: f32,
+    /// In diesem Block gestartet (nicht stehlbar).
+    fresh: bool,
 }
 
 const IDLE: Voice = Voice {
@@ -68,6 +70,7 @@ const IDLE: Voice = Voice {
     ic1: 0.0,
     ic2: 0.0,
     rel_step: 0.0,
+    fresh: false,
 };
 
 pub struct SynthNode {
@@ -78,6 +81,8 @@ pub struct SynthNode {
     voices: Vec<Voice>,
     ev_buf: Vec<Event>,
     sample_rate: f64,
+    /// Filterfaktor `g` am Ende des letzten Blocks (für weiches Nachführen der Grenzfrequenz).
+    g_prev: Option<f64>,
 }
 
 impl SynthNode {
@@ -90,6 +95,7 @@ impl SynthNode {
             voices: vec![IDLE; VOICES],
             ev_buf: Vec::with_capacity(EVENT_CAP),
             sample_rate: 48000.0,
+            g_prev: None,
         }
     }
 }
@@ -135,22 +141,28 @@ impl AudioNode for SynthNode {
 
         // Neue Ereignisse dieses Blocks -> Stimmen mit Versatz
         self.ev_buf.clear();
-        query_into(&self.project, &self.events, ctx.span, &mut self.ev_buf);
+        query_bounded(&self.project, &self.events, ctx.span, &mut self.ev_buf);
         for ev in &self.ev_buf {
             let Value::Pitch(pitch) = ev.value else { continue };
             let onset = bars_f64(ev.span.start - ctx.span.start) * spb;
-            let delay = (onset.ceil().max(0.0) as u32).min(out.len().saturating_sub(1) as u32);
+            // Gleich `out.len()` heißt: erster Abtastwert des nächsten Blocks.
+            let delay = (onset.ceil().max(0.0) as u32).min(out.len() as u32);
             let gate = (bars_f64(ev.span.end - ev.span.start) * spb).round().max(1.0) as i64;
             let freq = 440.0 * 2f64.powf((pitch - 69.0) / 12.0);
-            let slot = self
-                .voices
-                .iter()
-                .position(|v| v.stage == Stage::Off)
-                .or_else(|| {
-                    // Stehlen: leiseste Stimme
-                    self.voices.iter().enumerate().min_by(|a, b| a.1.level.total_cmp(&b.1.level)).map(|(i, _)| i)
-                })
-                .unwrap_or(0);
+            // Freie Stimme, sonst stehlen: erst ausklingende, dann die leiseste; nie eine frisch gestartete.
+            let slot = self.voices.iter().position(|v| v.stage == Stage::Off).or_else(|| {
+                self.voices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| !v.fresh)
+                    .min_by(|a, b| {
+                        let key = |v: &Voice| (v.stage != Stage::Release, v.level);
+                        let (ka, kb) = (key(a.1), key(b.1));
+                        ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+                    })
+                    .map(|(i, _)| i)
+            });
+            let Some(slot) = slot else { continue };
             self.voices[slot] = Voice {
                 stage: Stage::Attack,
                 delay,
@@ -162,23 +174,30 @@ impl AudioNode for SynthNode {
                 ic1: 0.0,
                 ic2: 0.0,
                 rel_step: 0.0,
+                fresh: true,
             };
         }
 
+        // (Stimmen bleiben bis Blockende `fresh`)
         // Filterkoeffizienten (einmal je Block, gelten für alle Stimmen)
         let fc = pr.cutoff.clamp(20.0, sr * 0.45);
-        let g = (PI * fc / sr).tan();
+        let g1 = (PI * fc / sr).tan();
+        let g0 = self.g_prev.unwrap_or(g1);
+        self.g_prev = Some(g1);
         let k = std::f64::consts::SQRT_2;
-        let a1 = (1.0 / (1.0 + g * (g + k))) as f32;
-        let a2 = g as f32 * a1;
-        let a3 = g as f32 * a2;
+        let n_out = out.len().max(1) as f64;
 
         let att_inc = if pr.attack > 0.0 { (1.0 / (pr.attack * sr)) as f32 } else { 1.0 };
         let dec_dec = if pr.decay > 0.0 { ((1.0 - pr.sustain) / (pr.decay * sr)) as f32 } else { 1.0 };
         let sus = pr.sustain as f32;
 
         for v in self.voices.iter_mut().filter(|v| v.stage != Stage::Off) {
-            for o in out.iter_mut().skip(v.delay as usize) {
+            for (idx, o) in out.iter_mut().enumerate().skip(v.delay as usize) {
+                // Grenzfrequenz linear über den Block nachführen (kein Zipper).
+                let g = g0 + (g1 - g0) * (idx + 1) as f64 / n_out;
+                let a1 = (1.0 / (1.0 + g * (g + k))) as f32;
+                let a2 = g as f32 * a1;
+                let a3 = g as f32 * a2;
                 // Hüllkurve
                 match v.stage {
                     Stage::Attack => {
@@ -230,11 +249,15 @@ impl AudioNode for SynthNode {
             }
             v.delay = 0;
         }
+        for v in self.voices.iter_mut() {
+            v.fresh = false;
+        }
     }
 
     fn adopt(&mut self, old: &mut dyn AudioNode) {
         if let Some(o) = old.as_any_mut().downcast_mut::<SynthNode>() {
             std::mem::swap(&mut self.voices, &mut o.voices);
+            self.g_prev = o.g_prev;
         }
     }
 

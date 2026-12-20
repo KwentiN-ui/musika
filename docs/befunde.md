@@ -27,11 +27,14 @@ Keine stillen Umbauten am Konzept; hier steht, wo es hakte oder offen blieb.
 
 ## Technik
 
-- **Ereignisabfrage ist allokationsfrei, solange der Puffer reicht** (256 Ereignisse je Block vorreserviert).
-  Wird er überschritten, wächst er im Audio-Thread (selten, aber nicht strikt echtzeitsicher). Spätere
-  Stufen sollten ein hartes Limit oder Vorberechnung im GUI-Thread wählen.
-- **Zeit als `Ratio<i64>`** reicht für Stufe 1. Bei langen Songs mit großen, teilerfremden Nennern (viele
-  Unterteilungen) ist ein Überlauf theoretisch möglich; derzeit nicht abgefangen.
+- **Ereignisabfrage im Audio-Thread ist begrenzt** (`query_bounded`: Ereignisse über die vorreservierte
+  Kapazität von 256 je Block werden verworfen statt Speicher anzulegen).
+- **Zeit als `Ratio<i64>`:** `apply` lehnt Unterteilungen ab, deren gemeinsamer Nenner 2^20 überschreitet
+  (und mehr als 64 Teile je Teilung), damit die exakte Zeit nicht überläuft.
+- **Tempowechsel im Spiel:** Der Audio-Thread rechnet die Position beim Plan-Tausch um (Taktposition bleibt).
+  Laufende Noten behalten ihre Restlänge in Abtastwerten (klingen bei Tempowechsel minimal zu lang/kurz).
+- **Offen aus dem Review:** Plan-Tausch übernimmt nur Spur-Wurzel und deren direkte Kette gleicher IDs,
+  Einfügen/Entfernen einer Karte kann Töne abbrechen.
 - **Plan-Tausch mit Zustandsübernahme über Knoten-ID funktioniert** (Test: identischer Tausch bei gehaltener
   Note ist bit-gleich zur Referenz). Parameteränderungen (Grenzfrequenz, Release) wirken sofort auch auf
   schon klingende Stimmen, Pegeländerungen werden über den Block geglättet.

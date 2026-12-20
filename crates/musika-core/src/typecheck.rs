@@ -139,8 +139,8 @@ impl Checker<'_> {
                         ok = false;
                         continue;
                     };
-                    if t.form == TimeForm::Continuous {
-                        self.err(AnyId::Entry(en.id), "Eintrag braucht Ereignisse oder feste Werte");
+                    if t.form != TimeForm::Events {
+                        self.err(AnyId::Entry(en.id), "Eintrag braucht Ereignisse");
                         ok = false;
                     } else if content.is_some_and(|c| c != t.content) {
                         self.err(AnyId::Entry(en.id), "Einträge haben verschiedene Inhalte");

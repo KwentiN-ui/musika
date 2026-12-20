@@ -24,15 +24,21 @@ pub fn query(project: &Project, expr: &Expr, span: Span) -> Vec<Event> {
 
 /// Hängt die Ereignisse an `out` an.
 pub fn query_into(project: &Project, expr: &Expr, span: Span, out: &mut Vec<Event>) {
-    q_expr(project, expr, span, out, 0)
+    q_expr(project, expr, span, out, 0, usize::MAX)
 }
 
-fn q_expr(p: &Project, e: &Expr, span: Span, out: &mut Vec<Event>, depth: u32) {
+/// Wie `query_into`, legt aber nie Speicher an: Ereignisse über `out.capacity()` hinaus
+/// werden verworfen. Für den Audio-Thread.
+pub fn query_bounded(project: &Project, expr: &Expr, span: Span, out: &mut Vec<Event>) {
+    q_expr(project, expr, span, out, 0, out.capacity())
+}
+
+fn q_expr(p: &Project, e: &Expr, span: Span, out: &mut Vec<Event>, depth: u32, limit: usize) {
     if span.is_empty() || depth > MAX_DEPTH {
         return;
     }
     match e {
-        Expr::Source { source: Source::Tiles(t), .. } => q_tiles(t, span, out),
+        Expr::Source { source: Source::Tiles(t), .. } => q_tiles(t, span, out, limit),
         Expr::Source { source: Source::Arrangement(a), .. } => {
             for en in &a.entries {
                 let end = en.start + en.length;
@@ -42,7 +48,7 @@ fn q_expr(p: &Project, e: &Expr, span: Span, out: &mut Vec<Event>, depth: u32) {
                     continue;
                 }
                 let first = out.len();
-                q_expr(p, &en.content, Span::new(lo - en.start, hi - en.start), out, depth + 1);
+                q_expr(p, &en.content, Span::new(lo - en.start, hi - en.start), out, depth + 1, limit);
                 for ev in &mut out[first..] {
                     ev.span.start += en.start;
                     ev.span.end = (ev.span.end + en.start).min(end);
@@ -51,7 +57,7 @@ fn q_expr(p: &Project, e: &Expr, span: Span, out: &mut Vec<Event>, depth: u32) {
         }
         Expr::Ref { target, .. } => {
             if let Some(b) = p.binding(*target) {
-                q_expr(p, &b.expr, span, out, depth + 1)
+                q_expr(p, &b.expr, span, out, depth + 1, limit)
             }
         }
         Expr::Call { func: FuncId::InKey, .. } => {
@@ -59,7 +65,7 @@ fn q_expr(p: &Project, e: &Expr, span: Span, out: &mut Vec<Event>, depth: u32) {
             let Some(key) = e.input("key").and_then(|k| const_key(p, k)) else { return };
             let octave = number_input(p, e, "octave").round() as i32;
             let first = out.len();
-            q_expr(p, input, span, out, depth + 1);
+            q_expr(p, input, span, out, depth + 1, limit);
             for ev in &mut out[first..] {
                 if let Value::Degree(d) = ev.value {
                     ev.value = Value::Pitch(key.pitch_of(d, octave));
@@ -70,7 +76,7 @@ fn q_expr(p: &Project, e: &Expr, span: Span, out: &mut Vec<Event>, depth: u32) {
     }
 }
 
-fn q_tiles(t: &Tiles, span: Span, out: &mut Vec<Event>) {
+fn q_tiles(t: &Tiles, span: Span, out: &mut Vec<Event>, limit: usize) {
     let len = t.length;
     let first = (span.start / len).floor().to_integer();
     let mut c = first;
@@ -79,13 +85,13 @@ fn q_tiles(t: &Tiles, span: Span, out: &mut Vec<Event>) {
         if a >= span.end {
             break;
         }
-        lay(&t.root, a, a + len, c, &span, out);
+        lay(&t.root, a, a + len, c, &span, out, limit);
         c += 1;
     }
 }
 
-fn lay(tile: &Tile, a: Time, b: Time, cycle: i64, q: &Span, out: &mut Vec<Event>) {
-    if b <= q.start || a >= q.end {
+fn lay(tile: &Tile, a: Time, b: Time, cycle: i64, q: &Span, out: &mut Vec<Event>, limit: usize) {
+    if b <= q.start || a >= q.end || out.len() >= limit {
         return;
     }
     match &tile.kind {
@@ -102,18 +108,18 @@ fn lay(tile: &Tile, a: Time, b: Time, cycle: i64, q: &Span, out: &mut Vec<Event>
                 let s = a + (b - a) * Ratio::new(acc, total);
                 acc += k.weight as i64;
                 let e = a + (b - a) * Ratio::new(acc, total);
-                lay(k, s, e, cycle, q, out);
+                lay(k, s, e, cycle, q, out, limit);
             }
         }
         TileKind::Alt(kids) => {
             if !kids.is_empty() {
                 let i = cycle.rem_euclid(kids.len() as i64) as usize;
-                lay(&kids[i], a, b, cycle, q, out);
+                lay(&kids[i], a, b, cycle, q, out, limit);
             }
         }
         TileKind::Stack(kids) => {
             for k in kids {
-                lay(k, a, b, cycle, q, out);
+                lay(k, a, b, cycle, q, out, limit);
             }
         }
     }

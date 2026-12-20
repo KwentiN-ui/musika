@@ -103,5 +103,17 @@ fn query_window_independent_of_block_split() {
         pos += chunk.len() as u64;
     }
     let maxdiff = x.iter().zip(&y).map(|(p, q)| (p[0] - q[0]).abs()).fold(0.0f32, f32::max);
-    assert!(maxdiff < 2e-4, "{maxdiff}");
+    assert!(maxdiff < 1e-5, "{maxdiff}");
+}
+
+#[test]
+fn bounded_query_never_grows() {
+    let p = Project::startup();
+    let e = &p.binding(p.tracks[0]).unwrap().expr;
+    let arr = find(e, &|x| matches!(x, Expr::Source { source: Source::Arrangement(_), .. })).unwrap();
+    let mut buf = Vec::with_capacity(4);
+    let cap = buf.capacity();
+    musika_eval::query_bounded(&p, arr, Span::new(t(0, 1), t(4, 1)), &mut buf);
+    assert_eq!(buf.len(), cap, "verwirft Überzähliges");
+    assert_eq!(buf.capacity(), cap);
 }

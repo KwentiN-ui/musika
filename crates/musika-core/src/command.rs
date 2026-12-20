@@ -93,8 +93,37 @@ pub fn apply(project: &Project, cmd: &Command) -> Result<Project, CommandError> 
     if !done {
         return Err(CommandError::NotFound("Ziel existiert nicht"));
     }
+    if p.bindings.iter().any(|b| expr_denominator(&b.expr) > MAX_DENOMINATOR) {
+        return Err(CommandError::Invalid("Zu feine Unterteilung"));
+    }
     p.next_id = next;
     Ok(p)
+}
+
+/// Obergrenze für den gemeinsamen Nenner verschachtelter Unterteilungen. Hält die exakte
+/// Zeit (`Ratio<i64>`) im Audio-Thread vor Überlauf sicher.
+pub const MAX_DENOMINATOR: u64 = 1 << 20;
+
+fn tile_denominator(t: &Tile) -> u64 {
+    match &t.kind {
+        TileKind::Seq(k) => {
+            let total: u64 = k.iter().map(|c| c.weight as u64).sum::<u64>().max(1);
+            total.saturating_mul(k.iter().map(tile_denominator).max().unwrap_or(1))
+        }
+        TileKind::Alt(k) | TileKind::Stack(k) => k.iter().map(tile_denominator).max().unwrap_or(1),
+        _ => 1,
+    }
+}
+
+fn expr_denominator(e: &Expr) -> u64 {
+    match e {
+        Expr::Source { source: Source::Tiles(t), .. } => tile_denominator(&t.root),
+        Expr::Source { source: Source::Arrangement(a), .. } => {
+            a.entries.iter().map(|x| expr_denominator(&x.content)).max().unwrap_or(1)
+        }
+        Expr::Call { inputs, .. } => inputs.iter().map(|(_, x)| expr_denominator(x)).max().unwrap_or(1),
+        _ => 1,
+    }
 }
 
 fn run(bindings: &mut [Arc<Binding>], cmd: &Command, next: &mut u64) -> Result<bool, CommandError> {
@@ -269,8 +298,8 @@ fn edit_tile(t: &mut Tile, id: Id<Tile>, cmd: &Command, fresh: &mut dyn FnMut() 
                 t.weight = *weight;
             }
             Command::SplitTile { parts, .. } => {
-                if *parts < 2 {
-                    return Err(CommandError::Invalid("Mindestens zwei Teile"));
+                if !(2..=64).contains(parts) {
+                    return Err(CommandError::Invalid("Zwei bis 64 Teile"));
                 }
                 let extra = (1..*parts).map(|_| rest(fresh)).collect();
                 wrap(t, Container::Seq, extra, fresh);
@@ -407,6 +436,24 @@ mod tests {
             CommandError::NotFound("Ziel existiert nicht")
         );
         assert!(apply(&p, &Command::SetTileWeight { tile: k[0].id, weight: 0 }).is_err());
+    }
+
+    #[test]
+    fn too_fine_subdivision_is_rejected() {
+        let mut p = Project::startup();
+        let target = tiles_of(&p)[0].id;
+        let mut err = None;
+        for _ in 0..40 {
+            match apply(&p, &Command::SplitTile { tile: target, parts: 7 }) {
+                // Das Blatt behält seine ID und wird immer weiter unterteilt.
+                Ok(q) => p = q,
+                Err(e) => {
+                    err = Some(e);
+                    break;
+                }
+            }
+        }
+        assert_eq!(err, Some(CommandError::Invalid("Zu feine Unterteilung")));
     }
 
     #[test]

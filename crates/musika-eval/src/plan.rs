@@ -46,6 +46,9 @@ impl Tempo {
     pub fn from_bpm(bpm: f64) -> Tempo {
         Tempo { centi_bpm: (bpm.clamp(20.0, 400.0) * 100.0).round() as i64 }
     }
+    pub fn centi_bpm(self) -> i64 {
+        self.centi_bpm
+    }
     pub fn bpm(self) -> f64 {
         self.centi_bpm as f64 / 100.0
     }
@@ -100,6 +103,17 @@ fn node_for(p: &Arc<Project>, e: &Expr, depth: u32) -> Option<Box<dyn AudioNode>
     }
 }
 
+/// Weicher Begrenzer: linear bis 0,6, darüber sanft gegen ±1.
+fn soft_clip(x: f32) -> f32 {
+    const T: f32 = 0.6;
+    let a = x.abs();
+    if a <= T {
+        x
+    } else {
+        x.signum() * (T + (1.0 - T) * ((a - T) / (1.0 - T)).tanh())
+    }
+}
+
 fn db_to_lin(db: f64) -> f32 {
     10f64.powf(db / 20.0) as f32
 }
@@ -151,8 +165,8 @@ impl Plan<Prepared> {
                 }
             }
             for o in chunk.iter_mut() {
-                o[0] = o[0].clamp(-1.0, 1.0);
-                o[1] = o[1].clamp(-1.0, 1.0);
+                o[0] = soft_clip(o[0]);
+                o[1] = soft_clip(o[1]);
             }
             pos += chunk.len() as u64;
         }

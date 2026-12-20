@@ -26,6 +26,7 @@ pub struct Rt {
     rx: Consumer<Msg>,
     ret: Producer<Box<Plan<Prepared>>>,
     position: Arc<AtomicU64>,
+    tempo_centi: Arc<AtomicU64>,
     scratch: Vec<[f32; 2]>,
 }
 
@@ -34,17 +35,28 @@ pub struct Control {
     tx: Producer<Msg>,
     ret: Consumer<Box<Plan<Prepared>>>,
     position: Arc<AtomicU64>,
+    /// Tempo des tatsächlich spielenden Plans (vom Audio-Thread veröffentlicht).
+    tempo_centi: Arc<AtomicU64>,
     sample_rate: u32,
-    tempo: Tempo,
 }
 
 pub fn create(sample_rate: u32) -> (Control, Rt) {
     let (tx, rx) = RingBuffer::new(64);
     let (ret_tx, ret_rx) = RingBuffer::new(64);
     let position = Arc::new(AtomicU64::new(0));
+    let tempo_centi = Arc::new(AtomicU64::new(12000));
     (
-        Control { tx, ret: ret_rx, position: position.clone(), sample_rate, tempo: Tempo::from_bpm(120.0) },
-        Rt { plan: None, playing: false, pos: 0, rx, ret: ret_tx, position, scratch: vec![[0.0; 2]; MAX_BLOCK] },
+        Control { tx, ret: ret_rx, position: position.clone(), tempo_centi: tempo_centi.clone(), sample_rate },
+        Rt {
+            plan: None,
+            playing: false,
+            pos: 0,
+            rx,
+            ret: ret_tx,
+            position,
+            tempo_centi,
+            scratch: vec![[0.0; 2]; MAX_BLOCK],
+        },
     )
 }
 
@@ -56,7 +68,6 @@ impl Control {
     /// Bereitet den Plan vor (hier, nicht im Audio-Thread) und schickt ihn.
     pub fn send_plan(&mut self, plan: Plan<Unprepared>) {
         let plan = Box::new(plan.prepare(self.sample_rate));
-        self.tempo = plan.tempo();
         self.send(Msg::SwapPlan(plan));
     }
 
@@ -87,12 +98,16 @@ impl Control {
 
     /// Abspielposition in Takten.
     pub fn position_bars(&self) -> musika_core::Time {
-        self.tempo.bars_at(self.position_samples(), self.sample_rate)
+        self.tempo().bars_at(self.position_samples(), self.sample_rate)
+    }
+
+    fn tempo(&self) -> Tempo {
+        Tempo::from_bpm(self.tempo_centi.load(Ordering::Relaxed) as f64 / 100.0)
     }
 
     /// Abtastposition für einen Zeitpunkt in Takten (nach dem aktuellen Tempo).
     pub fn samples_at(&self, bars: musika_core::Time) -> u64 {
-        let spb = self.tempo.samples_per_bar(self.sample_rate as f64);
+        let spb = self.tempo().samples_per_bar(self.sample_rate as f64);
         (*bars.numer() as f64 / *bars.denom() as f64 * spb).round().max(0.0) as u64
     }
 }
@@ -102,6 +117,12 @@ impl Rt {
         match m {
             Msg::SwapPlan(mut new) => {
                 if let Some(mut old) = self.plan.take() {
+                    // Taktposition halten, wenn sich das Tempo ändert.
+                    if old.tempo() != new.tempo() {
+                        let sr = new.sample_rate() as f64;
+                        let ratio = new.tempo().samples_per_bar(sr) / old.tempo().samples_per_bar(sr);
+                        self.pos = (self.pos as f64 * ratio).round() as u64;
+                    }
                     new.adopt(&mut old);
                     // Voll: `old` wird hier freigegeben (selten; Ring fasst 64).
                     let _ = self.ret.push(old);
@@ -150,6 +171,9 @@ impl Rt {
             }
         }
         self.position.store(self.pos, Ordering::Relaxed);
+        if let Some(p) = &self.plan {
+            self.tempo_centi.store(p.tempo().centi_bpm() as u64, Ordering::Relaxed);
+        }
     }
 }
 
@@ -163,21 +187,64 @@ impl Engine {
     pub fn start() -> Result<Engine, String> {
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or("Kein Ausgabegerät gefunden")?;
-        let supported = device.default_output_config().map_err(|e| e.to_string())?;
-        if supported.sample_format() != cpal::SampleFormat::F32 {
-            return Err(format!("Nicht unterstütztes Sampleformat: {:?}", supported.sample_format()));
-        }
-        let config = supported.config();
+        let default = device.default_output_config().map_err(|e| e.to_string())?;
+        let rate = default.sample_rate();
+        // Bevorzugt F32 bei der Standardrate, sonst das Standardformat (I16/U16 werden gewandelt).
+        let f32_cfg = device.supported_output_configs().ok().and_then(|mut it| {
+            it.find(|c| {
+                c.sample_format() == cpal::SampleFormat::F32
+                    && c.min_sample_rate() <= rate
+                    && rate <= c.max_sample_rate()
+            })
+        });
+        let (config, format) = match f32_cfg {
+            Some(c) => (c.with_sample_rate(rate).config(), cpal::SampleFormat::F32),
+            None => (default.config(), default.sample_format()),
+        };
         let channels = config.channels as usize;
         let (control, mut rt) = create(config.sample_rate);
-        let stream = device
-            .build_output_stream(
-                config,
-                move |data: &mut [f32], _| rt.render(data, channels),
-                |e| eprintln!("Audio: {e}"),
-                None,
-            )
-            .map_err(|e| e.to_string())?;
+        let err = |e| eprintln!("Audio: {e}");
+        let stream = match format {
+            cpal::SampleFormat::F32 => {
+                device.build_output_stream(config, move |d: &mut [f32], _| rt.render(d, channels), err, None)
+            }
+            cpal::SampleFormat::I16 => {
+                let mut tmp = vec![0.0f32; MAX_BLOCK * channels * 4];
+                device.build_output_stream(
+                    config,
+                    move |d: &mut [i16], _| {
+                        for chunk in d.chunks_mut(tmp.len()) {
+                            let t = &mut tmp[..chunk.len()];
+                            rt.render(t, channels);
+                            for (o, x) in chunk.iter_mut().zip(t.iter()) {
+                                *o = (x.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                            }
+                        }
+                    },
+                    err,
+                    None,
+                )
+            }
+            cpal::SampleFormat::U16 => {
+                let mut tmp = vec![0.0f32; MAX_BLOCK * channels * 4];
+                device.build_output_stream(
+                    config,
+                    move |d: &mut [u16], _| {
+                        for chunk in d.chunks_mut(tmp.len()) {
+                            let t = &mut tmp[..chunk.len()];
+                            rt.render(t, channels);
+                            for (o, x) in chunk.iter_mut().zip(t.iter()) {
+                                *o = ((x.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                            }
+                        }
+                    },
+                    err,
+                    None,
+                )
+            }
+            other => return Err(format!("Nicht unterstütztes Sampleformat: {other:?}")),
+        }
+        .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
         Ok(Engine { control, _stream: stream })
     }
@@ -274,6 +341,37 @@ mod tests {
         assert!(max_step < 0.06, "Sprung zwischen Abtastwerten: {max_step}");
         let loud = |a: usize, b: usize| out[a..b].iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!(loud(14000, 15000) < 0.75 * loud(1000, 2000), "Pegel sinkt nach dem Tausch");
+    }
+
+    #[test]
+    fn tempo_change_keeps_bar_position() {
+        let p = held_note();
+        let src = match &*p.binding(p.tempo).unwrap().expr {
+            Expr::Source { id, .. } => *id,
+            _ => panic!(),
+        };
+        let q = apply(&p, &Command::SetNumber { source: src, value: 130.0 }).unwrap();
+        let (mut ctl, mut rt) = create(48000);
+        ctl.send_plan(plan(&p));
+        ctl.play();
+        let mut buf = vec![0.0f32; 512];
+        for _ in 0..100 {
+            rt.render(&mut buf, 2);
+        }
+        let before = ctl.position_samples();
+        let bars_before = ctl.position_bars();
+        ctl.send_plan(plan(&q));
+        rt.render(&mut buf, 2);
+        let after = ctl.position_samples();
+        let bars_after = ctl.position_bars();
+        let f = |t: musika_core::Time| *t.numer() as f64 / *t.denom() as f64;
+        // Ein Block (256 Abtastwerte) ist vergangen; Takte laufen nur um diesen Block weiter.
+        let block_bars = 256.0 / Tempo::from_bpm(130.0).samples_per_bar(48000.0);
+        assert!(
+            (f(bars_after) - f(bars_before) - block_bars).abs() < 2.0 / Tempo::from_bpm(130.0).samples_per_bar(48000.0),
+            "{bars_before} -> {bars_after} ({before} -> {after})"
+        );
+        assert_eq!(ctl.position_samples(), after);
     }
 
     #[test]
