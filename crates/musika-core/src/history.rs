@@ -41,6 +41,11 @@ impl History {
         Ok(())
     }
 
+    /// Die nächste Änderung beginnt einen neuen Schritt (z. B. nach Loslassen der Maus).
+    pub fn break_coalesce(&mut self) {
+        self.last_key = None;
+    }
+
     pub fn undo(&mut self) -> bool {
         self.last_key = None;
         if self.can_undo() {
