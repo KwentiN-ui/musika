@@ -1,0 +1,43 @@
+//! Feste Werte auflösen (Zahlen und Tonarten, ggf. über Namen).
+use musika_core::{Expr, Key, Project, Source};
+
+const MAX_DEPTH: u32 = 32;
+
+pub fn const_number(p: &Project, e: &Expr) -> Option<f64> {
+    const_number_d(p, e, 0)
+}
+
+fn const_number_d(p: &Project, e: &Expr, depth: u32) -> Option<f64> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    match e {
+        Expr::Source { source: Source::Number(v, _), .. } => Some(*v),
+        Expr::Ref { target, .. } => const_number_d(p, &p.binding(*target)?.expr, depth + 1),
+        _ => None,
+    }
+}
+
+pub fn const_key(p: &Project, e: &Expr) -> Option<Key> {
+    const_key_d(p, e, 0)
+}
+
+fn const_key_d(p: &Project, e: &Expr, depth: u32) -> Option<Key> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    match e {
+        Expr::Source { source: Source::Key(k), .. } => Some(*k),
+        Expr::Ref { target, .. } => const_key_d(p, &p.binding(*target)?.expr, depth + 1),
+        _ => None,
+    }
+}
+
+/// Eingang als Zahl, sonst die Vorgabe aus der Signatur.
+pub fn number_input(p: &Project, call: &Expr, name: &str) -> f64 {
+    let Expr::Call { func, .. } = call else { return 0.0 };
+    call.input(name)
+        .and_then(|e| const_number(p, e))
+        .or_else(|| func.sig().inputs.iter().find(|s| s.name == name).and_then(|s| s.default))
+        .unwrap_or(0.0)
+}
