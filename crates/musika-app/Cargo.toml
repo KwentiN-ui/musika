@@ -17,3 +17,9 @@ egui = "0.38"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+
+[package.metadata.packager]
+product-name = "Musika"
+identifier = "de.kosmo.musika"
+formats = ["appimage", "wix"]
+out-dir = "../../dist"

@@ -1,0 +1,32 @@
+name: Paket
+# Bei Tag `v*` (oder von Hand): AppImage (Linux) und MSI (Windows) als Artefakte.
+# Ungeprüft: lokal ließ sich nur bis zum Download von AppRun kommen (Sandbox ohne Zugriff).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            format: appimage
+          - os: windows-latest
+            format: wix
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Systembibliotheken (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libfuse2
+      - run: cargo install cargo-packager --locked
+      - run: cargo build --release -p musika-app
+      - run: cargo packager --release --formats ${{ matrix.format }}
+        working-directory: crates/musika-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: musika-${{ matrix.format }}
+          path: dist/*
