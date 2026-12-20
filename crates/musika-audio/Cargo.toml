@@ -1,0 +1,7 @@
+[package]
+name = "musika-audio"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+musika-core.workspace = true

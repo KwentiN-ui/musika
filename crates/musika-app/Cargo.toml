@@ -1,0 +1,11 @@
+[package]
+name = "musika-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "musika"
+path = "src/main.rs"
+
+[dependencies]
+musika-core.workspace = true

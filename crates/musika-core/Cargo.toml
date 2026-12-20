@@ -1,0 +1,8 @@
+[package]
+name = "musika-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+num-rational.workspace = true
+serde.workspace = true
