@@ -37,14 +37,14 @@ pub enum AK {
     Bool(bool),
     Str(String),
     Name(String),
-    List(Vec<(Option<String>, A)>),
-    Bundle(Vec<(String, A)>),
+    List(Vec<(Option<(String, Pos)>, A)>),
+    Bundle(Vec<(String, Pos, A)>),
     Call(Box<A>, Vec<AArg>),
     /// `lhs | rhs`, rhs ist ein Name oder ein Aufruf
     Chain(Box<A>, Box<A>),
     Binary(Op, Box<A>, Box<A>),
     Neg(Box<A>),
-    Field(Box<A>, String),
+    Field(Box<A>, String, Pos),
     Lambda(Vec<AParam>, Box<A>),
     Block(Vec<ALet>, Box<A>),
 }

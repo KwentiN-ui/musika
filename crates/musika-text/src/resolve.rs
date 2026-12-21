@@ -4,8 +4,8 @@ use crate::error::ParseError;
 use crate::pattern::{parse_pattern, Leaf};
 use musika_core::builtins::{self, BuiltinInfo, ParamKind};
 use musika_core::{
-    Arg, BuiltinId, BuiltinParam, Def, Expr, FieldKey, Id, Let, ListItem, Lit, Local, Node, Param, ParamKey, Project,
-    Unit,
+    Arg, BuiltinId, BuiltinParam, Def, Expr, Field, FieldKey, Id, Let, ListItem, Lit, Local, Node, Param, ParamKey,
+    Project, Unit,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -39,7 +39,25 @@ enum Found {
     EventField(FieldKey),
 }
 
+/// Woran ein Name gebunden ist (Grundlage für Umbenennen und Suchen).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bind {
+    Def(Id<Def>),
+    Local(Id<Local>),
+    Field(Id<Field>),
+}
+
+/// Eine Stelle im Text, an der ein Name steht, samt Bindung.
+#[derive(Clone, Copy, Debug)]
+pub struct Occ {
+    pub file: u8,
+    pub pos: Pos,
+    pub bind: Bind,
+}
+
 pub struct Resolver {
+    occ: Vec<Occ>,
+    cur_file: u8,
     pub project: Project,
     globals: HashMap<String, Vec<Id<Def>>>,
     def_sigs: HashMap<Id<Def>, Vec<SigParam>>,
@@ -70,7 +88,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
 }
 
 /// Löst alle Definitionen einer Datei auf. Fehlerhafte Definitionen bleiben als `Invalid` erhalten.
-pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>) {
+pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>, Vec<Occ>) {
     let mut r = Resolver {
         project: Project::default(),
         globals: HashMap::new(),
@@ -80,6 +98,8 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>) {
         in_library: false,
         scopes: vec![],
         event_depth: 0,
+        occ: vec![],
+        cur_file: 0,
     };
     let mut errors = vec![];
     // Erst alle Köpfe: Namen, IDs, Signaturen
@@ -87,6 +107,8 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>) {
     for d in &defs {
         let id = r.project.fresh::<Def>();
         ids.push(id);
+        r.cur_file = d.file;
+        r.occ.push(Occ { file: d.file, pos: d.pos, bind: Bind::Def(id) });
         if d.file == 1 {
             r.library.insert(id);
         }
@@ -110,6 +132,7 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>) {
     }
     for (d, id) in defs.iter().zip(ids) {
         r.in_library = d.file == 1;
+        r.cur_file = d.file;
         let node = match r.def_body(d, id) {
             Ok(n) => n,
             Err(mut e) => {
@@ -133,7 +156,7 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>) {
             library: d.file == 1,
         }));
     }
-    (r.project, errors)
+    (r.project, errors, r.occ)
 }
 
 impl Resolver {
@@ -143,27 +166,39 @@ impl Resolver {
     }
 
     fn sig_param(&mut self, p: &AParam) -> SigParam {
-        SigParam { id: self.project.fresh::<Local>(), name: p.name.clone(), has_default: p.default.is_some() }
+        let id = self.project.fresh::<Local>();
+        self.mark(p.pos, Bind::Local(id));
+        SigParam { id, name: p.name.clone(), has_default: p.default.is_some() }
+    }
+
+    fn mark(&mut self, pos: Pos, bind: Bind) {
+        self.occ.push(Occ { file: self.cur_file, pos, bind });
+    }
+
+    fn mark_field(&mut self, pos: Pos, k: FieldKey) {
+        if let FieldKey::User(id) = k {
+            self.mark(pos, Bind::Field(id));
+        }
     }
 
     /// Feldnamen vorab einsammeln, damit die Reihenfolge der Definitionen keine Rolle spielt.
     fn prescan(&mut self, a: &A) {
         match &a.kind {
             AK::Bundle(fs) => {
-                for (n, v) in fs {
+                for (n, _, v) in fs {
                     self.known_fields.insert(n.clone());
                     self.prescan(v);
                 }
             }
             AK::List(items) => {
                 for (l, v) in items {
-                    if let Some(l) = l {
+                    if let Some((l, _)) = l {
                         self.known_fields.insert(l.clone());
                     }
                     self.prescan(v);
                 }
             }
-            AK::Field(e, n) => {
+            AK::Field(e, n, _) => {
                 self.known_fields.insert(n.clone());
                 self.prescan(e);
             }
@@ -251,24 +286,39 @@ impl Resolver {
         if self.event_depth > 0
             && (self.known_fields.contains(name) || builtins::BuiltinField::from_label(name).is_some())
         {
-            return Ok(Found::EventField(self.field(name)));
+            let k = self.field(name);
+            self.mark_field(pos, k);
+            return Ok(Found::EventField(k));
         }
         for s in self.scopes.iter().rev() {
             if let Some(l) = s.get(name) {
-                return Ok(Found::Local(l.clone()));
+                let l = l.clone();
+                self.mark(pos, Bind::Local(l.id));
+                return Ok(Found::Local(l));
             }
         }
         let (base, nth) = match name.split_once('~') {
             Some((b, k)) => (b, k.parse::<usize>().ok()),
             None => (name, None),
         };
-        if let Some(ids) = self.globals.get(base) {
+        if let Some(ids) = self.globals.get(base).cloned() {
             // Eigene Definitionen haben Vorrang vor gleichnamigen der Bibliothek.
             // (Bibliotheksdefinitionen sehen zuerst ihre eigene Bibliothek.)
             let want_library = self.in_library;
             let own: Vec<Id<Def>> = ids.iter().copied().filter(|i| self.library.contains(i) == want_library).collect();
+            // bei `name~2` zählt nur der Namensteil
+            let bpos = Pos { len: base.chars().count(), ..pos };
             if nth.is_none() && own.len() == 1 {
+                self.mark(bpos, Bind::Def(own[0]));
                 return Ok(Found::Def(own[0]));
+            }
+            let found = match (ids.len(), nth) {
+                (1, None) => Some(ids[0]),
+                (_, Some(k)) if k >= 1 && k <= ids.len() => Some(ids[k - 1]),
+                _ => None,
+            };
+            if let Some(d) = found {
+                self.mark(bpos, Bind::Def(d));
             }
             return match (ids.len(), nth) {
                 (1, None) => Ok(Found::Def(ids[0])),
@@ -344,15 +394,20 @@ impl Resolver {
             AK::List(items) => {
                 let mut out = vec![];
                 for (l, v) in items {
-                    let label = l.as_ref().map(|l| self.field(l));
+                    let label = l.as_ref().map(|(l, lp)| {
+                        let k = self.field(l);
+                        self.mark_field(*lp, k);
+                        k
+                    });
                     out.push(ListItem { label, value: self.expr(v)? });
                 }
                 Expr::List(out)
             }
             AK::Bundle(fs) => {
                 let mut out = vec![];
-                for (n, v) in fs {
+                for (n, npos, v) in fs {
                     let k = self.field(n);
+                    self.mark_field(*npos, k);
                     if out.iter().any(|(x, _)| *x == k) {
                         return Err(perr(a.pos, format!("Field `{n}` appears twice")));
                     }
@@ -397,9 +452,10 @@ impl Resolver {
                 let func = self.node(Expr::Builtin(BuiltinId::Neg));
                 Expr::Call { func, args: vec![Arg { key: ParamKey::Builtin(BuiltinParam::In), value: v }] }
             }
-            AK::Field(of, name) => {
+            AK::Field(of, name, npos) => {
                 let of = self.expr(of)?;
                 let field = self.field(name);
+                self.mark_field(*npos, field);
                 Expr::Field { of, field }
             }
             AK::Lambda(ps, body) => return self.lambda(ps, None, body),
@@ -417,6 +473,7 @@ impl Resolver {
                 AK::Lambda(ps, _) => Some(ps.iter().map(|p| self.sig_param(p)).collect::<Vec<_>>()),
                 _ => None,
             };
+            self.mark(l.pos, Bind::Local(id));
             if scope.insert(l.name.clone(), LocalInfo { id, sig: sig.clone() }).is_some() {
                 return Err(perr(l.pos, format!("`{}` is defined twice in the block", l.name)));
             }
@@ -480,10 +537,14 @@ impl Resolver {
                     return Err(perr(*npos, format!("Input `{name}` is already given")));
                 }
                 filled[ix] = true;
+                if let ParamKey::User(pid) = params[ix].0 {
+                    self.mark(*npos, Bind::Local(pid));
+                }
                 let v = self.arg_value(params[ix].2, &a.value)?;
                 out.push(Arg { key: params[ix].0, value: v });
             } else if open_fields {
                 let k = self.field(name);
+                self.mark_field(*npos, k);
                 let v = self.expr(&a.value)?;
                 out.push(Arg { key: ParamKey::Field(k), value: v });
             } else {
@@ -535,6 +596,7 @@ impl Resolver {
             ParamKind::FieldName => match &a.kind {
                 AK::Name(n) => {
                     let k = self.field(n);
+                    self.mark_field(a.pos, k);
                     Ok(self.node(Expr::FieldName(k)))
                 }
                 _ => Err(perr(a.pos, "A field name is expected here")),

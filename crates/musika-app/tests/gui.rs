@@ -253,3 +253,29 @@ fn curve_cell_shows_the_curve_editor() {
     #[cfg(target_os = "linux")]
     h.snapshot("curve");
 }
+
+#[test]
+fn rename_dialog_previews_bound_places_and_renames() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let src = "tempo = 120\nverse = { length: 2 bar, level: 1 }\nhook = verse | change(level: 2)\nfill(a) = a | change(level: 3)\nflow = [verse, h: hook] | each(fill) | sequence\nother(a) = a\n";
+    h.state_mut().load_source(src);
+    h.run();
+    let k = cell_index(h.state(), "verse");
+    h.state_mut().start_rename(k, 2);
+    assert!(h.state().rename_open());
+    h.state_mut().set_rename_text("stanza");
+    h.run();
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("rename");
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert!(!h.state().rename_open());
+    let joined = h.state().cells.join("\n");
+    assert!(
+        joined.contains("stanza = {") && joined.contains("hook = stanza |") && joined.contains("[stanza, h: hook]")
+    );
+    assert!(joined.contains("other(a) = a"));
+}
