@@ -89,3 +89,20 @@ fn stueck_1_and_8() {
         assert!((st.parse::<f64>().unwrap() - (0.4 + 0.6 * k as f64 / 8.0)).abs() < 1e-9);
     }
 }
+
+#[test]
+fn chunk_independence() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lib = std::fs::read_to_string(root.join("bibliothek/standard.mus")).unwrap();
+    let src = std::fs::read_to_string(root.join("stuecke/03-ambient-phasen.mus")).unwrap();
+    let p = musika_text::parse_with_library(&lib, &src);
+    let id = p.project.defs.iter().find(|d| d.name == "tupfer").unwrap().id;
+    let it = Interp::new(p.project);
+    let Value::Events(pat) = it.def_value(id).unwrap() else { panic!() };
+    let r = |a: i64, b: i64| pat.query(Span::new(Ratio::from_integer(a), Ratio::from_integer(b)));
+    let whole: Vec<_> = r(0, 4).iter().map(|e| (e.start, e.value.to_string())).collect();
+    let parts: Vec<_> =
+        r(0, 1).into_iter().chain(r(1, 3)).chain(r(3, 4)).map(|e| (e.start, e.value.to_string())).collect();
+    assert_eq!(whole, parts);
+    assert!(!whole.is_empty());
+}

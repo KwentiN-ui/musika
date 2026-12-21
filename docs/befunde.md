@@ -99,3 +99,7 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - **`abschneiden`/`binden`** schauen einen Takt voraus. Längere Lücken werden nicht erkannt.
 - **Fehler im Auswerter** (Fehler in einem Ereignis) lassen das Ereignis still wegfallen; der Prüfer soll sie vorher abfangen (Kreuztest steht noch aus, siehe P2.1 des Reviews).
 - **Paket-Workflow** (`.github/workflows/package.yml`) baut noch `musika-app`, das in `alt/` liegt; er greift erst wieder mit der Werkbank (Stufe 3).
+
+## Stufe 1, PR D
+- **Kreuztest** (`crates/musika-eval/tests/kreuz.rs`): für alle `stufe1`-Definitionen passt die Art des ausgewerteten Werts zum geprüften Typ. Stücke 1, 2, 3, 5, 8 sind damit auch dynamisch abgedeckt. Dazu ein Test, dass Zufall unabhängig von der Abfragegröße ist.
+- **Gemeinsames `rules.rs`** (Review P2.1) bleibt offen: Der Kreuztest fängt Abweichungen der Form ab; die Rechnung steht einmal im Auswerter (`arith.rs`) und die Typregeln im Prüfer (`Dim::add/times/over` sind schon gemeinsam). Zusammenführen lohnt, sobald Stufe 2 weitere Funktionen bringt.
