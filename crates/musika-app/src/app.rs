@@ -114,7 +114,21 @@ impl App {
         self.committed = self.cells.clone();
         self.solo = None;
         self.reanalyze();
+        // Ein Song mit Ablauf wird als ganzer Song geladen (sonst nur die ersten 8 Takte)
+        if let Some(n) = self.song_bars() {
+            self.bars = n.clamp(1, 512);
+            self.from_bar = 0;
+            self.reanalyze();
+        }
         self.request_render();
+    }
+
+    /// Länge des Ablaufs in Takten, wenn ein Blatt einen hat.
+    fn song_bars(&self) -> Option<i64> {
+        self.analysis.infos.iter().find_map(|i| match &i.probe {
+            Probe::Flow(f) => Some(f.total.ceil() as i64),
+            _ => None,
+        })
     }
 
     fn request_render(&mut self) {
@@ -291,11 +305,7 @@ impl App {
                 self.reanalyze();
                 self.request_render();
             }
-            let song_bars = self.analysis.infos.iter().find_map(|i| match &i.probe {
-                Probe::Flow(f) => Some(f.total.ceil() as i64),
-                _ => None,
-            });
-            if let Some(n) = song_bars {
+            if let Some(n) = self.song_bars() {
                 if ui.button("Whole song").on_hover_text("Loop over the whole flow, from bar 1").clicked() {
                     self.bars = n.clamp(1, 512);
                     self.from_bar = 0;
@@ -765,10 +775,7 @@ fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64, from: i64, playhead: Option
     let h = 64.0;
     match probe {
         Probe::None => None,
-        Probe::Flow(f) => {
-            draw_flow(ui, f, from, bars);
-            None
-        }
+        Probe::Flow(f) => draw_flow(ui, f, from, bars, playhead),
         Probe::Text(t) => {
             ui.label(RichText::new(t).weak());
             None
@@ -854,10 +861,16 @@ fn finish_probe(p: &egui::Painter, rect: egui::Rect, resp: &egui::Response, play
 
 /// Ablaufleiste: Abschnitte als Blöcke über die Songzeit, darunter je Feld eine Spur.
 /// Der Schleifenbereich (die ersten `loop_bars` Takte) ist markiert. Nur lesend.
-fn draw_flow(ui: &mut Ui, f: &crate::analysis::FlowView, from: i64, loop_bars: i64) {
+fn draw_flow(
+    ui: &mut Ui,
+    f: &crate::analysis::FlowView,
+    from: i64,
+    loop_bars: i64,
+    playhead: Option<f32>,
+) -> Option<f32> {
     let lane_h = 9.0;
     let h = 22.0 + lane_h * f.lanes.len() as f32 + 4.0;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click_and_drag());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 2.0, Color32::from_gray(24));
     let total = f.total.max(1.0) as f32;
@@ -903,4 +916,20 @@ fn draw_flow(ui: &mut Ui, f: &crate::analysis::FlowView, from: i64, loop_bars: i
     let (l0, l1) = (x_of(from as f64).min(rect.right()), x_of((from + loop_bars) as f64).min(rect.right()));
     let win = egui::Rect::from_min_max(egui::pos2(l0, rect.top()), egui::pos2(l1.max(l0 + 1.0), rect.bottom()));
     p.rect_stroke(win, 0.0, egui::Stroke::new(1.5, Color32::from_rgb(240, 180, 60)), egui::StrokeKind::Inside);
+    // Abspielmarke (Anteil der Schleife) auf die Songzeit umgerechnet
+    if let Some(fr) = playhead {
+        let x = x_of(from as f64 + fr as f64 * loop_bars as f64);
+        p.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(2.0, Color32::from_rgb(255, 230, 120)),
+        );
+    }
+    // Klick oder Ziehen springt (innerhalb der Schleife)
+    if resp.clicked() || resp.dragged() {
+        let pos = resp.interact_pointer_pos()?;
+        let bar = ((pos.x - rect.left()) / rect.width()) as f64 * total as f64;
+        let fr = (bar - from as f64) / loop_bars.max(1) as f64;
+        return Some(fr.clamp(0.0, 1.0) as f32);
+    }
+    None
 }
