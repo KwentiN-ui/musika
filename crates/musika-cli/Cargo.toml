@@ -14,3 +14,4 @@ path = "src/main.rs"
 [dependencies]
 musika-core.workspace = true
 musika-text.workspace = true
+musika-eval.workspace = true

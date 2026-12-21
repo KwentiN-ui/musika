@@ -28,6 +28,37 @@ impl Dim {
         self == Dim::NONE
     }
 
+    /// Summe oder Differenz: gleiche Größen, Frequenz mit Intervall, Intervalle, Pegel.
+    pub fn add(a: Dim, b: Dim, add: bool) -> Option<Dim> {
+        Some(match (a, b) {
+            (Dim::Phys { .. }, Dim::Phys { .. }) if a == b => a,
+            (Dim::FREQ, Dim::Interval) => Dim::FREQ,
+            (Dim::Interval, Dim::FREQ) if add => Dim::FREQ,
+            (Dim::Interval, Dim::Interval) => Dim::Interval,
+            (Dim::Level, Dim::Level) => Dim::Level,
+            _ => return None,
+        })
+    }
+
+    pub fn times(a: Dim, b: Dim) -> Option<Dim> {
+        Some(match (a, b) {
+            (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 + s2, t: t1 + t2 },
+            (Dim::Interval, Dim::NONE) | (Dim::NONE, Dim::Interval) => Dim::Interval,
+            // Pegel mal Signal verstärkt: das Ergebnis bleibt ein Signal ohne Einheit
+            (Dim::Level, Dim::NONE) | (Dim::NONE, Dim::Level) => Dim::NONE,
+            _ => return None,
+        })
+    }
+
+    pub fn over(a: Dim, b: Dim) -> Option<Dim> {
+        Some(match (a, b) {
+            (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 - s2, t: t1 - t2 },
+            (Dim::Interval, Dim::NONE) => Dim::Interval,
+            (Dim::Level, Dim::NONE) => Dim::Level,
+            _ => return None,
+        })
+    }
+
     /// Name für Meldungen, mit Artikel-freier Form.
     pub fn name(self) -> String {
         match self {

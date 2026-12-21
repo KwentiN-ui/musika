@@ -1,10 +1,10 @@
-//! Auswertung: Ereignisabfrage und Klangberechnung. Rein, ohne Gerät.
+//! Auswerter: rechnet Ausdrücke nach den Regeln aus `sprache.md` aus. Der Prüfer in `musika-core`
+//! entscheidet statisch, dieser Teil rechnet dynamisch nach denselben Regeln.
+mod arith;
+mod interp;
+pub mod pat;
+pub mod value;
 
-pub mod consts;
-pub mod drums;
-pub mod plan;
-pub mod query;
-pub mod synth;
-
-pub use plan::{compile, render_offline, AudioNode, BlockCtx, Plan, Prepared, Tempo, Unprepared, MAX_BLOCK};
-pub use query::{query, query_bounded, query_into, Event};
+pub use interp::{Env, Interp};
+pub use pat::Pat;
+pub use value::{Event, ListV, ScaleKind, SigV, Value};
