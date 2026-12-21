@@ -20,6 +20,8 @@ pub struct Core {
     /// Noch erlaubte Abtastwerte (Quellrate), danach Stille ohne Fortschritt; `u64::MAX` = unbegrenzt.
     /// Beim Scrubben spielt jede Bewegung nur kurz, bei stillstehender Maus herrscht Stille.
     hold: AtomicU64,
+    /// Der Puffer wächst noch: am Ende warten statt von vorn beginnen.
+    growing: AtomicBool,
 }
 
 impl Default for Core {
@@ -30,6 +32,7 @@ impl Default for Core {
             playing: AtomicBool::new(false),
             looping: AtomicBool::new(true),
             hold: AtomicU64::new(u64::MAX),
+            growing: AtomicBool::new(false),
         }
     }
 }
@@ -57,6 +60,9 @@ impl Core {
     }
     pub fn is_playing(&self) -> bool {
         self.playing.load(Ordering::Relaxed)
+    }
+    pub fn set_growing(&self, g: bool) {
+        self.growing.store(g, Ordering::Relaxed);
     }
     pub fn set_looping(&self, l: bool) {
         self.looping.store(l, Ordering::Relaxed);
@@ -104,6 +110,11 @@ impl Core {
             }
             let mut i = pos.floor() as usize;
             if i + 1 >= len {
+                if self.growing.load(Ordering::Relaxed) {
+                    // Rest ist noch nicht gerechnet: am Ende warten (Stille), nicht von vorn beginnen
+                    pos = (len - 1) as f64;
+                    break;
+                }
                 if looping {
                     pos -= len as f64;
                     i = pos.max(0.0).floor() as usize;
@@ -221,6 +232,23 @@ mod tests {
         c.release_scrub();
         c.fill(&mut out, 2, SOURCE_RATE);
         assert!(out.iter().any(|x| *x != 0.0));
+    }
+
+    #[test]
+    fn a_growing_buffer_waits_at_its_end() {
+        let c = Core::new();
+        c.set_buffer(ramp(10));
+        c.set_growing(true);
+        c.play();
+        let mut out = [0.0f32; 40];
+        c.fill(&mut out, 2, SOURCE_RATE);
+        assert!(c.is_playing());
+        assert!(out[30..].iter().all(|x| *x == 0.0), "silence at the end");
+        c.set_buffer(ramp(100));
+        c.set_growing(false);
+        c.fill(&mut out, 2, SOURCE_RATE);
+        assert!(out.iter().any(|x| *x != 0.0), "continues where the old end was");
+        assert!(c.position_secs() * SOURCE_RATE > 9.0);
     }
 
     #[test]

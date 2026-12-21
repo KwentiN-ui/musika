@@ -194,3 +194,6 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 ## Stufe 5d: Kurve
 - Zellen mit `curve([at(zeit, zahl), ...])` (nur einfache Zahlen) zeigen einen Kurveneditor (`curve.rs`): Klick setzt einen Punkt (Achtelraster), Klick auf einen Punkt entfernt ihn; der Text wird umgeschrieben. Punkte werden hinten angehängt (die Kurve sortiert selbst).
 - Noch nicht: Ziehen von Punkten, Marken als Zeiten (`marks.peak`), Werte mit Einheit, Kurve in `pick`/Ausdrücken mitten in der Zelle bleibt erreichbar nur, wenn sie das erste `curve([` der Zelle ist.
+
+## Teilweise rechnen (Quentin 17:46)
+- Lange Schleifen rechnen in Teilen von 8 Takten (`render_parts`): nach jedem Teil geht der bisherige Puffer an den Player, der am Pufferende still wartet (`Core::set_growing`) statt von vorn zu beginnen; erst der letzte Teil faltet den Ausklang auf den Schleifenanfang. Jeder Teil rechnet bis zu 2 Takte davor mit (Vorlauf) und verwirft seinen eigenen Ausklang (der nächste Teil bringt ihn über seinen Vorlauf mit). Grenze: Klänge, die länger als 2 Takte vor dem Teilbeginn anfingen, fehlen an der Teilgrenze.
