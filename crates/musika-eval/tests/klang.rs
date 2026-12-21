@@ -67,11 +67,43 @@ fn stueck(file: &str, name: &str, secs: f64) -> Buf {
 #[test]
 fn pieces_2_3_5_sound() {
     for (file, name) in
-        [("02-acid-linie.mus", "acid"), ("03-ambient-phasen.mus", "ausgang"), ("05-schlagzeug.mus", "schlagzeug")]
+        [("02-acid-linie.mus", "ausgang"), ("03-ambient-phasen.mus", "ausgang"), ("05-schlagzeug.mus", "ausgang")]
     {
         let b = stueck(file, name, 4.0);
         let peak = b.iter().fold(0.0f64, |m, s| m.max(s[0].abs()).max(s[1].abs()));
         assert!(b.iter().all(|s| s[0].is_finite() && s[1].is_finite()), "{file}");
-        assert!(peak > 0.05, "{file}: still (Spitze {peak})");
+        assert!(peak > 0.05 && peak <= 1.0, "{file}: Spitze {peak}");
     }
+}
+
+const BASIS: &str = "tempo = 120\nv(e) = sinus(220 Hz) | mal(e.tor)\nx = \"1\" | spielen(v)\n";
+
+fn peak(b: &[[f64; 2]]) -> f64 {
+    b.iter().fold(0.0f64, |m, s| m.max(s[0].abs()))
+}
+
+#[test]
+fn track_gain_in_db_and_with_audio() {
+    let ref_peak = peak(&render(BASIS, "x", 0.5));
+    let quiet = peak(&render(&format!("{BASIS}y = x * -6 dB"), "y", 0.5));
+    assert!((quiet / ref_peak - 0.501).abs() < 0.01, "{quiet} gegen {ref_peak}");
+    let am = render(&format!("{BASIS}y = x * (0.5 + 0.5 * sinus(2 Hz))"), "y", 0.5);
+    assert!(peak(&am) > 0.2, "Spur mal Klang ist nicht still");
+}
+
+#[test]
+fn echo_tail_survives_and_feedback_is_bounded() {
+    // Ereignis dauert 1/32 Takt (62 ms); das Echo kommt 375 ms später
+    let src = "tempo = 120\nv(e) = sinus(220 Hz) | mal(e.tor) | echo\nx = \"1\" | schnell(32) | wo(beginn < 1/32 T) | spielen(v)";
+    let b = render(src, "x", 1.0);
+    assert!(rms(&b[(0.4 * SR) as usize..(0.5 * SR) as usize]) > 0.05, "Echo fehlt");
+    let wild = "tempo = 120\nv(e) = sinus(220 Hz) | mal(e.tor) | echo(rückgabe: 5)\nx = \"1\" | spielen(v)";
+    assert!(render(wild, "x", 2.0).iter().all(|s| s[0].is_finite() && s[0].abs() < 50.0));
+}
+
+#[test]
+fn units_are_checked() {
+    let p = parse_with_library(&lib(), &format!("{BASIS}y = x | echo(abstand: 3)"));
+    let id = p.project.defs.iter().find(|d| d.name == "y").unwrap().id;
+    assert!(Interp::new(p.project).render_def(id, 0.2).is_err());
 }

@@ -233,6 +233,8 @@ impl Interp {
             let room = n - start_i;
             let mut done = 0usize;
             let mut quiet = 0;
+            // Echo- und Hallfahnen: erst still, wenn auch die längste Verzögerung vorbei ist
+            let need_quiet = 3 + proc.max_delay_samples() / 2048;
             let mut buf: Buf = vec![];
             while done < room {
                 let chunk = 2048.min(room - done);
@@ -242,7 +244,7 @@ impl Interp {
                 done += chunk;
                 if done > gate_n {
                     quiet = if peak < 1e-5 { quiet + 1 } else { 0 };
-                    if quiet >= 3 || done > gate_n + (8.0 * SR) as usize {
+                    if quiet >= need_quiet || done > gate_n + (8.0 * SR) as usize {
                         break;
                     }
                 }
@@ -360,7 +362,10 @@ impl Interp {
                 Ok(mk(Au::Osc(form, f), Dim::NONE))
             }
             B::Rechteck => {
-                let w = self.arg(&args, P::Breite)?.and_then(|v| v.as_f64()).unwrap_or(0.5);
+                let w = match self.arg(&args, P::Breite)? {
+                    Some(v) => plain_num(&v, "breite")?,
+                    None => 0.5,
+                };
                 match self.arg(&args, P::Frequenz)? {
                     Some(f) => Ok(mk(Au::Osc(Form::Rect(w), rc(&f)?), Dim::NONE)),
                     None => Ok(Value::Form(Form::Rect(w))),
@@ -420,17 +425,23 @@ impl Interp {
                 self.fx(&self.need(&args, P::In)?, |x| Au::Pan(x, l))
             }
             B::Hall => {
-                let size = self.arg(&args, P::Größe)?.and_then(|v| v.as_f64()).unwrap_or(0.7);
+                let size = match self.arg(&args, P::Größe)? {
+                    Some(v) => plain_num(&v, "größe")?,
+                    None => 0.7,
+                };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Hall(x, size))
             }
             B::Echo => {
                 let bar = self.bar_secs()?;
                 let secs = match self.arg(&args, P::Abstand)? {
-                    Some(Value::Takt(t)) => (*t.numer() as f64 / *t.denom() as f64) * bar,
-                    Some(v) => v.as_f64().ok_or("echo: Abstand erwartet eine Zeit")?,
+                    Some(v) => to_secs(&v, bar)?.clamp(0.001, 10.0),
                     None => bar * 0.1875,
                 };
-                let fb = self.arg(&args, P::Rückgabe)?.and_then(|v| v.as_f64()).unwrap_or(0.4);
+                // Rückgabe ab 1 würde ohne Grenze aufschaukeln.
+                let fb = match self.arg(&args, P::Rückgabe)? {
+                    Some(v) => to_gain(&v)?.clamp(-0.99, 0.99),
+                    None => 0.4,
+                };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb })
             }
             B::Begrenzen => self.fx(&self.need(&args, P::In)?, Au::Limit),
@@ -451,7 +462,7 @@ impl Interp {
                     } else {
                         let mut acc = plain(0.0);
                         for v in &l.items {
-                            acc = arith(Op::Add, &acc, v)?;
+                            acc = bin(Op::Add, &acc, v)?;
                         }
                         Ok(acc)
                     }
@@ -472,7 +483,7 @@ impl Interp {
                 Ok(Value::Sig(SigV::new(move |t| {
                     let Some(e) = p.held_at(t) else { return Some(plain(0.0)) };
                     let tau = (t - e.start).to_f() * bar;
-                    Some(plain(table.get((tau * 1000.0) as usize).copied().unwrap_or(0.0)))
+                    Some(plain(table.get((tau * 1000.0) as usize).or(table.last()).copied().unwrap_or(0.0)))
                 })))
             }
             B::Spielen => {
@@ -870,8 +881,19 @@ fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
         (Value::Track(x), Value::Track(y)) if op == Op::Add => {
             return Ok(Value::Track(Rc::new(Track::Sum(vec![x.clone(), y.clone()]))))
         }
-        (Value::Track(x), g) if op == Op::Mul => return Ok(Value::Track(Rc::new(Track::Gain(x.clone(), g.clone())))),
-        (g, Value::Track(y)) if op == Op::Mul => return Ok(Value::Track(Rc::new(Track::Gain(y.clone(), g.clone())))),
+        (Value::Track(x), Value::Audio(k)) | (Value::Audio(k), Value::Track(x)) if op == Op::Mul => {
+            let g = Au::Bin(Op::Mul, Rc::new(Au::Input), Dim::NONE, k.node.clone(), k.dim);
+            return Ok(Value::Track(Rc::new(Track::Fx(x.clone(), Rc::new(g)))));
+        }
+        (Value::Track(x), g @ (Value::Int(_) | Value::Num(..) | Value::Sig(_)))
+        | (g @ (Value::Int(_) | Value::Num(..) | Value::Sig(_)), Value::Track(x))
+            if op == Op::Mul =>
+        {
+            if !matches!(g, Value::Sig(_)) {
+                to_gain(g)?;
+            }
+            return Ok(Value::Track(Rc::new(Track::Gain(x.clone(), g.clone()))));
+        }
         (Value::Track(_), _) | (_, Value::Track(_)) => {
             return Err("Spuren lassen sich nur mit `*` verstärken und mit `+` mischen".into())
         }
@@ -897,4 +919,31 @@ fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
     }
     .ok_or_else(|| format!("{} und {} passen nicht zusammen", x.dim.name(), y.dim.name()))?;
     Ok(mk(Au::Bin(op, x.node, x.dim, y.node, y.dim), dim))
+}
+
+/// Verstärkung als Faktor: Zahl ohne Einheit gilt linear, Pegel in dB wird umgerechnet.
+pub fn to_gain(v: &Value) -> R<f64> {
+    match v {
+        Value::Int(i) => Ok(*i as f64),
+        Value::Num(x, Dim::NONE) => Ok(*x),
+        Value::Num(x, Dim::Level) => Ok(10f64.powf(x / 20.0)),
+        v => Err(format!("Verstärkung erwartet eine Zahl oder einen Pegel, gefunden {}", v.kind())),
+    }
+}
+
+/// Zeit in Sekunden: Zeit mit Einheit oder Musikzeit; eine bloße Zahl ist mehrdeutig.
+fn to_secs(v: &Value, bar: f64) -> R<f64> {
+    match v {
+        Value::Num(x, Dim::TIME) => Ok(*x),
+        Value::Takt(t) => Ok((*t.numer() as f64 / *t.denom() as f64) * bar),
+        v => Err(format!("Eine Zeit mit Einheit (`200 ms`) oder Musikzeit (`1/8 T`) erwartet, gefunden {}", v.kind())),
+    }
+}
+
+fn plain_num(v: &Value, what: &str) -> R<f64> {
+    match v {
+        Value::Int(i) => Ok(*i as f64),
+        Value::Num(x, Dim::NONE) => Ok(*x),
+        v => Err(format!("`{what}` erwartet eine Zahl ohne Einheit, gefunden {}", v.kind())),
+    }
 }

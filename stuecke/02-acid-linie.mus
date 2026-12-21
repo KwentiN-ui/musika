@@ -14,3 +14,4 @@ säure(e) =
     oszillator(f, säge) | tiefpass(300 Hz + 4 okt * hk, güte: 0.85) | mal(hk)
 
 acid = linie | wählen(tonart) | spielen(säure, stimmen: 1)
+ausgang = acid | begrenzen

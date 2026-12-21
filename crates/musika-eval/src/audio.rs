@@ -1,4 +1,3 @@
-#![allow(clippy::needless_range_loop)] // Kanäle werden in mehreren Feldern gleichzeitig indiziert
 //! Klang: Beschreibung eines Signalgraphen (`Au`) und sein Ablauf je Abtastwert (`Proc`).
 //! Jeder Knoten liefert ein Paar (links, rechts); einkanalige Knoten liefern zweimal denselben Wert.
 use crate::arith::Op;
@@ -152,6 +151,13 @@ impl Proc {
         let mut p = Proc { nodes: vec![], out: 0, vals: vec![], start_bars, bars_per_s };
         let mut memo = HashMap::new();
         p.out = p.add(root, &mut memo);
+        let salt = start_bars.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        for (_, st) in &mut p.nodes {
+            st.rng ^= salt;
+            if st.rng == 0 {
+                st.rng = 1;
+            }
+        }
         p.vals = vec![[0.0; 2]; p.nodes.len()];
         p
     }
@@ -209,6 +215,11 @@ impl Proc {
         i
     }
 
+    /// Längste Verzögerung im Graphen in Abtastwerten (Echo, Hall).
+    pub fn max_delay_samples(&self) -> usize {
+        self.nodes.iter().flat_map(|(_, st)| st.bufs.iter().map(|(b, _)| b.len() / 2)).max().unwrap_or(0)
+    }
+
     /// `n` Abtastwerte rechnen; das Tor ist für die ersten `gate_n` Abtastwerte an. `input` speist `Au::Input`.
     pub fn run(&mut self, n: usize, gate_n: usize, input: Option<&[P2]>) -> Vec<P2> {
         self.run_chunk(0, n, gate_n, input)
@@ -221,14 +232,16 @@ impl Proc {
             let gate = if from + s < gate_n { 1.0 } else { 0.0 };
             let tsec = (from + s) as f64 / SR;
             for i in 0..self.nodes.len() {
-                let v = self.step(i, gate, tsec, input.and_then(|b| b.get(s)).copied().unwrap_or([0.0; 2]));
-                self.vals[i] = v;
+                let v = self.step(i, gate, tsec, input.and_then(|b| b.get(from + s)).copied().unwrap_or([0.0; 2]));
+                // Eine entgleiste Stimme darf die Mischung nicht zerstören.
+                self.vals[i] = [if v[0].is_finite() { v[0] } else { 0.0 }, if v[1].is_finite() { v[1] } else { 0.0 }];
             }
             out.push(self.vals[self.out]);
         }
         out
     }
 
+    #[allow(clippy::needless_range_loop)] // Kanäle werden in mehreren Feldern gleichzeitig indiziert
     fn step(&mut self, i: usize, gate: f64, tsec: f64, input: P2) -> P2 {
         let vals = &self.vals;
         let m = |j: usize| vals[j][0];
@@ -456,9 +469,19 @@ impl Track {
             Track::Play { events, voice, interp } => interp.render_play(events, voice.as_ref(), n, bar_s),
             Track::Gain(t, g) => {
                 let mut b = t.render(secs, bar_s)?;
+                // feste Verstärkung einmal rechnen, Signale je Abtastwert lesen
+                let fixed = match g {
+                    crate::value::Value::Sig(_) => None,
+                    v => Some(crate::interp::to_gain(v)?),
+                };
                 for (i, s) in b.iter_mut().enumerate() {
-                    let tb = quant(i as f64 / SR / bar_s);
-                    let k = crate::interp::sample(g, tb).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let k = match fixed {
+                        Some(k) => k,
+                        None => {
+                            let tb = quant(i as f64 / SR / bar_s);
+                            crate::interp::sample(g, tb).and_then(|v| crate::interp::to_gain(&v).ok()).unwrap_or(0.0)
+                        }
+                    };
                     s[0] *= k;
                     s[1] *= k;
                 }

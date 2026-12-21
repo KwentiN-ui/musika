@@ -113,3 +113,10 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - **Abfall** fällt auf -40 dB (0,01) nach der angegebenen Zeit. `adsr` ist linear.
 - **CLI:** `musika render <datei> <aus.wav> [sekunden] [name]` schreibt 16-Bit-Stereo-WAV; wird es lauter als 0,95, zieht der Befehl die Datei herunter (ein `begrenzen` im Stück ist besser).
 - **Noch nicht:** `breit` (Listenverteilung in `oszillator`), `wählen` über Funktionen mit Überblenden, `verzögerung`, `integral`, `pegel`, Kompressor, `spiele` (Echtzeit). Der Echtzeitweg kommt mit der Werkbank (Stufe 3) auf der alten Audio-Ringlogik aus `alt/musika-audio`.
+
+### Stufe 2, nach dem Review (PR #10)
+- **Umgesetzt:** Spur mal Pegel rechnet in Verstärkung um, Spur mal Klang läuft als Wirkung auf der Spur; `echo`-Fahnen in Stimmen bleiben (Stille erst nach der längsten Verzögerung); `rückgabe` auf ±0,99 begrenzt, nicht endliche Werte werden je Knoten auf 0 gesetzt; Einheiten für `abstand` (Zeit oder Musikzeit), `rückgabe` (Zahl oder Pegel), `größe`, `breite` werden geprüft; `summe` auf Signalen bleibt ein Signal; Rauschen bekommt je Stimme einen eigenen Samen (aus dem Beginn); `auslösen` liest mit 1 kHz ohne Drift und hält den letzten Wert; `run_chunk` liest den Eingang ab `from`; `needless_range_loop` nur noch lokal erlaubt; Stücke 2, 3, 5 haben jetzt einen `ausgang` mit `begrenzen`.
+- **`begrenzen` ist `tanh`**, also eine Sättigung, kein Spitzenbegrenzer. Ein echter Peak-Limiter kommt später.
+- **Für Stufe 3 (Echtzeit) vorgemerkt:** Steuerrate statt Abtastung je Abtastwert (`Ctl`, `Track::Gain`, `auslösen`), Stimmenvorrat mit `reset()` und `run_into`, Filterkoeffizienten nur bei Änderung, `Weak` statt `Rc<Interp>` in Spuren.
+- **Offen aus dem Bauplan Stufe 2:** `pegel`, `stimmen`, CLI `spiele` (Echtzeit, Stufe 3), eigenes `standard.mus` mit Kit und zwei Klängen ist vorhanden, die übrigen Bibliotheksklänge liegen schon darin.
+- **Klang, später:** Dreieck mit Anti-Aliasing, Through-Zero-FM, Hall in Stereo mit Dämpfung und echten Allpässen, `pan` als Balance auf Stereoquellen, `auslösen` mit längerer Tabelle.
