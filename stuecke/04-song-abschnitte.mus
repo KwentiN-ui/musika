@@ -1,5 +1,6 @@
 # Stück 4: Song mit Abschnitten, Akkorden und Tonartwechsel
 # Abgeschrieben aus docs/stuecke.md.
+#! stage1: verse hook ending flow key triad
 
 verse = {
     length:   8 bar,
@@ -23,4 +24,4 @@ melody = flow.melody  | pick(key) | play(glass)
 pad  = triad | play(soft_pad)
 arp     = "1 2 3 2" | fast(4) | pick(triad) | play(pluck)
 
-output = [bass, melody, pad * 0.6, arp * 0.5] | sum
+output = [bass, melody, pad * 0.6, arp * 0.5] | sum | limit

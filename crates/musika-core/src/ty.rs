@@ -110,6 +110,8 @@ pub enum Ty {
     Num(Dim),
     List(Box<Ty>),
     Bundle(Vec<(FieldKey, Ty)>),
+    /// Abschnitte hintereinander (`sequence` über Bündel): Felder über die Songzeit, benannte Abschnitte
+    Flow(Vec<(FieldKey, Ty)>),
     Func(Arc<Vec<FuncRef>>),
     Sig(Box<Ty>),
     Events(Box<EvTy>),
@@ -138,6 +140,7 @@ impl Ty {
             Ty::Num(d) => d.name(),
             Ty::List(t) => format!("list of {}", t.name_plural()),
             Ty::Bundle(_) => "bundle".into(),
+            Ty::Flow(_) => "flow".into(),
             Ty::Func(_) => "function".into(),
             Ty::Sig(t) => format!("signal ({})", t.name()),
             Ty::Events(e) => format!("events ({})", e.value.name()),

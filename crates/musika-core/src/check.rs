@@ -282,7 +282,17 @@ fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
             }
             Ty::Func(Arc::new(v))
         }
-        (Ty::Bundle(x), Ty::Bundle(y)) if x == y => Ty::Bundle(x.clone()),
+        (Ty::Bundle(x), Ty::Bundle(y)) => {
+            // Abschnitte dürfen verschiedene Felder haben; gemeinsame Felder müssen zusammenpassen
+            let mut out = x.clone();
+            for (k, t) in y {
+                match out.iter_mut().find(|(k2, _)| k2 == k) {
+                    Some((_, t0)) => *t0 = unify(t0, t)?,
+                    None => out.push((*k, t.clone())),
+                }
+            }
+            Ty::Bundle(out)
+        }
         _ => return None,
     })
 }
@@ -584,6 +594,13 @@ impl Cx<'_> {
                         Some(format!("`with({name}: 0)` on the pattern or `e.{name} | fallback(0)` in the voice.")),
                         vec![],
                     ))
+                }
+            },
+            Ty::Flow(fs) => match fs.iter().find(|(x, _)| *x == k) {
+                Some((_, t)) => Ok(t.clone()),
+                None => {
+                    let name = self.field_name(k);
+                    Err(self.report(n, format!("No section has the field `{name}`"), None, vec![]))
                 }
             },
             t => {
@@ -1057,7 +1074,7 @@ impl Cx<'_> {
                 let a = self.need(call, b, tys, P::In)?;
                 let v = self.need(call, b, tys, P::Vorgabe)?;
                 let (s, l) = shape_leaf(&a.ty);
-                let Some(u) = unify(&l, leaf_of(&v.ty)) else {
+                let Some(u) = unify(&l, &shape_leaf(&v.ty).1) else {
                     return Err(self.report(
                         &v.node,
                         format!("`fallback` mixes {} and {}", l.name(), v.ty.name()),
@@ -1089,10 +1106,16 @@ impl Cx<'_> {
             B::Wählen => {
                 let n = self.need(call, b, tys, P::Nummer)?;
                 let l = self.need(call, b, tys, P::Aus)?;
-                let (_, nleaf) = shape_leaf(&n.ty);
+                let (nshape, nleaf) = shape_leaf(&n.ty);
+                // eine Liste von Nummern wählt je Nummer (Regel 4: die Liste bleibt innen)
+                let (nleaf, listy) = match nleaf {
+                    Ty::List(x) => (*x, true),
+                    t => (t, false),
+                };
                 let Some(Ty::List(elem)) = (match &l.ty {
                     Ty::List(e) => Some(Ty::List(e.clone())),
                     Ty::Sig(x) if matches!(**x, Ty::List(_)) => Some((**x).clone()),
+                    Ty::Events(e) if matches!(e.value, Ty::List(_)) => Some(e.value.clone()),
                     _ => None,
                 }) else {
                     return Err(self.report(
@@ -1126,8 +1149,8 @@ impl Cx<'_> {
                         ));
                     }
                 }
-                let elem = *elem;
-                Ok(match shape_leaf(&n.ty).0 {
+                let elem = if listy { Ty::List(elem) } else { *elem };
+                Ok(match nshape {
                     Shape::Scalar => elem,
                     Shape::Sig => Ty::sig(elem),
                     Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: elem, fields })),
@@ -1174,10 +1197,11 @@ impl Cx<'_> {
                 match &l.ty {
                     Ty::List(e) => match &**e {
                         Ty::Events(_) => Ok((**e).clone()),
+                        Ty::Bundle(fs) => Ok(self.flow_ty(&l.node, fs)),
                         t => Err(self.report(
                             &l.node,
-                            format!("`sequence` chains only patterns in this version, found: {}", t.name()),
-                            Some("Sections as bundles follow with stage 4.".into()),
+                            format!("`sequence` chains patterns or bundles, found: {}", t.name()),
+                            None,
                             vec![],
                         )),
                     },
@@ -1188,6 +1212,52 @@ impl Cx<'_> {
                         vec![],
                     )),
                 }
+            }
+            B::Ändern => {
+                let a = self.need(call, b, tys, P::In)?;
+                let Ty::Bundle(mut fs) = a.ty.clone() else {
+                    return Err(self.report(
+                        &a.node,
+                        format!("`change` expects a bundle, found: {}", a.ty.name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                for t in tys {
+                    if let ParamKey::Field(k) = t.key {
+                        fs.retain(|(x, _)| *x != k);
+                        fs.push((k, t.ty.clone()));
+                    }
+                }
+                Ok(Ty::Bundle(fs))
+            }
+            B::Nur | B::Ohne => {
+                let a = self.need(call, b, tys, P::In)?;
+                let Ty::Bundle(mut fs) = a.ty.clone() else {
+                    return Err(self.report(
+                        &a.node,
+                        format!("`{name}` expects a bundle, found: {}", a.ty.name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                let mut named = vec![];
+                for t in tys.iter().filter(|t| t.key == ParamKey::Builtin(P::Felder)) {
+                    if let Expr::FieldName(k) = &t.node.expr {
+                        if !fs.iter().any(|(x, _)| x == k) {
+                            let fname = self.field_name(*k);
+                            return Err(self.report(
+                                &t.node,
+                                format!("The bundle has no field `{fname}`"),
+                                None,
+                                vec![],
+                            ));
+                        }
+                        named.push(*k);
+                    }
+                }
+                fs.retain(|(k, _)| named.contains(k) == (b == B::Nur));
+                Ok(Ty::Bundle(fs))
             }
             B::Summe => {
                 let a = self.need(call, b, tys, P::In)?;
@@ -1232,10 +1302,44 @@ impl Cx<'_> {
         }
     }
 
+    /// Typ von `sequence` über Bündel: Felder über die Songzeit, benannte Abschnitte, Gesamtlänge.
+    fn flow_ty(&mut self, list: &Node, fs: &[(FieldKey, Ty)]) -> Ty {
+        use crate::builtins::BuiltinField as F;
+        let bars = Ty::Num(Dim::BARS);
+        let mut out: Vec<(FieldKey, Ty)> = vec![];
+        for (k, t) in fs {
+            if matches!(k, FieldKey::Builtin(F::Länge | F::Beginn | F::Ende)) {
+                continue;
+            }
+            let t = match t {
+                Ty::Events(_) | Ty::Sig(_) => t.clone(),
+                t => Ty::sig(t.clone()),
+            };
+            out.push((*k, t));
+        }
+        if let Expr::List(items) = &list.expr {
+            let section =
+                Ty::Bundle([F::Beginn, F::Ende, F::Länge].map(|f| (FieldKey::Builtin(f), bars.clone())).to_vec());
+            for i in items {
+                if let Some(l) = i.label {
+                    out.push((l, section.clone()));
+                }
+            }
+        }
+        for f in [F::Beginn, F::Ende, F::Länge] {
+            out.push((FieldKey::Builtin(f), bars.clone()));
+        }
+        Ty::Flow(out)
+    }
+
     fn spielen(&mut self, call: &Arc<Node>, tys: &[TArg]) -> R {
         use BuiltinParam as P;
         let a = self.need(call, BuiltinId::Spielen, tys, P::In)?;
-        let ev = self.events_of(BuiltinId::Spielen, a)?.clone();
+        let mut ev = self.events_of(BuiltinId::Spielen, a)?.clone();
+        // ein Akkord (Liste) spielt jedes Element als eigene Stimme
+        if let Ty::List(x) = ev.value.clone() {
+            ev.value = *x;
+        }
         if let Some(s) = Self::get(tys, P::Stimmen) {
             self.expect("spielen", s, P::Stimmen, Expect::Int)?;
         }
