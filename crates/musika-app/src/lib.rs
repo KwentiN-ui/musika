@@ -2,6 +2,7 @@
 pub mod analysis;
 pub mod app;
 pub mod complete;
+pub mod curve;
 pub mod doc;
 pub mod knob;
 pub mod render;

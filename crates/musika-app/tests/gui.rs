@@ -242,3 +242,14 @@ fn notes_cell_shows_the_note_sheet_and_edits_the_text() {
     #[cfg(target_os = "linux")]
     h.snapshot("notes");
 }
+
+#[test]
+fn curve_cell_shows_the_curve_editor() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\ntension = curve([at(0 bar, 0), at(2 bar, 1), at(6 bar, 0.4)])\n");
+    h.run();
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("curve");
+}
