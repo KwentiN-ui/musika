@@ -196,11 +196,87 @@ Funde:
 - **F28** `regler(...)` ist eine Quelle, die sich von außen bewegen lässt. Alle Regler zusammen ergeben
   ohne weiteres Zutun eine Bedienfläche (wie die Eingänge einer Node Group im Modifier-Panel).
 
+## 9. Aufbau und Drop
+
+```
+aufbau = {
+    länge:    8 T,
+    trommeln: groove | wo(wert != 1),                       # ohne Kick
+    wirbel:   "2*4 2*8 2*16 2*32" | langsam(8) | mit(stärke: rampe(0.3, 1)),
+    fahrt:    rampe(0, 1),                                  # läuft über die Länge des Abschnitts
+}
+drop   = { länge: 16 T, trommeln: groove, fahrt: 1 }
+ablauf = folge([aufbau, drop])
+
+fahrt  = ablauf.fahrt | sonst(1)
+bass   = bass_m | wählen(tonart) | spielen(säge_bass) | tiefpass(200 Hz + 5 okt * fahrt)
+zischen = rauschen | bandpass(500 Hz + 4 okt * fahrt) | mal(wenn(fahrt < 1, fahrt, 0))
+```
+
+Funde:
+- **F29** Ein Signal als Feld eines Abschnitts ist eine Reglerfahrt, die mit dem Abschnitt wandert.
+  `rampe` bezieht sich auf die Länge ihres Behälters (Regel 5). Automation ist kein eigenes Konzept.
+- **F30** Wahrheitswerte werden nicht stillschweigend zu Zahlen; `wenn(bedingung, dann, sonst)` ist ausdrücklich.
+
+## 10. Polymeter, Schwung, Tempofahrt
+
+```
+fünf_gegen_vier = stapeln("1*5", "2*4") | wählen(kit) | spielen
+dreier = "1 2 3" | schrittweite(1/8 T)                      # Durchlauf dauert 3/8 Takt, verschiebt sich gegen den Takt
+hüte   = "3*8" | schwung(60 %) | vermenschlichen(zeit: 8 ms, stärke: 0.15, saat: 2)
+
+tempo  = 120 + 8 * (ablauf.fahrt | sonst(0))                # zieht im Aufbau an
+echo_bass = bass | echo(abstand: 3/16 T, rückgabe: 0.4)     # Echozeit folgt dem Tempo
+```
+
+Funde:
+- **F31** `tempo` ist die zweite besondere Definition neben `ausgang`. Es darf ein Signal sein.
+  Muster leben in Musikzeit und merken davon nichts.
+- **F32** Wo eine Zeit erwartet wird, darf Musikzeit stehen; umgerechnet wird laufend über `tempo`.
+- **F33** Für Polymeter braucht es `schrittweite` (Länge eines Schritts statt Länge des Durchlaufs).
+
+## 11. Klangtiefe: Wavetable, Schwebung, Stereobreite
+
+```
+formen = [sinus, dreieck, säge, rechteck(0.3)]
+
+breit(e) =
+    lage  = 1 + 3 * e.verlauf                               # wandert während der Note durch die Formen
+    stimm = [-12, -5, 0, 5, 12] * 1 cent                    # fünf leicht verstimmte Oszillatoren
+    oszillator(e.wert + stimm, wählen(lage, aus: formen))
+      | pan([-1, -0.5, 0, 0.5, 1]) | summe
+      | tiefpass(e.wert + 3 okt * adsr(e.tor, 10 ms, 300 ms, 0.3, 500 ms))
+      | mal(adsr(e.tor, 5 ms, 100 ms, 0.8, 400 ms))
+```
+
+Funde:
+- **F34** `wählen` nimmt auch ein Signal als Nummer. Mit gebrochener Nummer und einer Liste von Formen ist das ein Wavetable.
+- **F35** Verstimmte Schwebung ist Rechnen mit einer Liste; fünf Oszillatoren entstehen durch Verteilen.
+- **F36** `summe` addiert die Elemente der äußeren Liste; sind sie selbst Listen (Stereo), bleibt die innere erhalten.
+- **F37** Der Filter folgt der Tonhöhe, weil seine Grenze `e.wert + ...` ist. Kein eigener Schalter dafür.
+
+## 12. Aufnahmen: Zerschneiden und Körner
+
+```
+schleife = aufnahme("trommelschleife.wav")
+stücke   = scheiben(schleife, 8)                            # Liste von acht Klängen
+zerhackt = "1 1 4 3 5 5 8 [7 7]" | wählen(stücke) | spielen
+
+atem   = aufnahme("atem.wav")
+körner = "1*48" | mit(ab: zufall(saat: 5) * 2 s)
+       | spielen(e -> abspielen(atem, ab: e.ab, tempo: 0.5) * fenster(e.verlauf))
+```
+
+Funde:
+- **F38** Eine zerschnittene Aufnahme ist eine Liste von Klängen. Umstellen eines Schlagzeug-Loops ist wieder `wählen`.
+- **F39** Körnersynthese braucht nichts Eigenes: viele kurze Ereignisse, jedes spielt einen Ausschnitt.
+- **F40** Die Aufnahme bleibt undurchsichtig, aber alles um sie herum ist Sprache. Das ist der richtige Platz für "STEP-Geometrie".
+
 ## Was die Stücke über die Sprache sagen
 
-1. Alles ließ sich mit Zahlen, Listen, Bündeln, Funktionen und zwei Zeitformen schreiben.
+1. Alle zwölf Stücke ließen sich mit Zahlen, Listen, Bündeln, Funktionen und zwei Zeitformen schreiben.
 2. Mehrere frühere Sonderfunktionen sind verschwunden: Arpeggio, Akkord, Transponieren, Sidechain, LFO,
-   FM, Abwürgen, Vorgaben-Kaskade, Kit, Tonart.
+   FM, Abwürgen, Vorgaben-Kaskade, Kit, Tonart, Automation, Wavetable, Körnersynthese, Sample-Zerschneiden.
 3. Neu und tragend sind: Stimme als Bündel von Signalen mit Tor, Verteilen über Listen, Struktur von links,
    Rückkopplung über Gedächtnis, Frequenz als logarithmische Größe.
 4. Nirgends kam eine Frage auf, die nur eine bestimmte Oberfläche beantworten könnte. Die Sprache trägt ohne GUI.

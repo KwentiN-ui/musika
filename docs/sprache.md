@@ -5,7 +5,8 @@ Die Oberfläche (`werkbank.md`) ist ein Editor für diese Sprache; nichts hier h
 
 ## 1. Grundidee
 
-Ein Stück ist eine Menge benannter Definitionen. Eine davon heißt `ausgang` und ist das, was klingt.
+Ein Stück ist eine Menge benannter Definitionen. Zwei sind besonders: `ausgang` ist das, was klingt,
+und `tempo` verbindet Musikzeit mit Sekunden (beide dürfen sich über die Zeit ändern).
 Jede Definition ist ein Ausdruck aus Quellen (von Hand gemachte Werte) und Funktionen.
 Es gibt keine Befehle und keinen Ablauf: Die Sprache beschreibt, was gilt, nicht was zu tun ist.
 
@@ -38,6 +39,8 @@ Vorbilder, bewusst gemischt:
 | Pegel | `-6 dB` | Signal * Pegel verstärkt; Pegel + Pegel addiert sich |
 
 Rechnen prüft Dimensionen (`1 / 440 Hz` ist eine Zeit, `Hz + dB` ist ein Fehler).
+Wo eine Zeit erwartet wird, darf Musikzeit stehen; umgerechnet wird laufend über `tempo`.
+Wahrheitswerte werden nicht stillschweigend zu Zahlen (`wenn(bedingung, dann, sonst)`).
 Frequenz und Pegel sind affin: Man addiert Abstände, nicht Punkte.
 
 ### Zusammengesetzte
@@ -111,7 +114,8 @@ bleiben direkt abfragbar und lassen sich ohne Simulation zeichnen.
 Die Werte sind Zahlen (oder Namen). Ein Muster weiß nicht, wofür es verwendet wird.
 
 ### Bedeutung geben
-`wählen(muster, aus: Liste<T>)` macht aus Zahlen Werte. Die Liste darf sich über die Zeit ändern.
+`wählen(nummer, aus: Liste<T>)` macht aus Zahlen Werte. Die Nummer darf ein Muster oder ein Signal sein,
+die Liste darf sich über die Zeit ändern.
 Gebrochene Nummern mischen benachbarte Elemente, sofern T mischbar ist (Zahlen, Kurven).
 
 Tonart: `skala(grundton, art)` ist eine Liste von Frequenzen mit Oktav-Fortsetzung.
@@ -163,11 +167,11 @@ Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschri
 `aufnahme(datei)`°, `regler(vorgabe)`°.
 
 **Muster, zeitlich**: `schnell`°, `langsam`, `versetzen`°, `umkehren`°, `ausschnitt`°, `stapeln`°, `folge`°,
-`jede(n, f)`, `manchmal(p, f)`, `manchmal_weg(p)`, `wo(bedingung)`°, `euklid(k, n)`, `schwung(anteil)`,
+`jede(n, f)`, `manchmal(p, f)`, `manchmal_weg(p)`, `wo(bedingung)`°, `euklid(k, n)`, `schwung(anteil)`, `schrittweite(dauer)`,
 `vermenschlichen(zeit, stärke)`, `echo(n, abstand, f)`, `raster(teilung)`, `binden(feld)`°, `abschneiden(gruppe)`°.
 
 **Muster, Werte**: `+ - * /`°, Vergleiche°, `wählen(aus)`°, `mit(feld: ...)`°, `runden`, `bereich(von, bis)`,
-`zufall(saat)`°, `rampe(von, bis)`, `sonst(vorgabe)`.
+`zufall(saat)`°, `rampe(von, bis)`, `sonst(vorgabe)`, `wenn(bedingung, dann, sonst)`°.
 
 **Listen und Bündel**: `summe`, `mittel`, `drehen(n)`, `umsortieren`, `länge`, `ändern(feld: ...)`°, `skala(grundton, art)`.
 
@@ -182,6 +186,8 @@ Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschri
 **Verformen**: `sättigen(form)`, `verzerren(antrieb)`, `falten`, `begrenzen`, `stufen(anzahl)`, `abtastrate(frequenz)`.
 
 **Raum und Dynamik**: `hall`, `echo`, `chor`, `phaser`, `pan(lage)`, `breite`, `kompressor`.
+
+**Aufnahmen**: `abspielen(aufnahme, ab, tempo)`°, `scheiben(aufnahme, n)`, `fenster(verlauf)`.
 
 **Brücken**: `spielen`°, `tonhöhe_erkennen`°, `einsätze_erkennen`°, `spektrum(aufnahme)`°.
 
@@ -203,11 +209,22 @@ Eine fehlerhafte Definition schweigt, alles andere klingt weiter.
 - Kein Time-Stretching. Kein VST. Keine Rückkopplung ohne Gedächtnis.
 - Keine Schleifen und keine Zuweisungen: Wiederholung entsteht durch Muster und Listen.
 
-## 11. Offene Sprachfragen
+## 11. Getroffene Annahmen (änderbar)
 
-1. Löser für `integral`: Welche Verfahren, wie viel Überabtastung, wie stabil bei hohen Frequenzen?
-2. Wie viel der Bibliothek lässt sich wirklich in der Sprache schreiben, ohne dass es zu langsam wird?
-   (Später möglich: Übersetzung in Maschinencode.)
-3. Verteilen über Listen in Stimmen: Wo wird summiert, wo bleibt die Liste (Stereo) erhalten?
-4. Felder-Sichtbarkeit in Ereignis-Ausdrücken: bequem, aber zweideutig, wenn ein Feld wie eine Definition heißt.
-5. Sprache der Schlüsselwörter: deutsch wie hier, englisch, oder umschaltbar (wegen Regel 8 möglich).
+1. **Schlüsselwörter deutsch.** Wegen Regel 8 später umschaltbar, ohne dass Projekte brechen.
+2. **Löser für `integral`:** Eingebaute Filter sind von Hand genau gebaut. Eigene Gleichungen rechnet ein
+   einfaches Verfahren mit Überabtastung (Live vierfach, Export sechzehnfach). Das reicht für Resonatoren und
+   Trommelmodelle im hörbaren Bereich; steife Systeme sind eine bekannte Grenze.
+3. **Geschwindigkeit:** Zuerst ein blockweiser Interpreter. Wenn die in der Sprache geschriebene Bibliothek
+   zu langsam wird, Übersetzung in Maschinencode (in Rust naheliegend mit Cranelift). Kein Thema für den Anfang.
+4. **Verteilen in Stimmen:** Die Liste bleibt erhalten, bis `summe` oder der Ausgang sie zusammenführt.
+   Der Ausgang nimmt eine Zahl (Mono) oder eine Zweierliste (Stereo); alles andere ist ein Typfehler mit Vorschlag.
+5. **Felder in Ereignis-Ausdrücken** sind direkt sichtbar und haben Vorrang vor gleichnamigen Definitionen;
+   die Werkbank färbt sie anders ein.
+6. **Taktart:** `1 T` ist ein Takt der globalen Definition `taktart` (Vorgabe 4/4).
+
+## 12. Offen
+
+- Bibliotheken über Projektgrenzen: kopieren (einfach, entkoppelt) oder verknüpfen (parametrisch, aber Versionsfragen)?
+- Eingänge von außen: MIDI als Ereignisquelle, Mikrofon als Signalquelle.
+- Mehr als Stereo.

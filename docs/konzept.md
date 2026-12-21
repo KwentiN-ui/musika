@@ -5,7 +5,7 @@ Stand: 2026-12-21. Ersetzt Entwurf 5. Diese Datei ist die Landkarte; die Einzelh
 | Datei | Inhalt | Status |
 |---|---|---|
 | `sprache.md` | Die Sprache: Typen, Regeln, Schreibweise, Funktionskatalog | maßgeblich |
-| `stuecke.md` | Acht Stücke auf dem Papier, mit Funden | maßgeblich, wird fortgeschrieben |
+| `stuecke.md` | Zwölf Stücke auf dem Papier, mit Funden | maßgeblich, wird fortgeschrieben |
 | `werkbank.md` | Arbeitsumgebung: Zellen, Sonden, Tastaturgrammatik | maßgeblich |
 | `durchspiel.md` | Frühere Anwendungsfälle (Runden 1 bis 8) | Hintergrund |
 | `oberflaeche.md` | Arbeitsbereiche und Kartenkette (Entwurf 3) | überholt, nur der Kachel-Editor bleibt gültig |
@@ -62,9 +62,12 @@ Kein weiterer Ausbau der Oberfläche. Stattdessen der kleinste Stand, mit dem ma
 **Textzellen mit Sonden und Ton** (`werkbank.md`, Schritt 1), über einem Sprachkern, der die Stücke 1 bis 5
 aus `stuecke.md` abspielen kann. Daran lernen wir den Arbeitsablauf, bevor wir ihn gestalten.
 
-## Fragen an Quentin
+## Annahmen, die Quentin kippen kann
 
-1. Trägt die Richtung, vor allem Text als erster Zugang und der Graph nur als eine von drei Ansichten?
-2. Soll die zeitkontinuierliche Beschreibung (`integral`, Differentialgleichungen) zum Kern gehören oder als
-   spätere Ausbaustufe gelten? Sie ist das Aufwendigste am Entwurf und zugleich das Eigenständigste.
-3. Schlüsselwörter deutsch, englisch oder umschaltbar?
+1. **Text ist der erste Zugang.** Früher galt Text nur als Notlösung. Für eine Sprache ist er der schnellste Weg,
+   sie zu benutzen und den Arbeitsablauf kennenzulernen. Kacheln, Kurven und Graph kommen als Ansichten dazu.
+2. **Der Graph ist eine von drei Ansichten**, vor allem für Klangfunktionen, keine eigene Datenwelt.
+3. **Zeitkontinuierliche Beschreibung gehört zum Entwurf**, wird aber erst gebaut, wenn die einfachen Stücke laufen.
+4. **Deutsche Schlüsselwörter**, später umschaltbar.
+5. **Die Software darf Einarbeitung verlangen.** Einsteigerfreundlichkeit entsteht durch Sichtbarkeit
+   (Sonden, Typvorschläge, gute Fehlermeldungen) statt durch vereinfachte Bildschirme.

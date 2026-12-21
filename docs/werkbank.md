@@ -90,7 +90,25 @@ Im Kachel-Editor gilt dieselbe Grammatik mit Kacheln als Objekten.
 - Änderungen wirken ohne Unterbrechung; wahlweise erst an der nächsten Takt- oder Durchlaufgrenze.
 - Fehlerhafte Zellen schweigen, der letzte gültige Stand kann weiterklingen, bis der Fehler behoben ist.
 
-## 7. Reihenfolge, in der die Werkbank entsteht
+## 7. Eine Sitzung, durchgespielt
+
+Zehn Minuten vom leeren Blatt zum Groove aus `stuecke.md`, Stück 1. Jede Lücke bekam eine Antwort.
+
+| Schritt | Lücke | Antwort |
+|---|---|---|
+| Erste Zelle `kick = ...` getippt, nichts klingt | Jede Zelle müsste von Hand in `ausgang` | Schalter "zum Ausgang" je Tonsignal-Zelle. Ohne eigene Definition ist `ausgang` die Summe aller eingeschalteten. |
+| Tippen bei laufender Schleife | Halbfertiger Text wäre ein Fehler | Übernommen wird beim Verlassen des Einfügemodus, auf Wunsch zur nächsten Taktgrenze. Bis dahin klingt der alte Stand. |
+| Welche Funktion kommt nach `\|`? | Katalog ist groß | Vorschläge nach Typ: Nach einer Kette werden nur Funktionen angeboten, die ihren Typ annehmen. Das Typsystem ersetzt das Suchen im Menü. |
+| `180 ms` nach Gehör einstellen | Tippen ist zu grob | Zahl unter dem Cursor mit Tasten drehen oder mit der Maus ziehen, Schrittweite aus der Einheit. |
+| Muster ändern | Kurzschreibweise ist für Rhythmen unhandlich | Fach-Editor Kacheln auf dem Musterliteral öffnen, Text und Kacheln bleiben synchron. |
+| Dreißig Zellen später | Übersicht fehlt | Seiten, Einklappen, Suche, Sprung zur Definition. Dazu eine erzeugte Seite **Mischung**: alle Ausgangs-Zellen mit Pegelanzeige, Stumm, Solo. |
+| Es knackt | Wo geht die Rechenzeit hin? | Jede Zelle zeigt auf Wunsch ihre Rechenlast. |
+| Klang in ein anderes Projekt mitnehmen | Kein Weg | Definitionen samt Abhängigkeiten als Text kopieren und einfügen. Verknüpfte Bibliotheken später. |
+
+Erkenntnis: Der Arbeitsablauf ist "Zelle schreiben, sehen, hören, drehen". Alles, was diesen Kreis verkürzt
+(Sonden, Typvorschläge, Zahlen drehen, sofortiges Übernehmen), ist wichtiger als jeder Spezialbildschirm.
+
+## 8. Reihenfolge, in der die Werkbank entsteht
 
 1. **Textzellen mit Sonden und Ton.** Die kleinste Umgebung, in der man mit der Sprache echte Musik machen
    und den Arbeitsablauf kennenlernen kann. Wenig Oberfläche, voller Erkenntnisgewinn.
@@ -100,7 +118,7 @@ Im Kachel-Editor gilt dieselbe Grammatik mit Kacheln als Objekten.
 
 Erst nach Schritt 1 wissen wir, welche der späteren Schritte wirklich nötig sind und in welcher Form.
 
-## 8. Offene Fragen
+## 9. Offene Fragen
 
 - Wie viel Text mutet man im ersten Schritt zu, bevor Kacheln und Kurve da sind?
 - Layout des Blatts: frei verschiebbar wie eine Pinnwand oder linear wie ein Notebook?
