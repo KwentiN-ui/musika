@@ -39,6 +39,8 @@ pub struct App {
     pub solo: Option<String>,
     /// Gewählter Ausdruck (Pfad-Leiste, Sonde und Fach-Editor gehören dazu)
     pub sel: Option<Sel>,
+    /// Zelle und Zeitpunkt der letzten Eingabe: nach einer Tipppause wird fehlerfrei Lesbares übernommen
+    edit_clock: Option<(usize, std::time::Instant)>,
     sel_probe: Option<Probe>,
     /// Zuletzt geladene oder gespeicherte Datei
     pub path: Option<std::path::PathBuf>,
@@ -113,6 +115,7 @@ impl App {
             looping: true,
             solo: None,
             sel: None,
+            edit_clock: None,
             sel_probe: None,
             path: None,
             dialog: None,
@@ -138,7 +141,8 @@ impl App {
 
     /// Wie `commit`, setzt aber vorher eine fehlerfrei lesbare Zelle neu (Autoformat). Kommentare bleiben.
     pub fn commit_formatted(&mut self, k: usize) {
-        if self.cells.get(k) != self.committed.get(k) {
+        // Auch eine schon von selbst übernommene Zelle (Tipppause) wird beim Verlassen noch formatiert.
+        if k < self.cells.len() {
             let mut cells = self.committed.clone();
             cells[k] = self.cells[k].clone();
             let first = crate::doc::first_line(&cells, k);
@@ -154,6 +158,31 @@ impl App {
 
     pub fn sel_probe_for_test(&self) -> Option<&Probe> {
         self.sel_probe.as_ref()
+    }
+
+    /// Vermerkt eine Eingabe in Zelle `k` (die Oberfläche tut das bei jeder Änderung des Textfelds).
+    pub fn note_edit(&mut self, k: usize) {
+        self.edit_clock = Some((k, std::time::Instant::now()));
+    }
+
+    /// Nach einer Tipppause übernimmt die Werkbank die Zelle von selbst, wenn sie fehlerfrei prüft.
+    /// Das Autoformat bleibt dem Verlassen der Zelle vorbehalten (es würde unter dem Cursor umbrechen).
+    fn auto_apply(&mut self, ui: &Ui) {
+        const PAUSE: std::time::Duration = std::time::Duration::from_millis(700);
+        let Some((k, at)) = self.edit_clock else { return };
+        if k >= self.cells.len() || self.cells[k] == self.committed[k] {
+            self.edit_clock = None;
+            return;
+        }
+        let left = PAUSE.saturating_sub(at.elapsed());
+        if !left.is_zero() {
+            ui.ctx().request_repaint_after(left);
+            return;
+        }
+        self.edit_clock = None;
+        if self.lint.get(k).is_some_and(|m| m.is_empty()) {
+            self.commit(k);
+        }
     }
 
     /// Ausdruck wählen (oder abwählen) und seine Sonde bestimmen.
@@ -507,6 +536,7 @@ impl App {
             });
         });
         self.rename_window(ui);
+        self.auto_apply(ui);
         if self.scrub.is_some() && !ui.input(|i| i.pointer.any_down()) {
             self.scrub = None;
             if let Some(c) = &self.core {
@@ -812,6 +842,9 @@ impl App {
                 if let Some(range) = out.cursor_range {
                     self.start_rename(k, range.primary.index.0);
                 }
+            }
+            if out.response.changed() {
+                self.note_edit(k);
             }
             if out.response.lost_focus() && self.rename.is_none() {
                 commit = true;

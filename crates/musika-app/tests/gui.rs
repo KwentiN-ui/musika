@@ -409,3 +409,25 @@ fn toggling_a_bass_tile_renders_ok() {
     println!("status: {}", h.state().status);
     assert!(h.state().status.starts_with("Ready"), "{}", h.state().status);
 }
+
+#[test]
+fn a_pause_in_typing_applies_a_readable_cell_by_itself() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "bass_m");
+    h.state_mut().cells[k] = "bass_m = \"1 1 1 1 5 5 5 5\" - 14".into();
+    h.state_mut().note_edit(k);
+    h.run();
+    assert!(!h.state().is_busy(), "not applied before the pause");
+    std::thread::sleep(Duration::from_millis(800));
+    h.run();
+    assert!(h.state().is_busy(), "applied after the pause: render started");
+    wait_for_render(&mut h);
+
+    // Fehlerhafter Text wird nicht übernommen
+    h.state_mut().cells[k] = "bass_m = \"1 1\" +".into();
+    h.state_mut().note_edit(k);
+    std::thread::sleep(Duration::from_millis(800));
+    h.run();
+    assert!(!h.state().is_busy());
+}
