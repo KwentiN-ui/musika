@@ -1,0 +1,242 @@
+use musika_core::{Def, Expr, Lit, Unit};
+use musika_text::{parse_project, print_project};
+use std::sync::Arc;
+
+fn ok(src: &str) -> musika_text::Parsed {
+    let p = parse_project(src);
+    assert!(p.errors.is_empty(), "{src}\n{:?}", p.errors);
+    p
+}
+
+fn roundtrip(src: &str) -> String {
+    let p1 = ok(src);
+    let text = print_project(&p1.project);
+    let p2 = ok(&text);
+    assert_eq!(text, print_project(&p2.project), "Drucker nicht stabil für\n{src}");
+    text
+}
+
+fn err(src: &str) -> musika_text::ParseError {
+    let p = parse_project(src);
+    assert!(!p.errors.is_empty(), "Fehler erwartet: {src}");
+    p.errors[0].clone()
+}
+
+#[test]
+fn literals_and_units() {
+    let p = ok("a = 50 ms\nb = 3/16 T\nc = 1.5 T\nd = 30 %\ne = -6 dB\nf = 2 okt\ng = a4\nh = ja");
+    let lit = |i: usize| match &p.project.defs[i].body.expr {
+        Expr::Lit(l) => l.clone(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(lit(0), Lit::Num(50.0, Unit::Ms));
+    assert_eq!(lit(1), Lit::Takt(musika_core::t(3, 16)));
+    assert_eq!(lit(2), Lit::Takt(musika_core::t(3, 2)));
+    assert_eq!(lit(3), Lit::Num(30.0, Unit::Percent));
+    assert_eq!(lit(4), Lit::Num(-6.0, Unit::Db));
+    assert_eq!(lit(5), Lit::Num(2.0, Unit::Okt));
+    assert_eq!(lit(6), Lit::Note(57), "a4 = 4 * 12 + 9");
+    assert_eq!(lit(7), Lit::Bool(true));
+}
+
+#[test]
+fn note_names() {
+    let p = ok("a = [c4, cis4, des4, es4, fis3, as3, b3, h3]");
+    let Expr::List(items) = &p.project.defs[0].body.expr else { panic!() };
+    let v: Vec<i32> = items
+        .iter()
+        .map(|i| match &i.value.expr {
+            Expr::Lit(Lit::Note(n)) => *n,
+            e => panic!("{e:?}"),
+        })
+        .collect();
+    assert_eq!(v, [48, 49, 49, 51, 42, 44, 46, 47]);
+    roundtrip("a = [c4, cis4, es4, fis3, as3, b3, h3]");
+}
+
+#[test]
+fn precedence_and_chain() {
+    // Kette bindet am schwächsten
+    let t = roundtrip(
+        "x = 1 + 2 * 3\ny = x | schnell(2) | langsam(4)\nz = (1 + 2) * 3\nw = 1 - (2 - 3)\nv = (x | schnell(2)) + 1",
+    );
+    assert!(t.contains("x = 1 + 2 * 3"), "{t}");
+    assert!(t.contains("y = x | schnell(2) | langsam(4)"), "{t}");
+    assert!(t.contains("z = (1 + 2) * 3"), "{t}");
+    assert!(t.contains("w = 1 - (2 - 3)"), "{t}");
+    assert!(t.contains("v = (x | schnell(2)) + 1"), "{t}");
+}
+
+#[test]
+fn operators_as_chain_forms() {
+    let t = roundtrip("a = 3\nb = a | plus(2) | mal(4)");
+    assert!(t.contains("b = (a + 2) * 4"), "{t}");
+}
+
+#[test]
+fn blocks_lambdas_and_defaults() {
+    let src = "f(x, zeit: 50 ms) =\n    a = x * 2\n    g(y) = y + a\n    g(a) + zeit\n\nh = m -> m | schnell(2)\nk = (m, n) -> m + n\nj = f(1)";
+    let t = roundtrip(src);
+    assert!(t.contains("f(x, zeit: 50 ms) ="), "{t}");
+    assert!(t.contains("    g(y) = y + a"), "{t}");
+    assert!(t.contains("h(m) = m | schnell(2)"), "{t}");
+}
+
+#[test]
+fn continuation_lines_and_brackets() {
+    let src = "a = \"1 2\"\n  | schnell(2)\n  | langsam(3)\nb = {\n    x: 1,\n    y: 2,\n}\nc = [1,\n     2]";
+    let p = ok(src);
+    assert_eq!(p.project.defs.len(), 3);
+}
+
+#[test]
+fn pattern_forms_roundtrip() {
+    let t = roundtrip(
+        "m = \"1 3 [5 5] <4 6> ~ 1@3 1*2 1/2 1(3,8) 1? 2?0.3 [1, 2 3] 1*1.5\"\nn = \"1 2 | 3 4 | 5\"\no = \"1, 2 3\"",
+    );
+    assert!(t.contains("1@3"), "{t}");
+    assert!(t.contains("1(3,8)"), "{t}");
+    assert!(t.contains("2?0.3"), "{t}");
+    assert!(t.contains("1*1.5"), "{t}");
+}
+
+#[test]
+fn pattern_leaves_resolve_names() {
+    let p = ok("x = 5\nm = \"1 x ~\"");
+    let Expr::Pattern(_) = &p.project.defs[1].body.expr else { panic!() };
+    let e = err("m = \"1 y\"");
+    assert!(e.message.contains("Unbekannter Name `y`"), "{e}");
+    // Spalte zeigt auf das Blatt innerhalb des Textes
+    assert_eq!((e.line, e.col), (1, 8));
+}
+
+#[test]
+fn unknown_function_suggests_similar() {
+    // Fehlerfall 9
+    let e = err("a = 1 | tiefpas(800 Hz)");
+    assert!(e.message.contains("tiefpas"), "{e}");
+    assert!(e.hint.as_deref().unwrap_or("").contains("tiefpass"), "{e}");
+}
+
+#[test]
+fn unknown_input_lists_available() {
+    // Fehlerfall 10
+    let e = err("a = 1 | tiefpass(frequenz: 800 Hz)");
+    assert!(e.message.contains("keinen Eingang `frequenz`"), "{e}");
+    let h = e.hint.unwrap();
+    assert!(h.contains("grenze") && h.contains("güte"), "{h}");
+}
+
+#[test]
+fn positional_fill_and_named() {
+    let t = roundtrip(
+        "a = 1 | tiefpass(800 Hz, güte: 0.7)\nb = oszillator(440 Hz, sinus)\nc = adsr(1, 2 ms, 3 ms, 0.5, 4 ms)",
+    );
+    assert!(t.contains("a = 1 | tiefpass(800 Hz, güte: 0.7)"), "{t}");
+    assert!(t.contains("b = oszillator(440 Hz, sinus)"), "{t}");
+    assert!(err("a = 1 | tiefpass(800 Hz, 1, 2)").message.contains("Eingänge"));
+}
+
+#[test]
+fn duplicate_names_are_allowed_but_ambiguous() {
+    let src = "riff = 1\nriff = 2\nx = riff~2 + riff~1";
+    let t = roundtrip(src);
+    assert!(t.contains("x = riff~2 + riff~1"), "{t}");
+    let e = err("riff = 1\nriff = 2\nx = riff");
+    assert!(e.message.contains("mehrdeutig"), "{e}");
+}
+
+#[test]
+fn own_definition_shadows_library() {
+    let lib = "kit = [1, 2]";
+    let p = musika_text::parse_with_library(lib, "kit = [3]\nx = kit");
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let x = &p.project.defs[2];
+    let Expr::Def(id) = &x.body.expr else { panic!("{:?}", x.body.expr) };
+    assert!(!p.project.def(*id).unwrap().library);
+}
+
+#[test]
+fn rename_never_breaks_a_chain() {
+    // Regel 8: Verweise sind IDs; umbenannt wird nur die Beschriftung.
+    let p = ok("kick_m = \"1 1\"\nkick = kick_m | schnell(2)\nausgang = [kick, kick]");
+    let mut project = p.project.clone();
+    let renamed = Arc::new(Def { name: "grundschlag".into(), ..(*project.defs[0]).clone() });
+    project.defs[0] = renamed;
+    let text = print_project(&project);
+    assert!(text.contains("kick = grundschlag | schnell(2)"), "{text}");
+    let again = ok(&text);
+    assert_eq!(again.project.defs[0].name, "grundschlag");
+    // Die Verweise zeigen weiter auf dieselbe Definition
+    let target = |pr: &musika_core::Project| match &pr.defs[1].body.expr {
+        Expr::Call { args, .. } => match &args[0].value.expr {
+            Expr::Def(id) => *id,
+            e => panic!("{e:?}"),
+        },
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(target(&project), project.defs[0].id);
+}
+
+#[test]
+fn renaming_a_field_changes_only_the_label() {
+    let p = ok("a = { akkorde: 1 }\nb = a.akkorde");
+    let mut project = p.project.clone();
+    project.fields[0].name = "harmonie".into();
+    let text = print_project(&project);
+    assert!(text.contains("a = { harmonie: 1 }") && text.contains("b = a.harmonie"), "{text}");
+}
+
+#[test]
+fn event_fields_are_visible_in_event_arguments() {
+    let p = ok("m = \"1 2\" | wo(stärke > 0.5)\nn = \"1 2\" | abschneiden(wert >= 3)");
+    let Expr::Call { args, .. } = &p.project.defs[0].body.expr else { panic!() };
+    let Expr::Call { args: cmp, .. } = &args[1].value.expr else { panic!() };
+    assert!(matches!(cmp[0].value.expr, Expr::EventField(_)));
+    // außerhalb eines Ereignisausdrucks ist `stärke` kein Feld
+    let e = err("m = stärke > 0.5");
+    assert!(e.message.contains("Unbekannter Name"), "{e}");
+}
+
+#[test]
+fn zero_required_functions_are_called_when_bare() {
+    let p = ok("a = rauschen\nb = sinus\nc = pi");
+    assert!(matches!(&p.project.defs[0].body.expr, Expr::Call { args, .. } if args.is_empty()));
+    assert!(matches!(&p.project.defs[1].body.expr, Expr::Builtin(_)), "sinus verlangt eine Frequenz: Wert");
+    assert!(matches!(&p.project.defs[2].body.expr, Expr::Call { .. }));
+    roundtrip("a = rauschen\nb = sinus\nc = pi");
+}
+
+#[test]
+fn bundles_lists_fields_labels() {
+    let t = roundtrip("s = { länge: 8 T, akkorde: \"1 6\" }\nr = s | ändern(länge: 4 T)\nablauf = folge([s1: s, r])\nx = ablauf.s1.beginn\ny = s | nur(länge, akkorde)");
+    assert!(t.contains("[s1: s, r]"), "{t}");
+    assert!(t.contains("nur(länge, akkorde)"), "{t}");
+}
+
+#[test]
+fn errors_are_per_definition() {
+    let p = parse_project("a = 1\nb = 1 +\nc = a + 2\nd = (1");
+    assert_eq!(p.errors.len(), 2);
+    assert_eq!(p.errors[0].line, 2);
+    assert_eq!(p.errors[1].line, 4);
+    let valid = p.valid_defs();
+    assert_eq!(valid, ["a", "c"]);
+}
+
+#[test]
+fn error_rendering_points_at_the_place() {
+    let src = "a = 1 | tiefpas(800 Hz)";
+    let e = err(src);
+    let r = e.render(src);
+    assert!(r.contains("^^^^^^^"), "{r}");
+    assert!(r.contains("Ähnlich: `tiefpass`"), "{r}");
+}
+
+#[test]
+fn placeholder_and_unknown_char_report() {
+    let any = |src: &str, part: &str| parse_project(src).errors.iter().any(|e| e.message.contains(part));
+    assert!(any("a = noten(...)", "Platzhalter"));
+    assert!(any("a = 1 $ 2", "Unbekanntes Zeichen"));
+    assert!(any("a = \"1 2", "nicht geschlossen"));
+}

@@ -1,0 +1,93 @@
+//! Textform der Sprache: Lexer, Parser, Namensauflösung, Drucker.
+//! Beim Einlesen werden Namen zu IDs aufgelöst; beim Drucken wieder eingesetzt (Regel 8).
+
+pub mod ast;
+pub mod error;
+pub mod lexer;
+pub mod parser;
+pub mod pattern;
+pub mod print;
+pub mod resolve;
+
+pub use error::ParseError;
+use musika_core::Project;
+
+/// Ergebnis des Einlesens einer Datei: gelesene Definitionen (auch fehlerhafte als `Invalid`) und Fehler.
+pub struct Parsed {
+    pub project: Project,
+    pub errors: Vec<ParseError>,
+    /// Zeilen der Form `#! stufe1: a b c`: (Schlüssel, Werte)
+    pub headers: Vec<(String, Vec<String>)>,
+}
+
+pub fn parse_project(src: &str) -> Parsed {
+    parse_with_library("", src)
+}
+
+/// Liest zuerst die Bibliothek (Datei 1), dann das Stück (Datei 0). Fehler tragen ihre Datei.
+pub fn parse_with_library(lib: &str, src: &str) -> Parsed {
+    let mut errors = vec![];
+    let mut defs = vec![];
+    for (file, text) in [(1u8, lib), (0u8, src)] {
+        let (toks, errs) = lexer::lex(text);
+        errors.extend(errs.into_iter().map(|mut e| {
+            e.file = file;
+            e
+        }));
+        for mut d in parser::Parser::new(toks).parse_file() {
+            d.file = file;
+            defs.push(d);
+        }
+    }
+    let (project, resolve_errs) = resolve::resolve_file(defs);
+    errors.extend(resolve_errs);
+    errors.sort_by_key(|e| (e.file, e.line, e.col));
+    Parsed { project, errors, headers: headers(src) }
+}
+
+fn headers(src: &str) -> Vec<(String, Vec<String>)> {
+    src.lines()
+        .filter_map(|l| l.strip_prefix("#!"))
+        .filter_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            Some((k.trim().to_string(), v.split_whitespace().map(String::from).collect()))
+        })
+        .collect()
+}
+
+impl Parsed {
+    /// Prüft die Kopfzeilen `#! stufe1: a b c`: Jede genannte Definition muss da sein und fehlerfrei lesbar.
+    pub fn check_headers(&self) -> Vec<String> {
+        let mut problems = vec![];
+        for (key, names) in &self.headers {
+            if !key.starts_with("stufe") {
+                continue;
+            }
+            for n in names {
+                let found: Vec<_> = self.project.defs.iter().filter(|d| !d.library && &d.name == n).collect();
+                match found.as_slice() {
+                    [] => problems.push(format!("{key}: Definition `{n}` fehlt")),
+                    [d] => {
+                        if let musika_core::Expr::Invalid(m) = &d.body.expr {
+                            problems.push(format!("{key}: `{n}` ist fehlerhaft: {m}"));
+                        }
+                    }
+                    _ => problems.push(format!("{key}: `{n}` ist mehrdeutig")),
+                }
+            }
+        }
+        problems
+    }
+
+    /// Namen der eigenen Definitionen, die ohne Fehler gelesen wurden.
+    pub fn valid_defs(&self) -> Vec<&str> {
+        self.project
+            .defs
+            .iter()
+            .filter(|d| !d.library && !matches!(d.body.expr, musika_core::Expr::Invalid(_)))
+            .map(|d| d.name.as_str())
+            .collect()
+    }
+}
+
+pub use print::{print_def, print_project};

@@ -1,0 +1,26 @@
+# Stück 4: Song mit Abschnitten, Akkorden und Tonartwechsel
+# Abgeschrieben aus docs/stuecke.md.
+
+strophe = {
+    länge:   8 T,
+    akkorde: "1 6 4 5" | langsam(4),
+    bass:    "1 ~ 1 1 ~ 1 3 5",
+    melodie: "5 ~ 6 5 3 ~ 1 ~" | jede(4, umkehren),
+}
+refrain = strophe | ändern(
+    akkorde: "4 5 6 6" | langsam(4),
+    melodie: "8 8 7 5 6 ~ 5 ~",
+)
+schluss = refrain | ändern(tonart: skala(e3, moll))
+
+ablauf = folge([strophe, strophe, refrain, strophe, refrain, schluss])
+
+tonart   = ablauf.tonart | sonst(skala(d3, moll))
+dreiklang = (ablauf.akkorde + [0, 2, 4]) | wählen(tonart)     # Liste von drei Frequenzen, wechselt je Akkord
+
+bass    = ablauf.bass + (ablauf.akkorde - 1) - 7 | wählen(tonart) | spielen(säge_bass)   # 1 = Akkordgrundton
+melodie = ablauf.melodie  | wählen(tonart) | spielen(glas)
+fläche  = dreiklang | spielen(weiche_fläche)
+arp     = "1 2 3 2" | schnell(4) | wählen(dreiklang) | spielen(zupfen)
+
+ausgang = [bass, melodie, fläche * 0.6, arp * 0.5] | summe

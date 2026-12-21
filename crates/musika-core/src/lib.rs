@@ -1,16 +1,14 @@
-//! Datenmodell, Zeit, Typen, Typprüfer und Befehle von Musika.
-//! Keine I/O, kein Audio, keine GUI.
+//! Sprachkern von Musika: Ausdrucksbaum, eingebaute Bausteine, Projekt.
+//! Keine I/O, kein Audio, keine GUI. Text (Einlesen und Drucken) steht in `musika-text`.
 
-pub mod command;
+pub mod builtins;
 pub mod history;
 pub mod id;
 pub mod model;
 pub mod time;
-pub mod typecheck;
 
-pub use command::{apply, Command, CommandError};
+pub use builtins::{BuiltinField, BuiltinId, BuiltinParam};
 pub use history::History;
-pub use id::{AnyId, Id};
+pub use id::Id;
 pub use model::*;
-pub use time::{Span, Time};
-pub use typecheck::{check, CheckedProject, Diagnostic};
+pub use time::{t, Span, Time};

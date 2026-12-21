@@ -1,0 +1,49 @@
+# Stück 13: Ein ganzer Song (104 Takte, 3:21 bei Tempo 124)
+# Abgeschrieben aus docs/stuecke.md.
+
+tempo  = 124
+tonart = ablauf.tonart | sonst(skala(a3, moll))
+
+# --- Material ---------------------------------------------------------------
+riff   = "1 ~ 1 3 ~ 1 5 ~"                                   # ein Takt, wiederholt sich
+haken  = "8 8 7 5 | 6 ~ 5 ~ | 8 8 7 5 | 3 ~ ~ ~"             # vier Takte, ausgeschrieben
+gesang = noten(...)                                          # 16 Takte, im Notenblatt gezeichnet, keine Schleife
+grund  = stapeln("1 ~ ~ ~ 1 ~ ~ ~", "~ ~ 2 ~ ~ ~ 2 ~", "3*8")
+wirbel = "2*4 2*8 2*16 2*16" | mit(stärke: rampe(0.3, 1))
+
+# --- Abschnitte -------------------------------------------------------------
+strophe = { länge: 16 T, akkorde: "1 6 4 5" | langsam(4), trommeln: grund, bass: riff, melodie: gesang }
+refrain = strophe | ändern(akkorde: "4 5 6 6" | langsam(4), melodie: haken, fläche: ja)
+intro   = strophe | nur(akkorde, bass) | ändern(länge: 8 T, öffnung: rampe(0, 1))
+brücke  = { länge: 8 T, akkorde: "6 6 4 4" | langsam(4), fläche: ja, öffnung: rampe(1, 0.2) }
+outro   = refrain | nur(akkorde, fläche, melodie) | ändern(länge: 8 T, lautstärke: rampe(1, 0))
+
+# --- Form -------------------------------------------------------------------
+s2 = strophe | ändern(
+        bass:    riff | jede(4, umkehren),
+        melodie: gesang | ersetzen(ab: 12 T, durch: "5 6 8 ~ | 9 ~ ~ ~ | 8 ~ 7 ~ | 5 ~ ~ ~"))   # anderer Schluss
+r2 = refrain | ändern(trommeln: stapeln(grund, "~ 4 ~ 4"))
+r3 = refrain | ändern(tonart: skala(h3, moll))                                                  # Rückung
+
+ablauf = folge([intro, s1: strophe, r1: refrain, s2, r2, brücke, r3, outro])
+       | jeder(a -> a | am_ende(1 T, trommeln: wirbel))      # Wirbel vor jedem Wechsel
+
+# --- Einmaliges -------------------------------------------------------------
+einwürfe = anordnung([
+    bei(ablauf.r1.beginn, "5"),                              # Becken auf den ersten Refrain
+    bei(ablauf.r3.beginn - 1 T, "~"),                        # ein Takt Luft vor dem letzten Refrain
+])
+spannung = kurve(...)                                        # über den ganzen Song gezeichnet, an Abschnittsgrenzen verankert
+
+# --- Stimmen ----------------------------------------------------------------
+akkorde  = ablauf.akkorde
+öffnung  = ablauf.öffnung | sonst(1)
+trommeln = ablauf.trommeln | überlagern(einwürfe) | wählen(kit) | spielen
+bass     = ablauf.bass + (akkorde - 1) - 14 | wählen(tonart) | spielen(säure, stimmen: 1)
+         | tiefpass(150 Hz + 5 okt * öffnung * spannung)
+melodie  = ablauf.melodie | wählen(tonart) | spielen(glas)
+fläche   = (akkorde + [0, 2, 4]) | wo(ablauf.fläche) | wählen(tonart) | spielen(breit)
+
+ducken   = 1 - 0.7 * (ablauf.trommeln | wo(wert == 1) | auslösen(abfall(160 ms)))
+ausgang  = [trommeln, bass * ducken, melodie, fläche * ducken * 0.6]
+         | summe | mal(ablauf.lautstärke | sonst(1)) | begrenzen

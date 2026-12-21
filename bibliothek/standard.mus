@@ -1,0 +1,36 @@
+# Standardbibliothek: Klänge und Stimmen, in der Sprache geschrieben.
+# Stufe 1 liest sie nur ein; klingen tut sie ab Stufe 2.
+# Eigene Definitionen mit gleichem Namen haben Vorrang.
+
+# --- Schlagzeug (Stück 5) -----------------------------------------------------
+kick(e)    = sinus(45 Hz + 3 okt * abfall(35 ms)) | mal(abfall(300 ms)) | mal(e.stärke)
+snare(e)   = (rauschen | bandpass(1.8 kHz)) * abfall(120 ms) + sinus(180 Hz) * abfall(80 ms)
+hut(e)     = rauschen | hochpass(7 kHz) | mal(abfall(40 ms))
+hut_auf(e) = rauschen | hochpass(7 kHz) | mal(adsr(e.tor, 1 ms, 400 ms, 0, 30 ms))
+
+# Nummer 1 Kick, 2 Snare, 3 Hut, 4 offener Hut
+kit = [kick, snare, hut, hut_auf]
+
+# --- Stimmen --------------------------------------------------------------------
+säge_bass(e) = säge(e.wert) | tiefpass(400 Hz, güte: 0.3) | mal(adsr(e.tor, 5 ms, 120 ms, 0.6, 80 ms))
+
+säure(e) =
+    f   = e.wert | glätten(60 ms)
+    hk  = abfall(200 ms, tor: e.tor) * (0.5 + 0.5 * e.akzent)
+    oszillator(f, säge) | tiefpass(300 Hz + 4 okt * hk, güte: 0.85) | mal(hk)
+
+glas(e) = sinus(e.wert) * sinus(e.wert * 2.01) | mal(abfall(3 s)) | mal(e.stärke)
+
+weiche_fläche(e) = sinus(e.wert) + säge(e.wert) * 0.3 | tiefpass(1.2 kHz) | mal(adsr(e.tor, 400 ms, 300 ms, 0.8, 800 ms))
+
+zupfen(e) = sinus(e.wert) + sinus(e.wert * 2) * 0.4 | mal(abfall(600 ms))
+
+formen = [sinus, dreieck, säge, rechteck(0.3)]
+
+breit(e) =
+    lage  = 1 + 3 * e.verlauf
+    stimm = [-12, -5, 0, 5, 12] * 1 cent
+    oszillator(e.wert + stimm, wählen(lage, aus: formen))
+      | pan([-1, -0.5, 0, 0.5, 1]) | summe
+      | tiefpass(e.wert + 3 okt * adsr(e.tor, 10 ms, 300 ms, 0.3, 500 ms))
+      | mal(adsr(e.tor, 5 ms, 100 ms, 0.8, 400 ms))

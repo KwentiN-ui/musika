@@ -1,20 +1,18 @@
-use crate::command::{apply, Command, CommandError};
-use crate::model::Project;
 use std::sync::Arc;
 
-/// Rückgängig/Wiederholen über unveränderliche Projektstände.
-pub struct History {
-    states: Vec<Arc<Project>>,
+/// Rückgängig/Wiederholen über unveränderliche Stände (hier das Projekt).
+pub struct History<S> {
+    states: Vec<Arc<S>>,
     cursor: usize,
     last_key: Option<u64>,
 }
 
-impl History {
-    pub fn new(p: Project) -> Self {
-        History { states: vec![Arc::new(p)], cursor: 0, last_key: None }
+impl<S> History<S> {
+    pub fn new(s: S) -> Self {
+        History { states: vec![Arc::new(s)], cursor: 0, last_key: None }
     }
 
-    pub fn current(&self) -> &Arc<Project> {
+    pub fn current(&self) -> &Arc<S> {
         &self.states[self.cursor]
     }
 
@@ -26,10 +24,10 @@ impl History {
         self.cursor + 1 < self.states.len()
     }
 
-    /// Wendet an. Mit `coalesce` werden aufeinanderfolgende Änderungen mit gleichem
-    /// Schlüssel (z. B. Ziehen eines Reglers) zu einem Schritt.
-    pub fn apply(&mut self, cmd: &Command, coalesce: Option<u64>) -> Result<(), CommandError> {
-        let next = Arc::new(apply(self.current(), cmd)?);
+    /// Legt `next` als neuen Stand ab. Mit `coalesce` werden aufeinanderfolgende Änderungen mit
+    /// gleichem Schlüssel (z. B. Drehen einer Zahl) zu einem Schritt.
+    pub fn push(&mut self, next: S, coalesce: Option<u64>) {
+        let next = Arc::new(next);
         self.states.truncate(self.cursor + 1);
         if coalesce.is_some() && coalesce == self.last_key && self.cursor > 0 {
             self.states[self.cursor] = next;
@@ -38,10 +36,9 @@ impl History {
             self.cursor += 1;
         }
         self.last_key = coalesce;
-        Ok(())
     }
 
-    /// Die nächste Änderung beginnt einen neuen Schritt (z. B. nach Loslassen der Maus).
+    /// Die nächste Änderung beginnt einen neuen Schritt.
     pub fn break_coalesce(&mut self) {
         self.last_key = None;
     }
@@ -70,39 +67,22 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::*;
-
-    fn number_source(p: &Project) -> crate::Id<SourceNode> {
-        match &*p.binding(p.tempo).unwrap().expr {
-            Expr::Source { id, .. } => *id,
-            _ => panic!(),
-        }
-    }
-
-    fn tempo(p: &Project) -> f64 {
-        match &*p.binding(p.tempo).unwrap().expr {
-            Expr::Source { source: Source::Number(v, _), .. } => *v,
-            _ => panic!(),
-        }
-    }
 
     #[test]
     fn undo_redo_and_coalesce() {
-        let mut h = History::new(Project::startup());
-        let s = number_source(h.current());
-        h.apply(&Command::SetNumber { source: s, value: 100.0 }, None).unwrap();
-        h.apply(&Command::SetNumber { source: s, value: 110.0 }, Some(1)).unwrap();
-        h.apply(&Command::SetNumber { source: s, value: 120.5 }, Some(1)).unwrap();
-        assert_eq!(tempo(h.current()), 120.5);
+        let mut h = History::new(0);
+        h.push(100, None);
+        h.push(110, Some(1));
+        h.push(120, Some(1));
+        assert_eq!(**h.current(), 120);
         assert!(h.undo());
-        assert_eq!(tempo(h.current()), 100.0, "Ziehen ist ein Schritt");
+        assert_eq!(**h.current(), 100, "Ziehen ist ein Schritt");
         assert!(h.undo());
-        assert_eq!(tempo(h.current()), 120.0);
+        assert_eq!(**h.current(), 0);
         assert!(!h.undo());
         assert!(h.redo() && h.redo());
-        // Neue Änderung verwirft Redo
         h.undo();
-        h.apply(&Command::SetNumber { source: s, value: 90.0 }, None).unwrap();
+        h.push(90, None);
         assert!(!h.can_redo());
     }
 }

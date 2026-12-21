@@ -1,0 +1,25 @@
+# Stück 15: Ballade: fremde Akkorde, Auftakt, Triolen, freies Tempo
+# Abgeschrieben aus docs/stuecke.md.
+
+tempo  = 72 * (1 - 0.35 * (ablauf.schluss.verlauf | sonst(0)))      # wird im Schluss langsamer
+tonart = skala(c3, dur)
+
+moll7 = [0, 3, 7, 10] * 1 ht
+dom7  = [0, 4, 7, 10] * 1 ht
+dur7  = [0, 4, 7, 11] * 1 ht
+
+a_teil = {
+    länge:   4 T,
+    stufen:  "2 5 1 6",
+    arten:   "1 2 3 2" | wählen([moll7, dom7, dur7]),               # A7 statt Am7: Ton außerhalb der Tonart
+    melodie: "~ ~ ~ [5 6 7] | 8 ~ [7 6 5] 6 | 5 ~ ~ 3# | 5 ~ ~ ~" | schwung(62 %),
+    auftakt: 1/4 T,
+}
+schluss = a_teil | ändern(länge: 6 T)
+ablauf  = folge([a_teil, a_teil, schluss: schluss])
+
+grundton = ablauf.stufen | wählen(tonart)
+akkord   = grundton + ablauf.arten                                  # Liste von vier Frequenzen
+klavier  = akkord | lage_halten | spielen(weiches_klavier)          # nächstliegende Umkehrung
+gesang   = ablauf.melodie | tonhöhe(tonart)
+         | mit(stärke: 0.5 + 0.4 * ablauf.verlauf) | spielen(glas)

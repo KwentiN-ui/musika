@@ -1,0 +1,14 @@
+# Stück 8: Variationen und Live-Eingriff
+# Abgeschrieben aus docs/stuecke.md.
+#! stufe1: motiv antwort frage_antwort fill
+
+tonart = skala(a3, moll)          # aus Stück 1
+
+motiv = "1 3 5 <4 6>"
+antwort = motiv | umkehren | plus(2)
+frage_antwort = folge([motiv, antwort])
+fill = frage_antwort | jede(4, m -> m | schnell(2) | mit(stärke: rampe(0.4, 1)))
+
+intensität = regler(0.5)                          # erscheint als Knopf auf dem Pult
+bass = fill - 7 | wählen(tonart) | spielen(säure, stimmen: 1)
+     | verzerren(antrieb: intensität * 24 dB)
