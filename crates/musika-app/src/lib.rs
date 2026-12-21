@@ -8,6 +8,7 @@ pub mod highlight;
 pub mod knob;
 pub mod render;
 pub mod roll;
+pub mod sheet;
 pub mod tiles;
 
 pub use app::App;

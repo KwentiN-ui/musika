@@ -41,6 +41,8 @@ pub struct App {
     pub sel: Option<Sel>,
     /// Zelle und Zeitpunkt der letzten Eingabe: nach einer Tipppause wird fehlerfrei Lesbares übernommen
     edit_clock: Option<(usize, std::time::Instant)>,
+    /// Zelle, in der gerade im Fach-Editor gezogen wird (Text läuft mit, übernommen wird beim Loslassen)
+    drag_cell: Option<usize>,
     sel_probe: Option<Probe>,
     /// Zuletzt geladene oder gespeicherte Datei
     pub path: Option<std::path::PathBuf>,
@@ -116,6 +118,7 @@ impl App {
             solo: None,
             sel: None,
             edit_clock: None,
+            drag_cell: None,
             sel_probe: None,
             path: None,
             dialog: None,
@@ -912,8 +915,18 @@ impl App {
                         self.select_at_cursor(k, r.primary.index.0, r.secondary.index.0);
                     }
                 }
-                let sel = self.sel.clone().filter(|s| s.cell == k && !live);
-                if let Some(sel) = &sel {
+                // Während des Ziehens im Fach-Editor ist der Text der Zelle noch nicht übernommen: der Editor bleibt.
+                let editing =
+                    self.drag_cell == Some(k) && ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+                if !editing && self.drag_cell == Some(k) {
+                    // Zug ohne Loslass-Meldung (Fokusverlust o. ä.): trotzdem übernehmen, sonst bliebe der Text hängen
+                    self.drag_cell = None;
+                    if self.cells[k] != self.committed[k] {
+                        self.commit(k);
+                    }
+                }
+                let sel = self.sel.clone().filter(|s| s.cell == k && (!live || editing));
+                if let Some(sel) = sel.as_ref() {
                     // Pfad-Leiste: die umgebenden Ausdrücke, anklickbar
                     let path = self.analysis.path_in_cell(k, &self.committed[k], sel.start);
                     let mut clicked = None;
@@ -942,38 +955,65 @@ impl App {
                         }
                     }
                 }
-                if !live {
+                let mut pattern_shown = false;
+                if !live || editing {
                     let cell = self.cells[k].clone();
-                    let edited = match &sel {
-                        // Fach-Editor des gewählten Ausdrucks: er ersetzt nur dessen Textbereich
+                    // Fach-Editor: ersetzt nur den Textbereich seines Knotens (ohne Auswahl: erstes Literal der Zelle)
+                    let (shown, keep) = match &sel {
                         Some(sel) => {
                             let (a, b) = (char_to_byte(&cell, sel.start), char_to_byte(&cell, sel.end));
-                            node_editor(ui, &cell[a..b]).map(|new| {
-                                let len = new.chars().count();
-                                (format!("{}{}{}", &cell[..a], new, &cell[b..]), Some((sel.start, sel.start + len)))
-                            })
+                            let mut sh = node_editor(ui, &cell[a..b]);
+                            let mut keep = None;
+                            if let Some(t) = sh.as_mut().and_then(|s| s.text.as_mut()) {
+                                keep = Some(sel.start + t.chars().count());
+                                *t = format!("{}{}{}", &cell[..a], t, &cell[b..]);
+                            }
+                            (sh, keep)
                         }
-                        // Ohne Auswahl: erstes Literal der Zelle. Hier bewusst `commit` statt Autoformat: beim Ziehen
-                        // soll sich der Text nicht bei jedem Bild neu setzen.
-                        None => knob_row(ui, &cell)
-                            .or_else(|| tile_row(ui, &cell))
-                            .or_else(|| roll_row(ui, &cell))
-                            .or_else(|| curve_row(ui, &cell))
-                            .map(|n| (n, None)),
+                        None => (cell_editor(ui, &cell), None),
                     };
-                    if let Some((new, keep)) = edited {
-                        self.cells[k] = new;
-                        self.commit(k);
-                        if let Some((a, b)) = keep {
-                            self.reselect(k, a, b);
+                    if let Some(sh) = shown {
+                        pattern_shown = sh.pattern;
+                        if let Some(new) = sh.text {
+                            self.cells[k] = new;
+                            if let (Some(s), Some(e)) = (self.sel.as_mut(), keep) {
+                                s.end = e;
+                            }
+                            if !sh.finished {
+                                self.drag_cell = Some(k);
+                            }
+                        }
+                        if sh.finished {
+                            self.drag_cell = None;
+                            // Beim Loslassen übernehmen und rechnen. Bewusst `commit` statt Autoformat: der Text
+                            // soll sich unter der Hand nicht umsetzen.
+                            let range = self.sel.as_ref().filter(|s| s.cell == k).map(|s| (s.start, s.end));
+                            if self.cells[k] != self.committed[k] {
+                                self.commit(k);
+                                if let Some((a, b)) = range {
+                                    self.reselect(k, a, b);
+                                }
+                            }
                         }
                     }
                 }
                 let sel_probe = sel.as_ref().and(self.sel_probe.clone());
-                let probe = sel_probe.as_ref().unwrap_or(&i.probe);
-                if let Some(f) =
-                    draw_probe(ui, probe, self.analysis.probe_bars, self.analysis.probe_from, self.playhead())
-                {
+                let (bars, from, playhead) = (self.analysis.probe_bars, self.analysis.probe_from, self.playhead());
+                let mut scrub = None;
+                if pattern_shown {
+                    // Das Musterblatt zeigt das Muster selbst; folgen Umformungen, steht das Ergebnis blass darunter.
+                    if !literal_only(&self.committed[k]) {
+                        ui.weak("result");
+                        ui.scope(|ui| {
+                            ui.set_opacity(0.45);
+                            scrub = draw_probe(ui, &i.probe, bars, from, playhead);
+                        });
+                    }
+                } else {
+                    let probe = sel_probe.as_ref().unwrap_or(&i.probe);
+                    scrub = draw_probe(ui, probe, bars, from, playhead);
+                }
+                if let Some(f) = scrub {
                     self.scrub_fraction(f);
                 }
             }
@@ -1089,14 +1129,15 @@ fn char_to_byte(s: &str, idx: usize) -> usize {
 }
 
 /// Fach-Editor für den Text eines einzelnen Ausdrucks: Zahl, Wahrheitswert, Muster, Notenblatt, Kurve.
-fn node_editor(ui: &mut Ui, sub: &str) -> Option<String> {
+fn node_editor(ui: &mut Ui, sub: &str) -> Option<Shown> {
+    let changed = |t: Option<String>| t.map(|t| Shown { text: Some(t), finished: true, pattern: false });
     if let Some(k) = crate::knob::find_bare(sub) {
-        return number_slider(ui, &k, sub);
+        return changed(number_slider(ui, &k, sub));
     }
     if sub == "true" || sub == "false" {
         let mut on = sub == "true";
         let label = sub.to_string();
-        return ui.checkbox(&mut on, label).changed().then(|| on.to_string());
+        return changed(ui.checkbox(&mut on, label).changed().then(|| on.to_string()));
     }
     const SCALES: [&str; 8] =
         ["major", "minor", "major_pentatonic", "minor_pentatonic", "dorian", "mixolydian", "phrygian", "lydian"];
@@ -1109,9 +1150,38 @@ fn node_editor(ui: &mut Ui, sub: &str) -> Option<String> {
                 }
             }
         });
-        return chosen.filter(|c| c != sub);
+        return changed(chosen.filter(|c| c != sub));
     }
-    tile_row(ui, sub).or_else(|| roll_row(ui, sub)).or_else(|| curve_row(ui, sub))
+    pattern_editor(ui, sub).or_else(|| changed(roll_row(ui, sub).or_else(|| curve_row(ui, sub))))
+}
+
+/// Ergebnis eines Fach-Editors in diesem Bild.
+struct Shown {
+    text: Option<String>,
+    /// Bedienung abgeschlossen (Loslassen, Klick): jetzt übernehmen und rechnen
+    finished: bool,
+    /// Das Musterblatt ist zu sehen
+    pattern: bool,
+}
+
+fn pattern_editor(ui: &mut Ui, text: &str) -> Option<Shown> {
+    crate::sheet::pattern_sheet(ui, text).map(|o| Shown { text: o.text, finished: o.finished, pattern: true })
+}
+
+/// Fach-Editor für das erste passende Literal der Zelle (ohne Auswahl).
+fn cell_editor(ui: &mut Ui, cell: &str) -> Option<Shown> {
+    let changed = |t: Option<String>| t.map(|t| Shown { text: Some(t), finished: true, pattern: false });
+    knob_row(ui, cell).map(|t| changed(Some(t))).unwrap_or_else(|| {
+        pattern_editor(ui, cell).or_else(|| changed(roll_row(ui, cell).or_else(|| curve_row(ui, cell))))
+    })
+}
+
+/// Besteht der Zellentext (ohne Kommentare) nur aus `name = "muster"`?
+fn literal_only(cell: &str) -> bool {
+    let code: String = cell.lines().map(|l| l.split('#').next().unwrap_or("")).collect::<Vec<_>>().join(" ");
+    let Some((_, rest)) = code.split_once('=') else { return false };
+    let r = rest.trim();
+    r.len() >= 2 && r.starts_with('"') && r.ends_with('"') && r[1..r.len() - 1].find('"').is_none()
 }
 
 fn number_slider(ui: &mut Ui, k: &crate::knob::Knob, text: &str) -> Option<String> {
@@ -1146,32 +1216,6 @@ fn knob_row(ui: &mut Ui, text: &str) -> Option<String> {
     resp.changed().then(|| k.set(text, v))
 }
 
-/// Kacheln eines flachen Musterliterals: Klick schaltet ein/aus, Mausrad ändert Zahlen.
-/// Gibt den neuen Zellentext zurück, wenn eine Kachel geändert wurde.
-fn tile_row(ui: &mut Ui, text: &str) -> Option<String> {
-    let t = crate::tiles::find(text)?;
-    let mut new = None;
-    let out = &mut new;
-    ui.horizontal_wrapped(|ui| {
-        for (i, tok) in t.tokens.iter().enumerate() {
-            let on = tok != "~";
-            let fill = if on { Color32::from_rgb(70, 200, 170) } else { Color32::from_gray(40) };
-            let label = RichText::new(tok).monospace().color(if on { Color32::BLACK } else { Color32::from_gray(120) });
-            let resp = ui.add(egui::Button::new(label).fill(fill).min_size(egui::vec2(28.0, 22.0)));
-            if resp.clicked() {
-                *out = crate::tiles::toggle(text, i);
-            }
-            if resp.hovered() {
-                let dy = ui.input(|inp| inp.smooth_scroll_delta.y);
-                if dy.abs() > 0.5 {
-                    *out = crate::tiles::bump(text, i, if dy > 0.0 { 1 } else { -1 }).or(out.take());
-                }
-            }
-        }
-    });
-    new
-}
-
 fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64, from: i64, playhead: Option<f32>) -> Option<f32> {
     let h = 64.0;
     match probe {
@@ -1182,8 +1226,8 @@ fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64, from: i64, playhead: Option
             None
         }
         Probe::Events(evs) => {
-            let (rect, resp) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click_and_drag());
+            // Scrubben bleibt der Taktleiste oben vorbehalten: Vorschauen hören nicht auf Klicks.
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
             let p = ui.painter_at(rect);
             p.rect_filled(rect, 2.0, Color32::from_gray(24));
             grid(&p, rect, bars);
@@ -1206,8 +1250,7 @@ fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64, from: i64, playhead: Option
             finish_probe(&p, rect, &resp, playhead)
         }
         Probe::Curve(v) => {
-            let (rect, resp) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click_and_drag());
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
             let p = ui.painter_at(rect);
             p.rect_filled(rect, 2.0, Color32::from_gray(24));
             grid(&p, rect, bars);

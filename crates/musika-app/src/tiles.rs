@@ -9,8 +9,66 @@ pub struct Tiles {
     pub tokens: Vec<String>,
 }
 
-fn flat_token(t: &str) -> bool {
+fn plain_token(t: &str) -> bool {
     t == "~" || (!t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')))
+}
+
+/// Schritt eines flachen Musters: Wert oder Pause, optional mit Gewicht (`1@3`).
+fn flat_token(t: &str) -> bool {
+    match t.split_once('@') {
+        Some((base, w)) => plain_token(base) && !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()) && w != "0",
+        None => plain_token(t),
+    }
+}
+
+/// Eine Note im Musterblatt: Spalte, Länge in Spalten und Wert (oder Name).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub start: usize,
+    pub len: usize,
+    pub tok: String,
+}
+
+/// Zerlegt die Schritte in Noten und Spaltenzahl (Gewichte zählen als mehrere Spalten, Pausen sind Lücken).
+pub fn notes_of(tokens: &[String]) -> (Vec<Note>, usize) {
+    let (mut notes, mut col) = (vec![], 0);
+    for t in tokens {
+        let (base, w) = match t.split_once('@') {
+            Some((b, w)) => (b, w.parse::<usize>().unwrap_or(1).max(1)),
+            None => (t.as_str(), 1),
+        };
+        if base != "~" {
+            notes.push(Note { start: col, len: w, tok: base.to_string() });
+        }
+        col += w;
+    }
+    (notes, col)
+}
+
+/// Schreibt Noten wieder als Schritte: Lücken sind einzelne Pausen, lange Noten tragen ihr Gewicht.
+pub fn steps_of(notes: &[Note], cols: usize) -> Vec<String> {
+    let mut out = vec![];
+    let mut c = 0;
+    while c < cols {
+        match notes.iter().find(|n| n.start == c) {
+            Some(n) => {
+                out.push(if n.len > 1 { format!("{}@{}", n.tok, n.len) } else { n.tok.clone() });
+                c += n.len.max(1);
+            }
+            None => {
+                out.push("~".into());
+                c += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Passt eine Note `start..start+len` in `0..cols`, ohne eine andere (außer `skip`) zu berühren?
+pub fn fits(notes: &[Note], skip: Option<usize>, start: usize, len: usize, cols: usize) -> bool {
+    start + len <= cols
+        && len >= 1
+        && notes.iter().enumerate().all(|(i, n)| Some(i) == skip || n.start + n.len <= start || start + len <= n.start)
 }
 
 /// Das erste Zeichenkettenliteral der Zelle (außerhalb von Kommentaren), wenn es nur aus
@@ -43,31 +101,8 @@ pub fn find(text: &str) -> Option<Tiles> {
     None
 }
 
-fn write(text: &str, t: &Tiles, tokens: &[String]) -> String {
+pub fn write(text: &str, t: &Tiles, tokens: &[String]) -> String {
     format!("{}{}{}", &text[..t.range.start], tokens.join(" "), &text[t.range.end..])
-}
-
-/// Kachel `i` ein- oder ausschalten: eine Pause wird zum letzten Wert der Zeile (sonst `1`),
-/// alles andere wird zur Pause.
-pub fn toggle(text: &str, i: usize) -> Option<String> {
-    let t = find(text)?;
-    let mut tokens = t.tokens.clone();
-    let cur = tokens.get(i)?.clone();
-    tokens[i] = if cur == "~" {
-        tokens.iter().rev().find(|x| *x != "~").cloned().unwrap_or_else(|| "1".into())
-    } else {
-        "~".into()
-    };
-    Some(write(text, &t, &tokens))
-}
-
-/// Ganzzahlige Kachel um `delta` ändern (Pausen und Namen bleiben).
-pub fn bump(text: &str, i: usize, delta: i64) -> Option<String> {
-    let t = find(text)?;
-    let mut tokens = t.tokens.clone();
-    let n: i64 = tokens.get(i)?.parse().ok()?;
-    tokens[i] = (n + delta).max(0).to_string();
-    Some(write(text, &t, &tokens))
 }
 
 #[cfg(test)]
@@ -84,12 +119,16 @@ mod tests {
     }
 
     #[test]
-    fn toggles_and_bumps_in_the_text() {
-        let src = "kick = \"1 ~ 1 ~\" | pick(kit)";
-        assert_eq!(toggle(src, 1).unwrap(), "kick = \"1 1 1 ~\" | pick(kit)");
-        assert_eq!(toggle(src, 0).unwrap(), "kick = \"~ ~ 1 ~\" | pick(kit)");
-        assert_eq!(bump(src, 2, 2).unwrap(), "kick = \"1 ~ 3 ~\" | pick(kit)");
-        assert!(bump(src, 1, 1).is_none());
-        assert_eq!(toggle("a = \"~ ~\"", 0).unwrap(), "a = \"1 ~\"");
+    fn notes_roundtrip_with_weights_and_rests() {
+        let t = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let (notes, cols) = notes_of(&t("1@3 ~ 4 ~@2"));
+        assert_eq!(cols, 7);
+        assert_eq!(notes, vec![Note { start: 0, len: 3, tok: "1".into() }, Note { start: 4, len: 1, tok: "4".into() }]);
+        // Pausen mit Gewicht werden einzelne Pausen
+        assert_eq!(steps_of(&notes, cols), t("1@3 ~ 4 ~ ~"));
+        assert!(fits(&notes, Some(1), 3, 2, cols));
+        assert!(!fits(&notes, Some(1), 2, 2, cols));
+        assert!(!fits(&notes, None, 6, 2, cols));
+        assert!(flat_token("1@3") && flat_token("~@2") && !flat_token("1@") && !flat_token("1@0"));
     }
 }
