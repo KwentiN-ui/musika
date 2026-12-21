@@ -3,12 +3,25 @@
 use crate::value::{Event, Value};
 use musika_core::{Span, Tiles, Time};
 use num_rational::Ratio;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 pub type Query = dyn Fn(Span, &mut Vec<Event>);
 
 #[derive(Clone)]
-pub struct Pat(pub Rc<Query>);
+pub struct Pat(pub Rc<Query>, Rc<RefCell<HeldCache>>);
+
+/// Zuletzt abgefragtes Fenster `[von, bis)` samt Ereignissen; `held_at` liest daraus, solange es passt
+/// (aufeinanderfolgende Abtastwerte fragen sonst Tausende Male dasselbe Muster ab).
+#[derive(Default)]
+struct HeldCache {
+    from: Time,
+    to: Time,
+    /// Ereignis, das bei `from` galt
+    base: Option<Event>,
+    /// Ereignisse mit Beginn in `[from, to)`
+    events: Vec<Event>,
+}
 
 pub fn floor_t(t: Time) -> i64 {
     t.floor().to_integer()
@@ -36,7 +49,7 @@ pub fn hash01(seed: u64, t: Time, salt: u64) -> f64 {
 
 impl Pat {
     pub fn new(f: impl Fn(Span, &mut Vec<Event>) + 'static) -> Pat {
-        Pat(Rc::new(f))
+        Pat(Rc::new(f), Rc::default())
     }
 
     pub fn empty() -> Pat {
@@ -55,13 +68,24 @@ impl Pat {
     /// Wert des letzten Ereignisses, das bis `t` begonnen hat (Halten, Regel 2).
     pub fn held_at(&self, t: Time) -> Option<Event> {
         let eps = Ratio::new(1, 1 << 20);
+        {
+            let c = self.1.borrow();
+            if t >= c.from && t + eps <= c.to {
+                return c.events.iter().rfind(|e| e.start <= t).or(c.base.as_ref()).cloned();
+            }
+        }
+        let mut base = None;
         for back in [1i64, 4, 32] {
             let ev = self.query(Span::new(t - Ratio::from_integer(back), t + eps));
             if let Some(e) = ev.into_iter().rfind(|e| e.start <= t) {
-                return Some(e);
+                base = Some(e);
+                break;
             }
         }
-        None
+        let to = t + Ratio::from_integer(2);
+        let events: Vec<Event> = self.query(Span::new(t, to)).into_iter().filter(|e| e.start > t).collect();
+        *self.1.borrow_mut() = HeldCache { from: t, to, base: base.clone(), events };
+        base
     }
 
     pub fn map_events(self, f: impl Fn(Event) -> Option<Event> + 'static) -> Pat {
