@@ -919,7 +919,11 @@ impl App {
                 let editing =
                     self.drag_cell == Some(k) && ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
                 if !editing && self.drag_cell == Some(k) {
+                    // Zug ohne Loslass-Meldung (Fokusverlust o. ä.): trotzdem übernehmen, sonst bliebe der Text hängen
                     self.drag_cell = None;
+                    if self.cells[k] != self.committed[k] {
+                        self.commit(k);
+                    }
                 }
                 let sel = self.sel.clone().filter(|s| s.cell == k && (!live || editing));
                 if let Some(sel) = sel.as_ref() {

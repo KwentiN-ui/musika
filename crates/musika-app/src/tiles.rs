@@ -105,29 +105,6 @@ pub fn write(text: &str, t: &Tiles, tokens: &[String]) -> String {
     format!("{}{}{}", &text[..t.range.start], tokens.join(" "), &text[t.range.end..])
 }
 
-/// Kachel `i` ein- oder ausschalten: eine Pause wird zum letzten Wert der Zeile (sonst `1`),
-/// alles andere wird zur Pause.
-pub fn toggle(text: &str, i: usize) -> Option<String> {
-    let t = find(text)?;
-    let mut tokens = t.tokens.clone();
-    let cur = tokens.get(i)?.clone();
-    tokens[i] = if cur == "~" {
-        tokens.iter().rev().find(|x| *x != "~").cloned().unwrap_or_else(|| "1".into())
-    } else {
-        "~".into()
-    };
-    Some(write(text, &t, &tokens))
-}
-
-/// Ganzzahlige Kachel um `delta` ändern (Pausen und Namen bleiben).
-pub fn bump(text: &str, i: usize, delta: i64) -> Option<String> {
-    let t = find(text)?;
-    let mut tokens = t.tokens.clone();
-    let n: i64 = tokens.get(i)?.parse().ok()?;
-    tokens[i] = (n + delta).max(0).to_string();
-    Some(write(text, &t, &tokens))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,15 +130,5 @@ mod tests {
         assert!(!fits(&notes, Some(1), 2, 2, cols));
         assert!(!fits(&notes, None, 6, 2, cols));
         assert!(flat_token("1@3") && flat_token("~@2") && !flat_token("1@") && !flat_token("1@0"));
-    }
-
-    #[test]
-    fn toggles_and_bumps_in_the_text() {
-        let src = "kick = \"1 ~ 1 ~\" | pick(kit)";
-        assert_eq!(toggle(src, 1).unwrap(), "kick = \"1 1 1 ~\" | pick(kit)");
-        assert_eq!(toggle(src, 0).unwrap(), "kick = \"~ ~ 1 ~\" | pick(kit)");
-        assert_eq!(bump(src, 2, 2).unwrap(), "kick = \"1 ~ 3 ~\" | pick(kit)");
-        assert!(bump(src, 1, 1).is_none());
-        assert_eq!(toggle("a = \"~ ~\"", 0).unwrap(), "a = \"1 ~\"");
     }
 }

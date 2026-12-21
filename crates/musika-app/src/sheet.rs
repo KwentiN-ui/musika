@@ -35,7 +35,11 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
     let (mut notes, mut cols) = tiles::notes_of(&t.tokens);
     let orig = notes.clone();
     let orig_cols = cols;
-    // Zeilenbereich: kleinster bis größter Wert plus zwei Zeilen Rand
+    // Zeilenbereich: kleinster bis größter Wert plus zwei Zeilen Rand. Während eines Zugs bleibt er fest,
+    // sonst wüchse die Fläche unter der Maus mit (Wert läuft davon); neu bemessen wird nach dem Loslassen.
+    let sheet_id = ui.next_auto_id();
+    let frozen_id = sheet_id.with("range");
+    let frozen = ui.data(|d| d.get_temp::<(i64, i64)>(frozen_id)).filter(|_| ui.input(|i| i.pointer.any_down()));
     let (mut lo, mut hi) = (i64::MAX, i64::MIN);
     for v in notes.iter().filter_map(|n| value(&n.tok)) {
         lo = lo.min(v);
@@ -44,10 +48,12 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
     if lo > hi {
         (lo, hi) = (1, 3);
     }
-    let lo = (lo - 2).max(0);
-    let hi = (hi + 2).max(lo + 4);
+    let (lo, hi) = frozen.unwrap_or_else(|| {
+        let lo = (lo - 2).max(0);
+        (lo, (hi + 2).max(lo + 4))
+    });
     let rows = (hi - lo + 1) as usize;
-    let row_h = 12.0f32.max(if rows <= 8 { 16.0 } else { 12.0 });
+    let row_h = if rows <= 8 { 16.0f32 } else { 12.0 };
     let height = rows.min(16) as f32 * row_h;
     let mut result = SheetOut { text: None, finished: false };
     let scroll = rows > 16;
@@ -105,6 +111,7 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
         }
         let grab_id = resp.id.with("grab");
         if resp.drag_started() {
+            ui.data_mut(|d| d.insert_temp(frozen_id, (lo, hi)));
             // gegriffen wird dort, wo die Maustaste gedrückt wurde, nicht wo der Zug erkannt wurde
             let grab = ui.input(|i| i.pointer.press_origin()).and_then(|pos| {
                 let c = col_of(pos.x);
@@ -116,35 +123,32 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
                     Grab::Move { start: n.start, off: c - n.start }
                 })
             });
-            ui.data_mut(|d| {
-                d.insert_temp(
-                    grab_id,
-                    grab.map(|g| match g {
-                        Grab::Move { start, off } => (0u8, start, off),
-                        Grab::Resize { start } => (1u8, start, 0),
-                    }),
-                )
-            });
+            ui.data_mut(|d| d.insert_temp(grab_id, grab));
         }
         if resp.dragged() {
-            let held = ui.data(|d| d.get_temp::<Option<(u8, usize, usize)>>(grab_id)).flatten();
-            if let (Some((kind, start, off)), Some(pos)) = (held, resp.interact_pointer_pos()) {
-                if let Some(i) = notes.iter().position(|n| n.start == start) {
-                    let len = notes[i].len;
-                    if kind == 0 {
-                        let to = (col_of(pos.x) as i64 - off as i64).clamp(0, (cols - len) as i64) as usize;
-                        if tiles::fits(&notes, Some(i), to, len, cols) {
-                            notes[i].start = to;
+            let held = ui.data(|d| d.get_temp::<Option<Grab>>(grab_id)).flatten();
+            if let (Some(grab), Some(pos)) = (held, resp.interact_pointer_pos()) {
+                match grab {
+                    Grab::Move { start, off } => {
+                        if let Some(i) = notes.iter().position(|n| n.start == start) {
+                            let len = notes[i].len;
+                            let to = (col_of(pos.x) as i64 - off as i64).clamp(0, (cols - len) as i64) as usize;
+                            if tiles::fits(&notes, Some(i), to, len, cols) {
+                                notes[i].start = to;
+                            }
+                            if value(&notes[i].tok).is_some() {
+                                notes[i].tok = value_of(pos.y).to_string();
+                            }
+                            let s = notes[i].start;
+                            ui.data_mut(|d| d.insert_temp(grab_id, Some(Grab::Move { start: s, off })));
                         }
-                        if value(&notes[i].tok).is_some() {
-                            notes[i].tok = value_of(pos.y).to_string();
-                        }
-                        let s = notes[i].start;
-                        ui.data_mut(|d| d.insert_temp(grab_id, Some((0u8, s, off))));
-                    } else {
-                        let new_len = (col_of(pos.x) + 1).saturating_sub(start).max(1);
-                        if tiles::fits(&notes, Some(i), start, new_len, cols) {
-                            notes[i].len = new_len;
+                    }
+                    Grab::Resize { start } => {
+                        if let Some(i) = notes.iter().position(|n| n.start == start) {
+                            let new_len = (col_of(pos.x) + 1).saturating_sub(start).max(1);
+                            if tiles::fits(&notes, Some(i), start, new_len, cols) {
+                                notes[i].len = new_len;
+                            }
                         }
                     }
                 }
@@ -153,9 +157,11 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
             if let Some(pos) = resp.interact_pointer_pos() {
                 let c = col_of(pos.x);
                 match at(&notes, c) {
-                    Some(i) => {
+                    // Gelöscht wird nur mit Rechtsklick; ein Linksklick auf eine Note tut (noch) nichts
+                    Some(i) if resp.secondary_clicked() => {
                         notes.remove(i);
                     }
+                    Some(_) => {}
                     None if resp.clicked() => {
                         let tok = if notes.iter().any(|n| value(&n.tok).is_some()) || notes.is_empty() {
                             value_of(pos.y).to_string()
@@ -171,6 +177,7 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
         }
         if resp.drag_stopped() {
             result.finished = true;
+            ui.data_mut(|d| d.remove::<(i64, i64)>(frozen_id));
         }
         if let Some(pos) = resp.hover_pos() {
             if resp.hovered() && at(&notes, col_of(pos.x)).is_none() && !resp.dragged() {

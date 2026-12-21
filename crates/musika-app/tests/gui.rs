@@ -396,21 +396,6 @@ fn changing_the_bass_pattern_while_playing_changes_the_sound() {
 }
 
 #[test]
-fn toggling_a_bass_tile_renders_ok() {
-    let mut h = harness();
-    wait_for_render(&mut h);
-    let k = cell_index(h.state(), "bass_m");
-    let text = h.state().cells[k].clone();
-    let new = musika_app::tiles::toggle(&text, 0).unwrap();
-    println!("{text:?} -> {new:?}");
-    h.state_mut().cells[k] = new;
-    h.state_mut().commit(k);
-    wait_for_render(&mut h);
-    println!("status: {}", h.state().status);
-    assert!(h.state().status.starts_with("Ready"), "{}", h.state().status);
-}
-
-#[test]
 fn a_pause_in_typing_applies_a_readable_cell_by_itself() {
     let mut h = harness();
     wait_for_render(&mut h);
@@ -445,15 +430,14 @@ fn pattern_sheet_shows_notes_and_result_probe() {
 }
 
 fn pointer(h: &mut Harness<'static, App>, x: f32, y: f32, pressed: Option<bool>) {
+    pointer_with(h, x, y, pressed, egui::PointerButton::Primary);
+}
+
+fn pointer_with(h: &mut Harness<'static, App>, x: f32, y: f32, pressed: Option<bool>, button: egui::PointerButton) {
     let pos = egui::pos2(x, y);
     h.event(egui::Event::PointerMoved(pos));
     if let Some(down) = pressed {
-        h.event(egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: down,
-            modifiers: Modifiers::NONE,
-        });
+        h.event(egui::Event::PointerButton { pos, button, pressed: down, modifiers: Modifiers::NONE });
     }
     h.step();
 }
@@ -479,7 +463,6 @@ fn dragging_a_note_in_the_sheet_changes_the_text_and_applies_on_release() {
     assert!(h.state().is_busy(), "applied on release");
     wait_for_render(&mut h);
     assert!(h.state().cells[k].contains("\"1 ~ 1 ~ 5 1 5 ~\""));
-    // Klick auf eine Note löscht sie, Klick auf Leeres setzt eine
     #[cfg(target_os = "linux")]
     h.snapshot("sheet_dragged");
 }
@@ -492,10 +475,14 @@ fn clicking_in_the_sheet_sets_and_clears_notes() {
     h.state_mut().scroll_to = Some(k);
     h.run();
     h.run();
-    // Klick auf die erste Note (Spalte 0, Wert 1) löscht sie
+    // Linksklick auf eine Note ändert nichts, Rechtsklick löscht sie
     pointer(&mut h, 80.0, 444.0, None);
     pointer(&mut h, 80.0, 444.0, Some(true));
     pointer(&mut h, 80.0, 444.0, Some(false));
+    h.step();
+    assert!(h.state().cells[k].contains("\"1 ~ 1 3 ~ 1 5 ~\""), "{}", h.state().cells[k]);
+    pointer_with(&mut h, 80.0, 444.0, Some(true), egui::PointerButton::Secondary);
+    pointer_with(&mut h, 80.0, 444.0, Some(false), egui::PointerButton::Secondary);
     h.step();
     assert!(h.state().cells[k].contains("\"~ ~ 1 3 ~ 1 5 ~\""), "{}", h.state().cells[k]);
     // Klick auf Leeres in Spalte 1 setzt eine Note mit dem Wert der Zeile (y 412: Wert 3)
@@ -521,4 +508,25 @@ fn dragging_the_right_edge_of_a_note_changes_its_length() {
     pointer(&mut h, 200.0, 444.0, Some(false));
     h.step();
     assert!(h.state().cells[k].contains("\"1@2 1 3 ~ 1 5 ~\""), "{}", h.state().cells[k]);
+}
+
+#[test]
+fn a_note_held_in_the_top_row_stays_there() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "bass_m");
+    h.state_mut().scroll_to = Some(k);
+    h.run();
+    h.run();
+    // Note `5` (Spalte 6) in die oberste Zeile ziehen und dort still halten: der Wert darf nicht weiterlaufen
+    pointer(&mut h, 800.0, 381.0, None);
+    pointer(&mut h, 800.0, 381.0, Some(true));
+    pointer(&mut h, 800.0, 360.0, None);
+    pointer(&mut h, 800.0, 342.0, None);
+    let held = h.state().cells[k].clone();
+    for _ in 0..10 {
+        h.step();
+    }
+    assert_eq!(h.state().cells[k], held, "value must not run away while the mouse is still");
+    pointer(&mut h, 800.0, 342.0, Some(false));
 }
