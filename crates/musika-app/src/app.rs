@@ -262,7 +262,10 @@ impl App {
             });
         });
         let playing = self.core.as_ref().is_some_and(|c| c.is_playing());
-        if self.is_busy() || playing {
+        if playing {
+            // Abspielmarke flüssig halten: jeder Frame (bei vsync), auch wenn die Maus still steht
+            ui.ctx().request_repaint();
+        } else if self.is_busy() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
