@@ -1,6 +1,5 @@
 # Stück 2: Acid-Linie (einstimmig, mit Gleiten und Akzent)
 # Abgeschrieben aus docs/stuecke.md.
-#! stufe1: linie
 
 tonart = skala(a3, moll)          # aus Stück 1
 

@@ -1,0 +1,1334 @@
+//! Typprüfer. Funktionen werden an der Aufrufstelle mit den Typen des Aufrufs geprüft (keine
+//! allgemeine Typableitung nötig); Meldungen nennen die innere Stelle und den Aufruf (`fehler.md`).
+//! Die Auswertung arbeitet dynamisch nach denselben Regeln; ein geprüftes Projekt läuft ohne Typfehler.
+use crate::builtins::{self, BuiltinId, BuiltinParam, ParamKind};
+use crate::id::Id;
+use crate::model::*;
+use crate::ty::*;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Fehler,
+    Hinweis,
+}
+
+/// Meldung. `{0}`, `{1}` ... in `message` und `hint` stehen für den Text der Knoten in `nodes`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Diagnostic {
+    pub def: Id<Def>,
+    pub node: Id<Node>,
+    pub class: Class,
+    pub message: String,
+    pub hint: Option<String>,
+    pub nodes: Vec<Id<Node>>,
+    /// Aufrufe, über die die Stelle erreicht wurde (innerster zuletzt)
+    pub via: Vec<Id<Node>>,
+}
+
+#[derive(Debug, Default)]
+pub struct Checked {
+    pub def_types: HashMap<Id<Def>, Ty>,
+    pub diagnostics: Vec<Diagnostic>,
+    /// Definitionen, die schweigen (eigener Fehler oder abhängig von einer fehlerhaften)
+    pub silent: HashSet<Id<Def>>,
+}
+
+impl Checked {
+    pub fn errors_of(&self, d: Id<Def>) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics.iter().filter(move |x| x.def == d && x.class == Class::Fehler)
+    }
+}
+
+pub fn check(p: &Project) -> Checked {
+    let mut cx = Cx {
+        p,
+        state: HashMap::new(),
+        diags: vec![],
+        cur: Id::new(0),
+        via: vec![],
+        depth: 0,
+        closures: HashMap::new(),
+    };
+    for d in &p.defs {
+        let _ = cx.check_def(d.id);
+    }
+    let mut out = Checked { diagnostics: cx.diags, ..Default::default() };
+    for (id, s) in cx.state {
+        match s {
+            DefState::Done(Some(t)) => {
+                out.def_types.insert(id, t);
+            }
+            _ => {
+                out.silent.insert(id);
+            }
+        }
+    }
+    out
+}
+
+// --- Gerüst -------------------------------------------------------------------------------
+
+#[derive(Clone)]
+enum Slot {
+    Ty(Ty),
+    Todo(Arc<Node>, Env),
+    Busy,
+}
+
+type Scope = Rc<RefCell<HashMap<Id<Local>, Slot>>>;
+
+#[derive(Clone, Default)]
+struct Env {
+    scopes: Vec<Scope>,
+    ev: Option<EvTy>,
+}
+
+impl Env {
+    fn with_scope(&self) -> (Env, Scope) {
+        let s: Scope = Rc::new(RefCell::new(HashMap::new()));
+        let mut e = self.clone();
+        e.scopes.push(s.clone());
+        (e, s)
+    }
+}
+
+enum DefState {
+    Busy,
+    Done(Option<Ty>),
+}
+
+#[derive(Debug)]
+enum Fail {
+    Reported,
+    Silent,
+}
+
+type R<T = Ty> = Result<T, Fail>;
+
+struct Cx<'a> {
+    p: &'a Project,
+    state: HashMap<Id<Def>, DefState>,
+    diags: Vec<Diagnostic>,
+    cur: Id<Def>,
+    via: Vec<Id<Node>>,
+    depth: usize,
+    closures: HashMap<Id<Node>, (Arc<Node>, Env)>,
+}
+
+/// Eingabe eines Aufrufs mit berechnetem Typ.
+#[derive(Clone)]
+struct TArg {
+    key: ParamKey,
+    ty: Ty,
+    node: Arc<Node>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Expect {
+    Any,
+    NumNone,
+    Int,
+    Freq,
+    Time,
+    Level,
+    Bool,
+    /// Tonsignal: Zahl ohne Einheit (als Signal)
+    Audio,
+}
+
+fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
+    use BuiltinId as B;
+    use BuiltinParam as P;
+    match (b, p) {
+        (B::Sinus | B::Säge | B::Dreieck | B::Phase | B::Oszillator, P::Frequenz) => Expect::Freq,
+        (B::Rechteck, P::Frequenz) => Expect::Freq,
+        (B::Rechteck, P::Breite) => Expect::NumNone,
+        (B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Allpass | B::Kamm | B::Equalizer, P::Grenze) => {
+            Expect::Freq
+        }
+        (B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Allpass | B::Kamm | B::Equalizer, P::Güte) => {
+            Expect::NumNone
+        }
+        (B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Allpass | B::Kamm | B::Equalizer, P::In) => {
+            Expect::Audio
+        }
+        (B::Abfall, P::Zeit) => Expect::Time,
+        (B::Adsr, P::An | P::Ab | P::Aus) => Expect::Time,
+        (B::Adsr, P::Halten) => Expect::NumNone,
+        (B::Glätten | B::Verzögerung, P::Zeit) => Expect::Time,
+        (B::Verzerren, P::Antrieb) => Expect::Level,
+        (B::Pan, P::Lage) => Expect::NumNone,
+        (
+            B::Pan | B::Summe | B::Begrenzen | B::Hall | B::Echo | B::Chor | B::Phaser | B::Breite | B::Kompressor,
+            P::In,
+        ) => Expect::Audio,
+        (B::Hall, P::Größe) => Expect::NumNone,
+        (B::Echo, P::Abstand) => Expect::Time,
+        (B::Echo, P::Rückgabe) => Expect::NumNone,
+        (B::Rauschen, P::Farbe) => Expect::NumNone,
+        (B::Skala, P::Grundton) => Expect::Freq,
+        (B::Zufall, P::Saat) => Expect::NumNone,
+        (B::Rampe, P::Von | P::Bis) => Expect::NumNone,
+        (B::Schnell | B::Langsam, P::Faktor) => Expect::NumNone,
+        (B::ManchmalWeg, P::P) => Expect::NumNone,
+        (B::ManchmalWeg, P::Saat) => Expect::NumNone,
+        (B::Jede, P::N) => Expect::Int,
+        (B::Spielen, P::Stimmen) => Expect::Int,
+        (B::Wenn, P::Bedingung) => Expect::Bool,
+        (B::Wo | B::Abschneiden, P::Bedingung | P::Gruppe) => Expect::Bool,
+        _ => Expect::Any,
+    }
+}
+
+fn expect_name(e: Expect) -> &'static str {
+    match e {
+        Expect::Any => "einen Wert",
+        Expect::NumNone => "eine Zahl ohne Einheit",
+        Expect::Int => "eine ganze Zahl",
+        Expect::Freq => "eine Frequenz",
+        Expect::Time => "eine Zeit",
+        Expect::Level => "einen Pegel",
+        Expect::Bool => "einen Wahrheitswert",
+        Expect::Audio => "ein Tonsignal",
+    }
+}
+
+/// Eingebaute Funktionen, die Ton erzeugen und deren Eingänge nur geprüft werden.
+fn is_audio_fn(b: BuiltinId) -> bool {
+    use BuiltinId as B;
+    matches!(
+        b,
+        B::Sinus
+            | B::Säge
+            | B::Dreieck
+            | B::Rechteck
+            | B::Phase
+            | B::Oszillator
+            | B::Rauschen
+            | B::Tiefpass
+            | B::Hochpass
+            | B::Bandpass
+            | B::Kerbe
+            | B::Allpass
+            | B::Kamm
+            | B::Equalizer
+            | B::Abfall
+            | B::Adsr
+            | B::Glätten
+            | B::Verzerren
+            | B::Hall
+            | B::Echo
+            | B::Chor
+            | B::Phaser
+            | B::Begrenzen
+            | B::Breite
+            | B::Kompressor
+            | B::Verzögerung
+            | B::Hüllkurve
+            | B::Auslösen
+            | B::PegelFn
+            | B::Sättigen
+            | B::Falten
+            | B::Stufen
+            | B::Abtastrate
+            | B::Integral
+    )
+}
+
+fn leaf_of(t: &Ty) -> &Ty {
+    match t {
+        Ty::Sig(x) => leaf_of(x),
+        Ty::Events(e) => leaf_of(&e.value),
+        Ty::List(x) => leaf_of(x),
+        t => t,
+    }
+}
+
+fn dim_of(t: &Ty) -> Option<Dim> {
+    match t {
+        Ty::Int => Some(Dim::NONE),
+        Ty::Num(d) => Some(*d),
+        _ => None,
+    }
+}
+
+/// Gemeinsamer Typ zweier Werte (Ganzzahl und Zahl werden Zahl).
+fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
+    Some(match (a, b) {
+        (Ty::Int, Ty::Int) => Ty::Int,
+        (Ty::Int, Ty::Num(Dim::NONE)) | (Ty::Num(Dim::NONE), Ty::Int) => Ty::NUM,
+        (Ty::Num(x), Ty::Num(y)) if x == y => Ty::Num(*x),
+        (Ty::Bool, Ty::Bool) => Ty::Bool,
+        (Ty::Text, Ty::Text) => Ty::Text,
+        (Ty::ScaleKind, Ty::ScaleKind) => Ty::ScaleKind,
+        (Ty::List(x), Ty::List(y)) => Ty::List(Box::new(unify(x, y)?)),
+        (Ty::Sig(x), Ty::Sig(y)) => Ty::sig(unify(x, y)?),
+        (Ty::Sig(x), y) | (y, Ty::Sig(x)) => Ty::sig(unify(x, y)?),
+        (Ty::Events(x), Ty::Events(y)) => {
+            let fields =
+                x.fields.iter().filter(|(k, t)| y.fields.iter().any(|(k2, t2)| k == k2 && t == t2)).cloned().collect();
+            Ty::Events(Box::new(EvTy { value: unify(&x.value, &y.value)?, fields }))
+        }
+        (Ty::Func(x), Ty::Func(y)) => {
+            let mut v: Vec<FuncRef> = (**x).clone();
+            for f in y.iter() {
+                if !v.contains(f) {
+                    v.push(f.clone());
+                }
+            }
+            Ty::Func(Arc::new(v))
+        }
+        (Ty::Bundle(x), Ty::Bundle(y)) if x == y => Ty::Bundle(x.clone()),
+        _ => return None,
+    })
+}
+
+#[derive(Clone)]
+enum Shape {
+    Scalar,
+    Sig,
+    Events(Vec<(FieldKey, Ty)>),
+}
+
+fn shape_leaf(t: &Ty) -> (Shape, Ty) {
+    match t {
+        Ty::Events(e) => (Shape::Events(e.fields.clone()), e.value.clone()),
+        Ty::Sig(x) => (Shape::Sig, (**x).clone()),
+        t => (Shape::Scalar, t.clone()),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Cmp,
+    Eq,
+}
+
+fn op_of(b: BuiltinId) -> Option<Op> {
+    Some(match b {
+        BuiltinId::Add => Op::Add,
+        BuiltinId::Sub => Op::Sub,
+        BuiltinId::Mul => Op::Mul,
+        BuiltinId::Div => Op::Div,
+        BuiltinId::Lt | BuiltinId::Gt | BuiltinId::Le | BuiltinId::Ge => Op::Cmp,
+        BuiltinId::Eq | BuiltinId::Ne => Op::Eq,
+        _ => return None,
+    })
+}
+
+struct OpErr {
+    message: String,
+    hint: Option<String>,
+}
+
+fn op_err(m: impl Into<String>, h: Option<String>) -> OpErr {
+    OpErr { message: m.into(), hint: h }
+}
+
+fn plus_minus(a: Dim, b: Dim, add: bool) -> Option<Dim> {
+    Some(match (a, b) {
+        (Dim::Phys { .. }, Dim::Phys { .. }) if a == b => a,
+        (Dim::FREQ, Dim::Interval) => Dim::FREQ,
+        (Dim::Interval, Dim::FREQ) if add => Dim::FREQ,
+        (Dim::Interval, Dim::Interval) => Dim::Interval,
+        (Dim::Level, Dim::Level) => Dim::Level,
+        _ => return None,
+    })
+}
+
+fn mul_dim(a: Dim, b: Dim) -> Option<Dim> {
+    Some(match (a, b) {
+        (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 + s2, t: t1 + t2 },
+        (Dim::Interval, Dim::NONE) | (Dim::NONE, Dim::Interval) => Dim::Interval,
+        // Pegel mal Signal verstärkt: das Ergebnis bleibt ein Signal ohne Einheit
+        (Dim::Level, Dim::NONE) | (Dim::NONE, Dim::Level) => Dim::NONE,
+        _ => return None,
+    })
+}
+
+fn div_dim(a: Dim, b: Dim) -> Option<Dim> {
+    Some(match (a, b) {
+        (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 - s2, t: t1 - t2 },
+        (Dim::Interval, Dim::NONE) => Dim::Interval,
+        (Dim::Level, Dim::NONE) => Dim::Level,
+        _ => return None,
+    })
+}
+
+/// Rechnen auf Blättern; Listen verteilen (Regel 4).
+fn leaf_op(op: Op, a: &Ty, b: &Ty) -> Result<Ty, OpErr> {
+    match (a, b) {
+        (Ty::List(x), Ty::List(y)) => return Ok(Ty::List(Box::new(leaf_op(op, x, y)?))),
+        (Ty::List(x), y) => return Ok(Ty::List(Box::new(leaf_op(op, x, y)?))),
+        (x, Ty::List(y)) => return Ok(Ty::List(Box::new(leaf_op(op, x, y)?))),
+        _ => {}
+    }
+    if op == Op::Eq {
+        return if unify(a, b).is_some() {
+            Ok(Ty::Bool)
+        } else {
+            Err(op_err(format!("{} und {} lassen sich nicht vergleichen", a.name(), b.name()), None))
+        };
+    }
+    let (Some(da), Some(db)) = (dim_of(a), dim_of(b)) else {
+        return Err(op_err(format!("Rechnen mit {} und {} ist nicht definiert", a.name(), b.name()), None));
+    };
+    let both_int = matches!((a, b), (Ty::Int, Ty::Int));
+    let mk = |d: Dim| if d.is_none() && both_int { Ty::Int } else { Ty::Num(d) };
+    match op {
+        Op::Add | Op::Sub => match plus_minus(da, db, op == Op::Add) {
+            Some(d) => Ok(mk(d)),
+            None => {
+                let verb = if op == Op::Add { "plus" } else { "minus" };
+                let hint =
+                    (da == Dim::FREQ && db.is_none()).then(|| "Gemeint `{1} ht`, `{1} Hz` oder `* {1}`?".to_string());
+                Err(op_err(format!("{} {verb} {} ist nicht definiert", da.name(), db.name()), hint))
+            }
+        },
+        Op::Mul => mul_dim(da, db)
+            .map(mk)
+            .ok_or_else(|| op_err(format!("{} mal {} ist nicht definiert", da.name(), db.name()), None)),
+        Op::Div => div_dim(da, db)
+            .map(|d| if both_int { Ty::NUM } else { Ty::Num(d) })
+            .ok_or_else(|| op_err(format!("{} durch {} ist nicht definiert", da.name(), db.name()), None)),
+        Op::Cmp => {
+            if da == db {
+                Ok(Ty::Bool)
+            } else {
+                Err(op_err(format!("{} und {} lassen sich nicht vergleichen", da.name(), db.name()), None))
+            }
+        }
+        Op::Eq => unreachable!(),
+    }
+}
+
+fn is_mixable(elem: &Ty) -> bool {
+    match elem {
+        Ty::Num(_) => true,
+        // Formen sind mischbar (Wavetable), Klänge nicht
+        Ty::Func(f) => f.iter().all(|r| matches!(r, FuncRef::Builtin(_))),
+        _ => false,
+    }
+}
+
+impl Cx<'_> {
+    fn report(&mut self, node: &Node, message: impl Into<String>, hint: Option<String>, nodes: Vec<Id<Node>>) -> Fail {
+        self.diags.push(Diagnostic {
+            def: self.cur,
+            node: node.id,
+            class: Class::Fehler,
+            message: message.into(),
+            hint,
+            nodes,
+            via: self.via.clone(),
+        });
+        Fail::Reported
+    }
+
+    fn check_def(&mut self, id: Id<Def>) -> R {
+        match self.state.get(&id) {
+            Some(DefState::Done(Some(t))) => return Ok(t.clone()),
+            Some(DefState::Done(None)) => return Err(Fail::Silent),
+            Some(DefState::Busy) => {
+                let d = self.p.def(id).cloned();
+                if let Some(d) = d {
+                    let name = d.name.clone();
+                    self.report(
+                        &d.body,
+                        format!("Kreis ohne Gedächtnis: `{name}` hängt von sich selbst ab"),
+                        Some("Ein Kreis braucht `verzögerung` oder `integral`.".into()),
+                        vec![],
+                    );
+                }
+                return Err(Fail::Reported);
+            }
+            None => {}
+        }
+        let Some(def) = self.p.def(id).cloned() else { return Err(Fail::Silent) };
+        self.state.insert(id, DefState::Busy);
+        let saved = (self.cur, std::mem::take(&mut self.via));
+        self.cur = id;
+        let r = match &def.body.expr {
+            Expr::Invalid(_) => Err(Fail::Silent),
+            Expr::Lambda { .. } => Ok(Ty::func(FuncRef::Def(id))),
+            _ => self.ty_of(&def.body, &Env::default()),
+        };
+        self.cur = saved.0;
+        self.via = saved.1;
+        self.state.insert(id, DefState::Done(r.as_ref().ok().cloned()));
+        r
+    }
+
+    fn lookup_local(&mut self, node: &Node, id: Id<Local>, env: &Env) -> R {
+        for s in env.scopes.iter().rev() {
+            let slot = s.borrow().get(&id).cloned();
+            match slot {
+                Some(Slot::Ty(t)) => return Ok(t),
+                Some(Slot::Busy) => {
+                    return Err(self.report(
+                        node,
+                        "Kreis ohne Gedächtnis in lokalen Definitionen",
+                        Some("Ein Kreis braucht `verzögerung` oder `integral`.".into()),
+                        vec![],
+                    ))
+                }
+                Some(Slot::Todo(value, denv)) => {
+                    s.borrow_mut().insert(id, Slot::Busy);
+                    let r = self.ty_of(&value, &denv);
+                    match &r {
+                        Ok(t) => {
+                            s.borrow_mut().insert(id, Slot::Ty(t.clone()));
+                        }
+                        Err(_) => {
+                            s.borrow_mut().remove(&id);
+                        }
+                    }
+                    return r;
+                }
+                None => {}
+            }
+        }
+        Err(Fail::Silent)
+    }
+
+    fn ty_of(&mut self, n: &Arc<Node>, env: &Env) -> R {
+        match &n.expr {
+            Expr::Lit(l) => Ok(match l {
+                Lit::Int(_) => Ty::Int,
+                Lit::Num(_, u) => Ty::Num(match u {
+                    Unit::None | Unit::Percent => Dim::NONE,
+                    Unit::Ms | Unit::S => Dim::TIME,
+                    Unit::Hz | Unit::KHz => Dim::FREQ,
+                    Unit::Ht | Unit::Okt | Unit::Cent => Dim::Interval,
+                    Unit::Db => Dim::Level,
+                }),
+                Lit::Takt(_) => Ty::Num(Dim::BARS),
+                Lit::Note(_) => Ty::Num(Dim::FREQ),
+                Lit::Bool(_) => Ty::Bool,
+                Lit::Text(_) => Ty::Text,
+            }),
+            Expr::Pattern(t) => self.pattern_ty(t, env),
+            Expr::List(items) => {
+                let mut acc: Option<Ty> = None;
+                for i in items {
+                    let t = self.ty_of(&i.value, env)?;
+                    acc = Some(match acc {
+                        None => t,
+                        Some(a) => match unify(&a, &t) {
+                            Some(u) => u,
+                            None => {
+                                return Err(self.report(
+                                    &i.value,
+                                    format!("Die Liste mischt {} und {}", a.name(), t.name()),
+                                    None,
+                                    vec![],
+                                ))
+                            }
+                        },
+                    });
+                }
+                Ok(Ty::List(Box::new(acc.unwrap_or(Ty::Int))))
+            }
+            Expr::Bundle(fs) => {
+                let mut v = vec![];
+                for (k, x) in fs {
+                    v.push((*k, self.ty_of(x, env)?));
+                }
+                Ok(Ty::Bundle(v))
+            }
+            Expr::Def(id) => self.check_def(*id),
+            Expr::Builtin(b) => {
+                let info = builtins::info(*b);
+                if info.params.is_empty() {
+                    self.builtin_call(n, *b, &[], env)
+                } else {
+                    Ok(Ty::func(FuncRef::Builtin(*b)))
+                }
+            }
+            Expr::Local(id) => self.lookup_local(n, *id, env),
+            Expr::Call { func, args } => self.call(n, func, args, env),
+            Expr::Lambda { .. } => {
+                self.closures.insert(n.id, (n.clone(), env.clone()));
+                Ok(Ty::func(FuncRef::Closure(n.id)))
+            }
+            Expr::Block { lets, result } => {
+                let (benv, scope) = env.with_scope();
+                for l in lets {
+                    scope.borrow_mut().insert(l.id, Slot::Todo(l.value.clone(), benv.clone()));
+                }
+                // Alle Definitionen des Blocks prüfen, auch unbenutzte
+                for l in lets {
+                    if matches!(l.value.expr, Expr::Lambda { .. }) {
+                        continue;
+                    }
+                    self.lookup_local(&l.value, l.id, &benv)?;
+                }
+                for l in lets {
+                    if let Expr::Lambda { .. } = l.value.expr {
+                        self.closures.insert(l.value.id, (l.value.clone(), benv.clone()));
+                        scope.borrow_mut().insert(l.id, Slot::Ty(Ty::func(FuncRef::Closure(l.value.id))));
+                    }
+                }
+                self.ty_of(result, &benv)
+            }
+            Expr::Field { of, field } => {
+                let t = self.ty_of(of, env)?;
+                self.field_of(n, &t, *field)
+            }
+            Expr::EventField(k) => match &env.ev {
+                Some(ev) => {
+                    let ev = ev.clone();
+                    self.event_field(n, &ev, *k)
+                }
+                None => Err(self.report(n, "Ein Ereignisfeld gibt es nur in Ausdrücken über Ereignisse", None, vec![])),
+            },
+            Expr::FieldName(_) => Ok(Ty::Text),
+            Expr::Invalid(_) => Err(Fail::Silent),
+        }
+    }
+
+    fn field_name(&self, k: FieldKey) -> String {
+        match k {
+            FieldKey::Builtin(b) => b.label().into(),
+            FieldKey::User(id) => self.p.field(id).map_or_else(|| "?".into(), |f| f.name.clone()),
+        }
+    }
+
+    fn field_of(&mut self, n: &Node, t: &Ty, k: FieldKey) -> R {
+        match t {
+            Ty::Bundle(fs) => match fs.iter().find(|(x, _)| *x == k) {
+                Some((_, t)) => Ok(t.clone()),
+                None => {
+                    let name = self.field_name(k);
+                    Err(self.report(
+                        n,
+                        format!("Feld `{name}` fehlt"),
+                        Some(format!("`mit({name}: 0)` am Muster oder `e.{name} | sonst(0)` in der Stimme.")),
+                        vec![],
+                    ))
+                }
+            },
+            t => {
+                let name = self.field_name(k);
+                Err(self.report(n, format!("`.{name}` verlangt ein Bündel, gefunden: {}", t.name()), None, vec![]))
+            }
+        }
+    }
+
+    fn event_field(&mut self, n: &Node, ev: &EvTy, k: FieldKey) -> R {
+        use crate::builtins::BuiltinField as F;
+        match k {
+            FieldKey::Builtin(F::Wert) => Ok(ev.value.clone()),
+            FieldKey::Builtin(F::Stärke) => Ok(Ty::NUM),
+            FieldKey::Builtin(F::Beginn | F::Dauer | F::Ende) => Ok(Ty::Num(Dim::BARS)),
+            k => match ev.fields.iter().find(|(x, _)| *x == k) {
+                Some((_, t)) => Ok(t.clone()),
+                None => {
+                    let name = self.field_name(k);
+                    Err(self.report(
+                        n,
+                        format!("Feld `{name}` fehlt"),
+                        Some(format!("`mit({name}: 0)` am Muster ergänzen.")),
+                        vec![],
+                    ))
+                }
+            },
+        }
+    }
+
+    fn pattern_ty(&mut self, t: &Tiles, env: &Env) -> R {
+        let mut leaves: Vec<Arc<Node>> = vec![];
+        fn collect(t: &Tiles, out: &mut Vec<Arc<Node>>) {
+            match t {
+                Tiles::Atom(n) => out.push(n.clone()),
+                Tiles::Seq(s) => s.iter().for_each(|s| collect(&s.tile, out)),
+                Tiles::Stack(v) | Tiles::Alt(v) | Tiles::Bars(v) => v.iter().for_each(|t| collect(t, out)),
+                Tiles::Fast(t, _) | Tiles::Slow(t, _) | Tiles::Maybe(t, _) => collect(t, out),
+                Tiles::Euclid { tile, .. } => collect(tile, out),
+                Tiles::Rest => {}
+            }
+        }
+        collect(t, &mut leaves);
+        let mut acc: Option<Ty> = None;
+        for l in &leaves {
+            let lt = self.ty_of(l, env)?;
+            if !matches!(lt, Ty::Int | Ty::Num(_) | Ty::Bool) {
+                return Err(self.report(
+                    l,
+                    format!("Im Muster steht {}, erwartet: eine Zahl", lt.name()),
+                    None,
+                    vec![],
+                ));
+            }
+            acc = Some(match acc {
+                None => lt,
+                Some(a) => match unify(&a, &lt) {
+                    Some(u) => u,
+                    None => {
+                        return Err(self.report(
+                            l,
+                            format!("Das Muster mischt {} und {}", a.name(), lt.name()),
+                            None,
+                            vec![],
+                        ))
+                    }
+                },
+            });
+        }
+        Ok(Ty::events(acc.unwrap_or(Ty::Int)))
+    }
+
+    // --- Aufrufe ------------------------------------------------------------------------------
+
+    fn call(&mut self, n: &Arc<Node>, func: &Arc<Node>, args: &[Arg], env: &Env) -> R {
+        // Eingebaut und eigene Funktionen unterscheiden sich nur in der Regelquelle.
+        match &func.expr {
+            Expr::Builtin(b) => {
+                let tys = self.builtin_args(n, *b, args, env)?;
+                self.builtin_call(n, *b, &tys, env)
+            }
+            _ => {
+                let ft = self.ty_of(func, env)?;
+                let Ty::Func(cands) = &ft else {
+                    return Err(self.report(
+                        func,
+                        format!("Hier wird {} aufgerufen, keine Funktion", ft.name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                let mut tys = vec![];
+                for a in args {
+                    tys.push(TArg { key: a.key, ty: self.ty_of(&a.value, env)?, node: a.value.clone() });
+                }
+                let mut acc: Option<Ty> = None;
+                for c in cands.iter() {
+                    let t = self.apply(n, c, &tys)?;
+                    acc = Some(match acc {
+                        None => t,
+                        Some(a) => unify(&a, &t).unwrap_or(t),
+                    });
+                }
+                acc.ok_or(Fail::Silent)
+            }
+        }
+    }
+
+    /// Typen der Argumente einer eingebauten Funktion; Ereignisausdrücke sehen die Felder von `in`.
+    fn builtin_args(&mut self, n: &Arc<Node>, b: BuiltinId, args: &[Arg], env: &Env) -> R<Vec<TArg>> {
+        let info = builtins::info(b);
+        let mut out = vec![];
+        let mut main_ev: Option<EvTy> = None;
+        for a in args {
+            let ParamKey::Builtin(pk) = a.key else {
+                // Feldargument (`mit(feld: ...)`): normaler Ausdruck
+                let t = self.ty_of(&a.value, env)?;
+                out.push(TArg { key: a.key, ty: t, node: a.value.clone() });
+                continue;
+            };
+            let kind = info.param(pk).map_or(ParamKind::Value, |p| p.kind);
+            let ty = match kind {
+                ParamKind::FieldName | ParamKind::Text => Ty::Text,
+                ParamKind::Event => {
+                    // `in` muss vorher bekannt sein
+                    if main_ev.is_none() {
+                        if let Some(m) = args.iter().find(|x| x.key == ParamKey::Builtin(info.params[0].id)) {
+                            if let Ty::Events(e) = self.ty_of(&m.value, env)? {
+                                main_ev = Some(*e);
+                            }
+                        }
+                    }
+                    let Some(ev) = main_ev.clone() else {
+                        return Err(self.report(
+                            n,
+                            format!("`{}` verlangt Ereignisse als Eingang", info.name),
+                            Some("Ein Muster in Anführungszeichen liefert Ereignisse.".into()),
+                            vec![],
+                        ));
+                    };
+                    let mut e2 = env.clone();
+                    e2.ev = Some(ev);
+                    self.ty_of(&a.value, &e2)?
+                }
+                ParamKind::Value => self.ty_of(&a.value, env)?,
+            };
+            out.push(TArg { key: a.key, ty, node: a.value.clone() });
+        }
+        Ok(out)
+    }
+
+    fn apply(&mut self, call: &Arc<Node>, f: &FuncRef, args: &[TArg]) -> R {
+        match f {
+            FuncRef::Builtin(b) => {
+                // Eingänge in Reihenfolge der Funktion
+                let info = builtins::info(*b);
+                let fixed: Vec<TArg> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| match (a.key, info.params.get(i)) {
+                        (ParamKey::User(_), Some(p)) => TArg { key: ParamKey::Builtin(p.id), ..a.clone() },
+                        _ => a.clone(),
+                    })
+                    .collect();
+                self.builtin_call(call, *b, &fixed, &Env::default())
+            }
+            FuncRef::Def(id) => {
+                let Some(def) = self.p.def(*id).cloned() else { return Err(Fail::Silent) };
+                let Expr::Lambda { params, body } = &def.body.expr else { return Err(Fail::Silent) };
+                self.user_call(call, params, body, args, &Env::default())
+            }
+            FuncRef::Closure(id) => {
+                let Some((node, cenv)) = self.closures.get(id).cloned() else { return Err(Fail::Silent) };
+                let Expr::Lambda { params, body } = &node.expr else { return Err(Fail::Silent) };
+                self.user_call(call, params, body, args, &cenv)
+            }
+        }
+    }
+
+    fn user_call(&mut self, call: &Arc<Node>, params: &[Param], body: &Arc<Node>, args: &[TArg], env: &Env) -> R {
+        if self.depth > 40 {
+            return Err(self.report(
+                call,
+                "Rekursion ohne Gedächtnis: die Funktion ruft sich ohne Ende selbst",
+                None,
+                vec![],
+            ));
+        }
+        let (fenv, scope) = env.with_scope();
+        let mut positional = args.iter().filter(|a| !matches!(a.key, ParamKey::User(_)));
+        for p in params {
+            let given =
+                args.iter().find(|a| a.key == ParamKey::User(p.id)).cloned().or_else(|| positional.next().cloned());
+            let ty = match given {
+                Some(a) => a.ty,
+                None => match &p.default {
+                    Some(d) => self.ty_of(d, env)?,
+                    None => {
+                        let name = p.name.clone();
+                        return Err(self.report(call, format!("Der Eingang `{name}` fehlt"), None, vec![]));
+                    }
+                },
+            };
+            scope.borrow_mut().insert(p.id, Slot::Ty(ty));
+        }
+        self.depth += 1;
+        self.via.push(call.id);
+        let r = self.ty_of(body, &fenv);
+        self.via.pop();
+        self.depth -= 1;
+        r
+    }
+
+    // --- Prüfen einzelner Eingänge --------------------------------------------------------------
+
+    fn expect(&mut self, fname: &str, a: &TArg, pname: BuiltinParam, e: Expect) -> R<()> {
+        let leaf = leaf_of(&a.ty);
+        let ok = match e {
+            Expect::Any => true,
+            Expect::NumNone | Expect::Audio => dim_of(leaf) == Some(Dim::NONE),
+            Expect::Int => matches!(leaf, Ty::Int),
+            Expect::Freq => dim_of(leaf) == Some(Dim::FREQ),
+            Expect::Time => matches!(dim_of(leaf), Some(Dim::TIME | Dim::BARS)),
+            Expect::Level => dim_of(leaf) == Some(Dim::Level),
+            Expect::Bool => matches!(leaf, Ty::Bool),
+        };
+        if ok {
+            return Ok(());
+        }
+        let found = leaf.name();
+        let msg = format!("`{fname}` erwartet für `{}` {}, gefunden: {found}", pname.label(), expect_name(e));
+        let node = a.node.clone();
+        let hint = match (e, leaf) {
+            (Expect::Freq, Ty::Num(Dim::TIME)) => Some(match &node.expr {
+                Expr::Lit(Lit::Num(v, u @ (Unit::Ms | Unit::S))) => {
+                    let secs = if *u == Unit::Ms { v / 1000.0 } else { *v };
+                    format!("meintest du `1 / {{0}}` (= {} Hz)?", fmt_num(1.0 / secs))
+                }
+                _ => "meintest du `1 / {0}`?".to_string(),
+            }),
+            (Expect::Freq, Ty::Int) => Some("Fehlt `wählen(tonart)`?".to_string()),
+            (Expect::Bool, Ty::Int | Ty::Num(_)) => Some("Vergleich fehlt, etwa `{0} > 0.5`".to_string()),
+            _ => None,
+        };
+        Err(self.report(&node, msg, hint, vec![node.id]))
+    }
+
+    fn get(tys: &[TArg], p: BuiltinParam) -> Option<&TArg> {
+        tys.iter().find(|a| a.key == ParamKey::Builtin(p))
+    }
+
+    fn need<'t>(&mut self, call: &Node, b: BuiltinId, tys: &'t [TArg], p: BuiltinParam) -> R<&'t TArg> {
+        match Self::get(tys, p) {
+            Some(a) => Ok(a),
+            None => Err(self.report(
+                call,
+                format!("`{}` fehlt der Eingang `{}`", builtins::info(b).name, p.label()),
+                None,
+                vec![],
+            )),
+        }
+    }
+
+    fn events_of<'t>(&mut self, b: BuiltinId, a: &'t TArg) -> R<&'t EvTy> {
+        match &a.ty {
+            Ty::Events(e) => Ok(e),
+            t => Err(self.report(
+                &a.node,
+                format!("`{}` erwartet Ereignisse, gefunden: {}", builtins::info(b).name, t.name()),
+                Some("Ein Muster in Anführungszeichen liefert Ereignisse.".into()),
+                vec![],
+            )),
+        }
+    }
+
+    fn bin(&mut self, call: &Arc<Node>, b: BuiltinId, tys: &[TArg]) -> R {
+        let op = op_of(b).expect("Operator");
+        let (Some(x), Some(y)) = (Self::get(tys, BuiltinParam::In), Self::get(tys, BuiltinParam::B)) else {
+            return Err(self.report(call, "Operator ohne zwei Seiten", None, vec![]));
+        };
+        let (sa, la) = shape_leaf(&x.ty);
+        let (sb, lb) = shape_leaf(&y.ty);
+        let leaf = match leaf_op(op, &la, &lb) {
+            Ok(t) => t,
+            Err(e) => {
+                let hint = e.hint;
+                return Err(self.report(call, e.message, hint, vec![x.node.id, y.node.id]));
+            }
+        };
+        Ok(match (sa, sb) {
+            (Shape::Events(fields), _) => Ty::Events(Box::new(EvTy { value: leaf, fields })),
+            (Shape::Scalar, Shape::Scalar) => leaf,
+            _ => Ty::sig(leaf),
+        })
+    }
+
+    // --- Eingebaute Funktionen ----------------------------------------------------------------
+
+    fn builtin_call(&mut self, call: &Arc<Node>, b: BuiltinId, tys: &[TArg], env: &Env) -> R {
+        use BuiltinId as B;
+        use BuiltinParam as P;
+        let info = builtins::info(b);
+        let name = info.name;
+        if op_of(b).is_some() {
+            return self.bin(call, b, tys);
+        }
+        match b {
+            B::Neg => {
+                let a = self.need(call, b, tys, P::In)?;
+                let (s, l) = shape_leaf(&a.ty);
+                let leaf = match &l {
+                    Ty::Int => Ty::Int,
+                    Ty::Num(d) => Ty::Num(*d),
+                    t => {
+                        return Err(self.report(
+                            call,
+                            format!("Vorzeichen auf {} ist nicht definiert", t.name()),
+                            None,
+                            vec![],
+                        ))
+                    }
+                };
+                Ok(match s {
+                    Shape::Scalar => leaf,
+                    Shape::Sig => Ty::sig(leaf),
+                    Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: leaf, fields })),
+                })
+            }
+            B::Dur | B::Moll | B::PentatonikDur | B::PentatonikMoll => Ok(Ty::ScaleKind),
+            B::Pi => Ok(Ty::NUM),
+            B::Skala => {
+                let g = self.need(call, b, tys, P::Grundton)?;
+                self.expect(name, g, P::Grundton, Expect::Freq)?;
+                let a = self.need(call, b, tys, P::Art)?;
+                if !matches!(a.ty, Ty::ScaleKind) {
+                    return Err(self.report(
+                        &a.node,
+                        format!("`skala` erwartet für `art` eine Skalenart, gefunden: {}", a.ty.name()),
+                        Some("Vorhanden: `dur`, `moll`, `pentatonik_dur`, `pentatonik_moll`".into()),
+                        vec![],
+                    ));
+                }
+                Ok(Ty::List(Box::new(Ty::Num(Dim::FREQ))))
+            }
+            B::Schnell | B::Langsam | B::ManchmalWeg => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?;
+                let p = if b == B::ManchmalWeg { P::P } else { P::Faktor };
+                let f = self.need(call, b, tys, p)?;
+                self.expect(name, f, p, Expect::NumNone)?;
+                if let Some(s) = Self::get(tys, P::Saat) {
+                    self.expect(name, s, P::Saat, Expect::NumNone)?;
+                }
+                Ok(Ty::Events(Box::new(ev.clone())))
+            }
+            B::Versetzen => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                let u = self.need(call, b, tys, P::Um)?;
+                if !matches!(dim_of(leaf_of(&u.ty)), Some(Dim::NONE | Dim::BARS)) {
+                    let found = leaf_of(&u.ty).name();
+                    return Err(self.report(
+                        &u.node,
+                        format!(
+                            "`versetzen` erwartet für `um` eine Zahl ohne Einheit oder Musikzeit, gefunden: {found}"
+                        ),
+                        None,
+                        vec![],
+                    ));
+                }
+                Ok(Ty::Events(Box::new(ev)))
+            }
+            B::Umkehren => {
+                let a = self.need(call, b, tys, P::In)?;
+                Ok(Ty::Events(Box::new(self.events_of(b, a)?.clone())))
+            }
+            B::Stapeln => {
+                let mut acc: Option<EvTy> = None;
+                for a in tys.iter().filter(|a| a.key == ParamKey::Builtin(P::Elemente)) {
+                    let e = self.events_of(b, a)?.clone();
+                    acc = Some(match acc {
+                        None => e,
+                        Some(x) => match unify(&Ty::Events(Box::new(x.clone())), &Ty::Events(Box::new(e.clone()))) {
+                            Some(Ty::Events(u)) => *u,
+                            _ => {
+                                return Err(self.report(
+                                    &a.node,
+                                    format!("`stapeln` mischt {} und {}", x.value.name(), e.value.name()),
+                                    None,
+                                    vec![],
+                                ))
+                            }
+                        },
+                    });
+                }
+                match acc {
+                    Some(e) => Ok(Ty::Events(Box::new(e))),
+                    None => Err(self.report(call, "`stapeln` braucht mindestens ein Muster", None, vec![])),
+                }
+            }
+            B::Wo | B::Abschneiden => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                let p = if b == B::Wo { P::Bedingung } else { P::Gruppe };
+                let c = self.need(call, b, tys, p)?;
+                self.expect(name, c, p, Expect::Bool)?;
+                Ok(Ty::Events(Box::new(ev)))
+            }
+            B::Jede => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                let n = self.need(call, b, tys, P::N)?;
+                self.expect(name, n, P::N, Expect::Int)?;
+                let f = self.need(call, b, tys, P::F)?;
+                let Ty::Func(cands) = &f.ty else {
+                    return Err(self.report(
+                        &f.node,
+                        format!("`jede` erwartet für `f` eine Funktion, gefunden: {}", f.ty.name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                let mut acc: Option<Ty> = None;
+                for c in cands.iter() {
+                    let t = self.apply(
+                        call,
+                        c,
+                        &[TArg {
+                            key: ParamKey::Builtin(P::In),
+                            ty: Ty::Events(Box::new(ev.clone())),
+                            node: a.node.clone(),
+                        }],
+                    )?;
+                    let Ty::Events(_) = &t else {
+                        return Err(self.report(
+                            &f.node,
+                            format!("Die Funktion in `jede` muss Ereignisse liefern, liefert: {}", t.name()),
+                            None,
+                            vec![],
+                        ));
+                    };
+                    acc = Some(match acc {
+                        None => t,
+                        Some(x) => unify(&x, &t).unwrap_or(t),
+                    });
+                }
+                acc.ok_or(Fail::Silent)
+            }
+            B::Zufall => {
+                let s = self.need(call, b, tys, P::Saat)?;
+                self.expect(name, s, P::Saat, Expect::NumNone)?;
+                Ok(Ty::sig(Ty::NUM))
+            }
+            B::Rampe => {
+                for p in [P::Von, P::Bis] {
+                    let a = self.need(call, b, tys, p)?;
+                    self.expect(name, a, p, Expect::NumNone)?;
+                }
+                Ok(Ty::sig(Ty::NUM))
+            }
+            B::Regler => {
+                let v = self.need(call, b, tys, P::Vorgabe)?;
+                Ok(v.ty.clone())
+            }
+            B::Runden => {
+                let a = self.need(call, b, tys, P::In)?;
+                let (s, l) = shape_leaf(&a.ty);
+                if dim_of(&l) != Some(Dim::NONE) {
+                    self.expect(name, a, P::In, Expect::NumNone)?;
+                }
+                Ok(match s {
+                    Shape::Scalar => Ty::Int,
+                    Shape::Sig => Ty::sig(Ty::Int),
+                    Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: Ty::Int, fields })),
+                })
+            }
+            B::Sonst => {
+                let a = self.need(call, b, tys, P::In)?;
+                let v = self.need(call, b, tys, P::Vorgabe)?;
+                let (s, l) = shape_leaf(&a.ty);
+                let Some(u) = unify(&l, leaf_of(&v.ty)) else {
+                    return Err(self.report(
+                        &v.node,
+                        format!("`sonst` mischt {} und {}", l.name(), v.ty.name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                Ok(match s {
+                    Shape::Scalar => u,
+                    _ => Ty::sig(u),
+                })
+            }
+            B::Wenn => {
+                let c = self.need(call, b, tys, P::Bedingung)?;
+                self.expect(name, c, P::Bedingung, Expect::Bool)?;
+                let d = self.need(call, b, tys, P::Dann)?;
+                let s = self.need(call, b, tys, P::Sonst)?;
+                let Some(u) = unify(&d.ty, &s.ty) else {
+                    return Err(self.report(
+                        &s.node,
+                        format!("`wenn` liefert {} und {}", d.ty.name(), s.ty.name()),
+                        Some("Beide Zweige brauchen denselben Typ.".into()),
+                        vec![],
+                    ));
+                };
+                Ok(if matches!(c.ty, Ty::Sig(_)) && !matches!(u, Ty::Sig(_)) { Ty::sig(u) } else { u })
+            }
+            B::Wählen => {
+                let n = self.need(call, b, tys, P::Nummer)?;
+                let l = self.need(call, b, tys, P::Aus)?;
+                let (_, nleaf) = shape_leaf(&n.ty);
+                let Some(Ty::List(elem)) = (match &l.ty {
+                    Ty::List(e) => Some(Ty::List(e.clone())),
+                    Ty::Sig(x) if matches!(**x, Ty::List(_)) => Some((**x).clone()),
+                    _ => None,
+                }) else {
+                    return Err(self.report(
+                        &l.node,
+                        format!("`wählen` erwartet für `aus` eine Liste, gefunden: {}", l.ty.name()),
+                        Some("Eine Tonart ist `skala(a3, moll)`, ein Kit eine Liste von Klängen.".into()),
+                        vec![],
+                    ));
+                };
+                match nleaf {
+                    Ty::Int => {}
+                    Ty::Num(Dim::NONE) => {
+                        if !is_mixable(&elem) {
+                            return Err(self.report(
+                                &n.node,
+                                format!("`wählen` mit gebrochener Nummer verlangt mischbare Elemente; {} sind nicht mischbar", if matches!(*elem, Ty::Func(_)) { "Klänge".to_string() } else { elem.name() }),
+                                Some("Meintest du `runden`?".into()),
+                                vec![],
+                            ));
+                        }
+                    }
+                    t => {
+                        return Err(self.report(
+                            &n.node,
+                            format!("`wählen` erwartet für `nummer` eine Zahl, gefunden: {}", t.name()),
+                            None,
+                            vec![],
+                        ));
+                    }
+                }
+                let elem = *elem;
+                Ok(match shape_leaf(&n.ty).0 {
+                    Shape::Scalar => elem,
+                    Shape::Sig => Ty::sig(elem),
+                    Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: elem, fields })),
+                })
+            }
+            B::Mit => {
+                let a = self.need(call, b, tys, P::In)?;
+                let mut ev = self.events_of(b, a)?.clone();
+                for t in tys {
+                    let ParamKey::Field(k) = t.key else { continue };
+                    let v = shape_leaf(&t.ty).1;
+                    use crate::builtins::BuiltinField as F;
+                    match k {
+                        FieldKey::Builtin(F::Wert) => ev.value = v,
+                        FieldKey::Builtin(F::Stärke) => {
+                            if dim_of(&v) != Some(Dim::NONE) {
+                                return Err(self.report(
+                                    &t.node,
+                                    format!("`stärke` ist eine Zahl ohne Einheit, gefunden: {}", v.name()),
+                                    None,
+                                    vec![],
+                                ));
+                            }
+                        }
+                        k => {
+                            ev.fields.retain(|(x, _)| *x != k);
+                            ev.fields.push((k, v));
+                        }
+                    }
+                }
+                Ok(Ty::Events(Box::new(ev)))
+            }
+            B::Folge => {
+                let l = self.need(call, b, tys, P::Liste)?;
+                match &l.ty {
+                    Ty::List(e) => match &**e {
+                        Ty::Events(_) => Ok((**e).clone()),
+                        t => Err(self.report(
+                            &l.node,
+                            format!("`folge` reiht in dieser Fassung nur Muster, gefunden: {}", t.name()),
+                            Some("Abschnitte als Bündel folgen mit Stufe 4.".into()),
+                            vec![],
+                        )),
+                    },
+                    t => Err(self.report(
+                        &l.node,
+                        format!("`folge` erwartet eine Liste, gefunden: {}", t.name()),
+                        None,
+                        vec![],
+                    )),
+                }
+            }
+            B::Summe => {
+                let a = self.need(call, b, tys, P::In)?;
+                match &a.ty {
+                    Ty::List(e) if dim_of(leaf_of(e)) == Some(Dim::NONE) => Ok(match &**e {
+                        Ty::List(_) => (**e).clone(),
+                        _ => Ty::sig(Ty::NUM),
+                    }),
+                    t => Err(self.report(
+                        &a.node,
+                        format!("`summe` erwartet eine Liste von Signalen, gefunden: {}", t.name()),
+                        None,
+                        vec![],
+                    )),
+                }
+            }
+            B::Spielen => self.spielen(call, tys),
+            b if is_audio_fn(b) => {
+                let mut listy = false;
+                for a in tys {
+                    let ParamKey::Builtin(pk) = a.key else { continue };
+                    let e = expect_of(b, pk);
+                    self.expect(name, a, pk, e)?;
+                    if matches!(a.ty, Ty::List(_)) {
+                        listy = true;
+                    }
+                }
+                Ok(if listy { Ty::List(Box::new(Ty::sig(Ty::NUM))) } else { Ty::sig(Ty::NUM) })
+            }
+            B::Pan => {
+                for a in tys {
+                    if let ParamKey::Builtin(pk) = a.key {
+                        self.expect(name, a, pk, expect_of(b, pk))?;
+                    }
+                }
+                Ok(Ty::List(Box::new(Ty::sig(Ty::NUM))))
+            }
+            _ => {
+                let _ = env;
+                Err(self.report(call, format!("`{name}` ist in dieser Fassung noch nicht eingebaut"), None, vec![]))
+            }
+        }
+    }
+
+    fn spielen(&mut self, call: &Arc<Node>, tys: &[TArg]) -> R {
+        use BuiltinParam as P;
+        let a = self.need(call, BuiltinId::Spielen, tys, P::In)?;
+        let ev = self.events_of(BuiltinId::Spielen, a)?.clone();
+        if let Some(s) = Self::get(tys, P::Stimmen) {
+            self.expect("spielen", s, P::Stimmen, Expect::Int)?;
+        }
+        // Die Stimme sieht ihr Ereignis als Bündel von Signalen mit Tor
+        let sig = |t: Ty| Ty::sig(t);
+        use crate::builtins::BuiltinField as F;
+        let mut fields: Vec<(FieldKey, Ty)> = vec![
+            (FieldKey::Builtin(F::Stärke), sig(Ty::NUM)),
+            (FieldKey::Builtin(F::Tor), sig(Ty::NUM)),
+            (FieldKey::Builtin(F::Dauer), Ty::Num(Dim::BARS)),
+            (FieldKey::Builtin(F::Verlauf), sig(Ty::NUM)),
+        ];
+        let cands: Vec<FuncRef> = match Self::get(tys, P::Stimme) {
+            Some(s) => match &s.ty {
+                Ty::Func(c) => {
+                    fields.push((FieldKey::Builtin(F::Wert), sig(ev.value.clone())));
+                    c.to_vec()
+                }
+                t => {
+                    return Err(self.report(
+                        &s.node,
+                        format!("`spielen` erwartet für `stimme` eine Funktion, gefunden: {}", t.name()),
+                        None,
+                        vec![],
+                    ))
+                }
+            },
+            None => match &ev.value {
+                Ty::Func(c) => {
+                    fields.push((FieldKey::Builtin(F::Wert), Ty::Int));
+                    c.to_vec()
+                }
+                t => {
+                    return Err(self.report(
+                        &a.node,
+                        format!("`spielen` ohne Stimme verlangt Klänge als Wert, gefunden: {}", t.name()),
+                        Some("Fehlt `wählen(kit)` oder eine Stimme, etwa `spielen(glas)`?".into()),
+                        vec![],
+                    ))
+                }
+            },
+        };
+        for (k, t) in &ev.fields {
+            fields.push((*k, sig(t.clone())));
+        }
+        let bundle = Ty::Bundle(fields);
+        for c in cands {
+            let r = self.apply(
+                call,
+                &c,
+                &[TArg { key: ParamKey::Builtin(P::In), ty: bundle.clone(), node: a.node.clone() }],
+            )?;
+            if dim_of(leaf_of(&r)) != Some(Dim::NONE) && !matches!(leaf_of(&r), Ty::List(_)) {
+                return Err(self.report(
+                    call,
+                    format!("Die Stimme liefert {}, erwartet: ein Tonsignal", r.name()),
+                    None,
+                    vec![],
+                ));
+            }
+        }
+        Ok(Ty::sig(Ty::NUM))
+    }
+}
+
+fn fmt_num(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v:.2}")
+    }
+}

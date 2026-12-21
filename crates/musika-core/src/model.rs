@@ -287,3 +287,48 @@ impl Project {
         self.defs.iter().filter(|d| d.name == name).map(|d| d.id).collect()
     }
 }
+
+impl Project {
+    /// Sucht einen Knoten in allen Definitionen.
+    pub fn find_node(&self, id: Id<Node>) -> Option<Arc<Node>> {
+        fn walk(n: &Arc<Node>, id: Id<Node>) -> Option<Arc<Node>> {
+            if n.id == id {
+                return Some(n.clone());
+            }
+            match &n.expr {
+                Expr::List(items) => items.iter().find_map(|i| walk(&i.value, id)),
+                Expr::Bundle(fs) => fs.iter().find_map(|(_, v)| walk(v, id)),
+                Expr::Call { func, args } => walk(func, id).or_else(|| args.iter().find_map(|a| walk(&a.value, id))),
+                Expr::Lambda { params, body } => {
+                    params.iter().find_map(|p| p.default.as_ref().and_then(|d| walk(d, id))).or_else(|| walk(body, id))
+                }
+                Expr::Block { lets, result } => {
+                    lets.iter().find_map(|l| walk(&l.value, id)).or_else(|| walk(result, id))
+                }
+                Expr::Field { of, .. } => walk(of, id),
+                Expr::Pattern(t) => walk_tiles(t, id),
+                _ => None,
+            }
+        }
+        fn walk_tiles(t: &Tiles, id: Id<Node>) -> Option<Arc<Node>> {
+            match t {
+                Tiles::Atom(n) => walk(n, id),
+                Tiles::Seq(s) => s.iter().find_map(|s| walk_tiles(&s.tile, id)),
+                Tiles::Stack(v) | Tiles::Alt(v) | Tiles::Bars(v) => v.iter().find_map(|t| walk_tiles(t, id)),
+                Tiles::Fast(t, _) | Tiles::Slow(t, _) | Tiles::Maybe(t, _) => walk_tiles(t, id),
+                Tiles::Euclid { tile, .. } => walk_tiles(tile, id),
+                Tiles::Rest => None,
+            }
+        }
+        self.defs.iter().find_map(|d| walk(&d.body, id))
+    }
+
+    /// Definition, die den Knoten enthält.
+    pub fn def_of_node(&self, id: Id<Node>) -> Option<&Arc<Def>> {
+        self.defs.iter().find(|d| {
+            let mut one = Project::default();
+            one.defs.push((*d).clone());
+            one.find_node(id).is_some()
+        })
+    }
+}

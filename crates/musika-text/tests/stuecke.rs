@@ -58,7 +58,7 @@ fn pieces_one_to_twelve_read_and_headers_hold() {
     for (name, src) in stuecke() {
         let n: u32 = name[..2].parse().unwrap();
         let p = parse_with_library(&lib, &src);
-        let problems = p.check_headers();
+        let problems = p.check_headers_typed();
         assert!(problems.is_empty(), "{name}: {problems:?}");
         if n <= 12 {
             let msgs: Vec<_> = p.errors.iter().map(|e| e.render(&src)).collect();
