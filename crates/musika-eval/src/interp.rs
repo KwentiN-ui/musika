@@ -191,16 +191,17 @@ impl Interp {
         events: &Pat,
         voice: Option<&Value>,
         n: usize,
+        limit: f64,
         bar_s: f64,
     ) -> Result<Buf, String> {
         use BuiltinField as F;
         let mut mix: Buf = vec![[0.0; 2]; n];
-        let total_bars = n as f64 / SR / bar_s;
+        let total_bars = limit.min(n as f64 / SR) / bar_s;
         let evs = events.query(Span::new(Ratio::from_integer(0), Ratio::from_integer(total_bars.ceil() as i64 + 1)));
         for e in evs {
             let start_s = e.start.to_f() * bar_s;
             let start_i = (start_s * SR) as usize;
-            if start_i >= n {
+            if start_i >= n || start_s >= limit {
                 continue;
             }
             let f = match (voice, &e.value) {
@@ -262,11 +263,16 @@ impl Interp {
 
     /// Eine beliebige Definition als Ausgang rendern (Spur oder Liste von Spuren).
     pub fn render_def(self: &Rc<Self>, id: Id<musika_core::Def>, secs: f64) -> Result<Buf, String> {
+        self.render_def_limited(id, secs, secs)
+    }
+
+    /// Wie `render_def`, aber Ereignisse ab `limit` Sekunden beginnen nicht mehr (Ausklang läuft bis `secs`).
+    pub fn render_def_limited(self: &Rc<Self>, id: Id<musika_core::Def>, secs: f64, limit: f64) -> Result<Buf, String> {
         let bar = self.bar_secs()?;
         let n = (secs * SR) as usize;
         let one = |v: &Value| -> R<Buf> {
             match v {
-                Value::Track(t) => t.render(secs, bar),
+                Value::Track(t) => t.render(secs, limit, bar),
                 v => Err(format!("`ausgang` enthält {}, erwartet war eine Spur", v.kind())),
             }
         };

@@ -113,3 +113,22 @@ fn focus_text_and_bump_number_with_alt_arrows() {
     let t = &h.state().cells[k];
     assert!(t.contains("180 ms") || t.contains("190 ms"), "{t}");
 }
+
+#[test]
+fn loop_has_the_same_level_in_every_bar() {
+    // Regression: Ereignisse im Ausklangsbereich wurden auf den Anfang gefaltet und verdoppelten die ersten Takte.
+    let job = musika_app::render::Job {
+        id: 1,
+        lib: include_str!("../../../bibliothek/standard.mus").into(),
+        src: include_str!("../../../stuecke/01-house-groove.mus").into(),
+        def: None,
+        bars: 4,
+    };
+    let (buf, bar) = musika_app::render::render_job(&job).unwrap();
+    let n = (bar * 44100.0) as usize;
+    let rms = |b: usize| (buf[b * n..(b + 1) * n].iter().map(|s| (s[0] * s[0]) as f64).sum::<f64>() / n as f64).sqrt();
+    let r: Vec<f64> = (0..4).map(rms).collect();
+    for x in &r {
+        assert!((x / r[3] - 1.0).abs() < 0.05, "Pegel je Takt: {r:?}");
+    }
+}

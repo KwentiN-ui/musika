@@ -128,3 +128,6 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - **Sonden:** Ereignisse als Notenband über vier Takte (Höhe aus dem Wert, Helligkeit aus der Stärke), Signale als Kurve über vier Takte, Zahlen und Listen als Text. Klang-Zellen (Spuren) haben die Taste Hören (Solo, rechnet nur diese Zelle); Wellenform und Spektrum folgen.
 - **Noch nicht:** "zum Ausgang"-Schalter und die Seite Mischung (der `ausgang` aus dem Text gilt), Sonde auf Teilausdrücke, Typvorschläge nach `|`, Verwendungen, Seiten, Abspielposition als Linie in den Sonden, echte Echtzeitrechnung (Steuerrate, Stimmenvorrat).
 - **egui 0.38** stürzt bei fehlenden Glyphen ab (kein ▶, ■, Pfeile, typografische Anführungszeichen in der Oberfläche).
+
+### Fehler: Schleife war in den ersten zwei Takten lauter (gefunden von Quentin)
+- Der Rechner spielte auch Ereignisse aus dem Ausklangsbereich (die zwei Takte hinter der Schleife) und faltete sie auf den Anfang. Dadurch klangen die ersten zwei Takte doppelt so laut (+6 dB). Jetzt beginnen nur Ereignisse der Schleife, der Ausklang läuft weiter (`render_def_limited`). Regressionstest `loop_has_the_same_level_in_every_bar`.
