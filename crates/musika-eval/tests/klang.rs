@@ -69,9 +69,12 @@ fn stueck(file: &str, name: &str, secs: f64) -> Buf {
 
 #[test]
 fn pieces_2_3_5_sound() {
-    for (file, name) in
-        [("02-acid-linie.mus", "output"), ("03-ambient-phasen.mus", "output"), ("05-schlagzeug.mus", "output")]
-    {
+    for (file, name) in [
+        ("02-acid-linie.mus", "output"),
+        ("03-ambient-phasen.mus", "output"),
+        ("04-song-abschnitte.mus", "output"),
+        ("05-schlagzeug.mus", "output"),
+    ] {
         let b = stueck(file, name, 4.0);
         let peak = b.iter().fold(0.0f64, |m, s| m.max(s[0].abs()).max(s[1].abs()));
         assert!(b.iter().all(|s| s[0].is_finite() && s[1].is_finite()), "{file}");

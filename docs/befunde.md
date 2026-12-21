@@ -131,3 +131,12 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 
 ### Fehler: Schleife war in den ersten zwei Takten lauter (gefunden von Quentin)
 - Der Rechner spielte auch Ereignisse aus dem Ausklangsbereich (die zwei Takte hinter der Schleife) und faltete sie auf den Anfang. Dadurch klangen die ersten zwei Takte doppelt so laut (+6 dB). Jetzt beginnen nur Ereignisse der Schleife, der Ausklang läuft weiter (`render_def_limited`). Regressionstest `loop_has_the_same_level_in_every_bar`.
+
+## Stufe 4a: Abschnitte (Ablauf)
+- **`sequence` über Bündel** gibt einen `flow` (Typ `Flow`): Abschnitte hintereinander, jeder mit `length` (Pflicht, sonst Laufzeitmeldung; Vorgabe nach F16 noch offen). Benannte Elemente (`s1: a`) werden über `flow.s1` zu einem Bündel mit `start`, `end`, `length` und den Feldern des Abschnitts. `flow.start/end/length` gelten für den ganzen Ablauf.
+- **`flow.feld`**: Ereignisfelder werden zu einem Muster in Songzeit (jeder Abschnitt in lokaler Zeit, am Abschnittsende abgeschnitten); feste Werte und Signale zu einem Signal, das in der lokalen Zeit des Abschnitts gelesen wird und dort, wo das Feld fehlt, nicht definiert ist (`fallback` füllt die Lücke).
+- **`ramp(a, b)`** in einem Bündel mit `length` läuft über diese Länge (danach gehalten), sonst wie bisher je Takt. Umsetzung: `Interp::ambient_len`, im Bündel zuerst `length`, dann die übrigen Felder. Annahme, kippbar: später ein Feld `progress` statt stiller Umgebung.
+- Listen von Bündeln mit verschiedenen Feldern sind erlaubt (Vereinigung der Felder); ein fehlendes Feld bemerkt erst `flow.feld` bzw. die Laufzeit.
+- `change`, `only`, `without` auf Bündeln; `at_end`/`at_start` folgen mit 4b.
+- `pick(index, of: ...)`: `of` darf ein Signal oder gehaltene Ereignisse von Listen sein (Tonart im Ablauf), `index` darf eine Liste sein (wählt je Nummer, Liste bleibt innen). `play` über Ereignisse von Listen spielt jedes Element als eigene Stimme (Akkord).
+- Stück 4 klingt (Akkordgang, Tonartwechsel im Schluss); Stück 9 prüft, hat aber noch keinen `output` (Schlagzeug, Bass fehlen im Stück selbst).
