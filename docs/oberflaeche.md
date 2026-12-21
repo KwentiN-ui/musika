@@ -110,6 +110,30 @@ Ein Pattern ist ein Baum, gezeigt als verschachtelte Kacheln auf einer Zeitleist
 - **Einsummen**: Aufnahmeknopf an der Spur, danach Karten `Aufnahme → Tonhöhe erkennen → Einrasten`
   mit Vorschau; "Übernehmen" macht daraus eine Piano Roll.
 
+## Schlagzeug-Editor
+
+Der Kachel-Editor in der Ansicht "Zeilen":
+
+```
+kick   [x][ ][ ][ ][x][ ][ ][ ]
+snare  [ ][ ][x][ ][ ][ ][x][ ]
+hat    [x][x][x][x][x][x][xx][x]      xx = unterteilte Kachel (Wirbel)
++ Zeile
+```
+
+- Jede Zeile gehört zu einer Rolle des Kits. Klick schaltet eine Kachel an oder aus und spielt sie an.
+- Ziehen nach oben/unten an einer Kachel ändert die Stärke (Akzent), sichtbar als Füllhöhe.
+- Unterteilen, Gewicht und Kartenstapel funktionieren wie bei Melodien.
+- Schrittzahl je Zeile einstellbar. "+ Zeile" bietet die Rollen des aktuellen Kits an.
+- Intern ist das ein gewöhnliches Kachel-Muster: gleichzeitige Zeilen, jede eine Folge.
+- Karte **Schlagzeug** in der Kette: Auswahl des Kits, aufklappbar zu einer Tabelle
+  Rolle | Pegel | Stimmung | Ausklang.
+
+## Oktaven im Kachel-Editor
+
+- Eine Kachel zeigt die Stufe innerhalb der Skala und daneben klein den Oktavversatz (`+1`, `-1`).
+- Tasten: Ziffer setzt die Stufe, eigene Tasten schieben die Oktave hoch und runter.
+
 ## Umsetzung in egui (Bibliotheken noch nicht geprüft)
 
 - Timeline und alle Editoren: selbst gezeichnet per Painter.

@@ -164,3 +164,35 @@ Kette: `aufnahme | tonhöhe_erkennen | einrasten(tonart, raster)` ergibt Ereigni
 - Kern unverändert: Verlauf, Quelle, Funktion, Name. Dazu drei Regeln und der Typ Bündel.
 - Alle Funde waren Präzisierungen oder Bedienfragen, kein Fall hat den Kern gesprengt.
 - Verbleibende echte Grenze in Version 1: Time-Stretching von Samples.
+
+---
+
+# Runde 7: Schlagzeug (nach dem MVP)
+
+Anlass: Schlagzeug nutzt keine Tonhöhe. Wie passt es in Typen und Bedienung?
+
+Verworfen:
+- *Klang direkt in der Kachel* (Stand Runde 2): Muster hängen dann an konkreten Klängen, ein Kit-Tausch
+  müsste jedes Muster anfassen. Nicht parametrisch.
+- *Je Instrument eine eigene Spur*: sauber typisiert, aber ein Groove zerfällt in viele Teile und
+  passt nicht als ein Feld in einen Abschnitt.
+
+Gewählt: Rolle im Muster, Kit als Kontext (wie Stufe und Tonart).
+
+| # | Schritt | Befund |
+|---|---------|--------|
+| 1 | Neue Schlagzeugspur, vier Kicks setzen | ✔ Vorlage `Anordnung → Schlagzeug`. Typ `Ereignisse<Schlag>`, keine Tonhöhe nötig. |
+| 2 | Schlagzeugmuster versehentlich in einen Synth stecken | ✔ Typfehler in Klartext: Synth erwartet Tonhöhen, bekommt Schläge. |
+| 3 | Anderes Kit wählen | ✔ Ein Feld, alle Muster klingen neu. |
+| 4 | Kick tiefer stimmen | ✔ Kit-Karte aufklappen, Eingang des Klangs ändern. Gilt als Überschreibung im Kit. |
+| 5 | Hi-Hat-Wirbel am Taktende | ✔ Kachel unterteilen. |
+| 6 | Drei gegen vier | ✔ Zeilen mit verschiedener Schrittzahl. |
+| 7 | Fill in jedem vierten Takt | ✔ Kartenstapel; laut Befund 1 zählen alle Stapel gemeinsam, hier erwünscht. |
+| 8 | Akzente | ✔ Stärke je Kachel. |
+| 9 | Hall nur auf der Snare | ⚠ Alle Rollen werden in `schlagzeug` summiert. Wege: `wo(rolle)` teilen und getrennt weiterführen (Runde 6), später Einzelausgänge. Für den Anfang hinnehmbar. |
+| 10 | Rolle fehlt im neuen Kit | ✔ Diagnose an der Kachel, Stille statt falschem Klang. Mitgelieferte Kits teilen einen festen Satz Rollen. |
+| 11 | Offene Hi-Hat soll von geschlossener beendet werden | ✖ Abwürgen braucht Wissen über Nachbar-Ereignisse. Später. |
+| 12 | Schlagzeug als Feld im Abschnitt | ✔ Ein Muster, ein Feld. |
+
+Fazit: Kein neuer Begriff. Zwei Inhaltstypen (Schlag, Klang) und das Kit als Bündel von Klängen.
+Das Kit verhält sich wie die Tonart, also greift dieselbe Regel für Vorgaben und lokales Überschreiben.
