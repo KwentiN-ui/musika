@@ -178,3 +178,21 @@ fn drop_sometimes_and_echo_accept_signals() {
     let src = "p = curve([at(0 bar, 0), at(2 bar, 1)])\nd = \"1*8\" | drop_sometimes(p)";
     assert!(events(src, "d", 0, 1).len() >= 6, "p is about 0 in bar 0");
 }
+
+#[test]
+fn each_before_sequence_keeps_section_names() {
+    let src = "
+a = { length: 2 bar, level: 1 }
+b = { length: 2 bar, level: 2 }
+boost(x) = x | change(level: 9)
+flow = [a, s2: b] | each(boost) | sequence
+x = flow.s2.start
+y = flow.a.length
+z = flow.level
+";
+    assert_eq!(at(src, "z", Ratio::from_integer(3)).as_deref(), Some("9"));
+    let Value::Takt(t) = value(src, "x") else { panic!() };
+    assert_eq!(t, Ratio::from_integer(2));
+    let Value::Takt(t) = value(src, "y") else { panic!() };
+    assert_eq!(t, Ratio::from_integer(2));
+}

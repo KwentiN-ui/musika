@@ -165,3 +165,6 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - `curve` behält die Größe der Werte (Hz bleibt Hz). Formen wie `square(0.3)` sind nicht aufrufbar (`each`, `every`).
 - `step` bleibt Momentaufnahme von Takt 0 (kein fester Takt bei wechselnder Elementzahl).
 - Konzept-Thread (14:47): `curve([at(..)])` ist die gültige Form. `each` steht vor `sequence` auf der Abschnittsliste und muss Namen behalten (Element, das nur auf eine Definition verweist, trägt deren Namen); Nachzug folgt, Stück 13 danach wieder so. Rechenzeit: erst messen, dann Maßnahmen (bauplan 4e).
+
+## each vor sequence (Nachzug)
+- `[intro, s1: verse, ...] | each(f) | sequence` geht: Prüfer und Auswerter lesen die Abschnittsnamen aus der Listenquelle (`check::flow_source`). Ein Element, das nur auf eine Definition verweist, trägt deren Namen, sofern dieser Name als Feld vorkommt (`implicit_label`; Suche über den Namen in der Feldtabelle, kippbar). Stück 13 nutzt es.
