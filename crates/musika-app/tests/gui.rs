@@ -132,3 +132,24 @@ fn loop_has_the_same_level_in_every_bar() {
         assert!((x / r[3] - 1.0).abs() < 0.05, "Pegel je Takt: {r:?}");
     }
 }
+
+#[test]
+fn open_and_save_files_roundtrip() {
+    let mut h = harness();
+    h.run();
+    let dir = std::env::temp_dir().join(format!("musika-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("piece.mus");
+    std::fs::write(&file, "tempo = 100\nm = \"1 2\"\n").unwrap();
+    h.state_mut().open_file(&file);
+    h.run();
+    assert_eq!(h.state().cells.len(), 2);
+    assert_eq!(h.state().path.as_deref(), Some(file.as_path()));
+    h.state_mut().cells[1] = "m = \"1 2 3\"".into();
+    let out = dir.join("saved.mus");
+    h.state_mut().save_file(&out);
+    assert!(std::fs::read_to_string(&out).unwrap().contains("1 2 3"));
+    h.state_mut().open_file(&dir.join("missing.mus"));
+    assert!(h.state().status.starts_with("Laden"), "{}", h.state().status);
+    std::fs::remove_dir_all(&dir).ok();
+}

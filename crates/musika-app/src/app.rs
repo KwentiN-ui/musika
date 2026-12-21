@@ -8,6 +8,11 @@ use std::sync::Arc;
 const LIBRARY: &str = include_str!("../../../bibliothek/standard.mus");
 const START: &str = include_str!("../../../stuecke/01-house-groove.mus");
 
+enum Dialog {
+    Open(Option<std::path::PathBuf>),
+    SaveAs(Option<std::path::PathBuf>),
+}
+
 pub struct App {
     pub cells: Vec<String>,
     committed: Vec<String>,
@@ -23,7 +28,9 @@ pub struct App {
     pub looping: bool,
     /// Zelle, die allein gehört wird; sonst der Ausgang
     pub solo: Option<String>,
-    pub path: String,
+    /// Zuletzt geladene oder gespeicherte Datei
+    pub path: Option<std::path::PathBuf>,
+    dialog: Option<std::sync::mpsc::Receiver<Dialog>>,
     bar_secs: f64,
 }
 
@@ -55,7 +62,8 @@ impl App {
             bars: 8,
             looping: true,
             solo: None,
-            path: "stueck.mus".into(),
+            path: None,
+            dialog: None,
             bar_secs: 2.0,
         };
         app.request_render();
@@ -118,6 +126,16 @@ impl App {
 
     /// Fertige Berechnungen entgegennehmen.
     pub fn poll(&mut self) {
+        if let Some(rx) = &self.dialog {
+            if let Ok(d) = rx.try_recv() {
+                self.dialog = None;
+                match d {
+                    Dialog::Open(Some(p)) => self.open_file(&p),
+                    Dialog::SaveAs(Some(p)) => self.save_file(&p),
+                    _ => {}
+                }
+            }
+        }
         let Some(done) = self.worker.poll() else { return };
         if Some(done.id) != self.pending {
             return;
@@ -142,6 +160,55 @@ impl App {
             // Fehlerhafte Zellen schweigen: der letzte gültige Stand läuft weiter.
             Err(m) => self.status = m,
         }
+    }
+
+    pub fn open_file(&mut self, p: &std::path::Path) {
+        match std::fs::read_to_string(p) {
+            Ok(s) => {
+                self.load_source(&s);
+                self.status = format!("{} geladen", p.display());
+                self.path = Some(p.to_path_buf());
+            }
+            Err(e) => self.status = format!("Laden: {e}"),
+        }
+    }
+
+    pub fn save_file(&mut self, p: &std::path::Path) {
+        self.status = match std::fs::write(p, self.source()) {
+            Ok(()) => {
+                self.path = Some(p.to_path_buf());
+                format!("{} gespeichert", p.display())
+            }
+            Err(e) => format!("Speichern: {e}"),
+        };
+    }
+
+    /// Dateidialog in einem eigenen Faden, damit die Oberfläche weiterläuft.
+    fn ask(&mut self, save: bool) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.dialog = Some(rx);
+        let start = self.path.clone();
+        std::thread::spawn(move || {
+            let mut d = rfd::FileDialog::new().add_filter("Musika", &["mus"]);
+            if let Some(dir) = start.as_ref().and_then(|p| p.parent()) {
+                d = d.set_directory(dir);
+            }
+            let _ = tx.send(if save {
+                Dialog::SaveAs(
+                    d.set_file_name(
+                        start
+                            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                            .unwrap_or_else(|| "piece.mus".into()),
+                    )
+                    .save_file(),
+                )
+            } else {
+                Dialog::Open(d.pick_file())
+            });
+        });
     }
 
     pub fn is_busy(&self) -> bool {
@@ -206,24 +273,24 @@ impl App {
             ui.label(&self.status);
         });
         ui.horizontal(|ui| {
-            ui.label("Datei:");
-            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(220.0));
-            if ui.button("Laden").clicked() {
-                match std::fs::read_to_string(&self.path) {
-                    Ok(s) => {
-                        let s = s.clone();
-                        self.load_source(&s);
-                        self.status = format!("{} geladen", self.path);
-                    }
-                    Err(e) => self.status = format!("Laden: {e}"),
-                }
+            if ui.button("Öffnen...").clicked() {
+                self.ask(false);
             }
             if ui.button("Speichern").clicked() {
-                self.status = match std::fs::write(&self.path, self.source()) {
-                    Ok(()) => format!("{} gespeichert", self.path),
-                    Err(e) => format!("Speichern: {e}"),
-                };
+                match self.path.clone() {
+                    Some(p) => self.save_file(&p),
+                    None => self.ask(true),
+                }
             }
+            if ui.button("Speichern unter...").clicked() {
+                self.ask(true);
+            }
+            ui.label(
+                self.path
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .map_or_else(|| "(ohne Datei)".to_string(), |n| n.to_string_lossy().into_owned()),
+            );
             ui.weak("Strg+Enter übernimmt eine Zelle, Alt+Pfeil hoch/runter dreht die Zahl am Cursor");
         });
     }
