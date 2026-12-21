@@ -10,7 +10,8 @@ Stand: 2026-12-21. Ersetzt Entwurf 5. Diese Datei ist die Landkarte; die Einzelh
 | `fehler.md` | Fehler, Hinweise, Laufzeitmeldungen an typischen Irrtümern | maßgeblich |
 | `durchspiel.md` | Frühere Anwendungsfälle (Runden 1 bis 8) | Hintergrund |
 | `oberflaeche.md` | Arbeitsbereiche und Kartenkette (Entwurf 3) | überholt, nur der Kachel-Editor bleibt gültig |
-| `architektur-stufe1.md`, `spec-listen.md` | Umsetzung bisher | Kern gültig, Oberflächenteile ausgesetzt |
+| `bauplan.md` | Spezifikation für den Umbau in fünf Stufen | maßgeblich für die Umsetzung |
+| `architektur-stufe1.md`, `spec-listen.md` | Umsetzung bisher | abgelöst durch `bauplan.md`, als Hintergrund |
 | `befunde.md` | Rückmeldungen aus der Umsetzung | läuft weiter |
 
 ## Leitbild
