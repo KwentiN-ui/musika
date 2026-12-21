@@ -468,11 +468,12 @@ impl Interp {
                     None => bar * 0.1875,
                 };
                 // Rückgabe ab 1 würde ohne Grenze aufschaukeln.
-                let fb = match self.arg(&args, P::Rückgabe)? {
-                    Some(v) => to_gain(&v)?.clamp(-0.99, 0.99),
-                    None => 0.4,
+                let fb: Rc<Au> = match self.arg(&args, P::Rückgabe)? {
+                    Some(Value::Sig(g)) => Rc::new(Au::Ctl(g)),
+                    Some(v) => Rc::new(Au::Const(to_gain(&v)?.clamp(-0.99, 0.99))),
+                    None => Rc::new(Au::Const(0.4)),
                 };
-                self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb })
+                self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb: fb.clone() })
             }
             B::Begrenzen => self.fx(&self.need(&args, P::In)?, Au::Limit),
             B::Summe => match self.need(&args, P::In)? {
@@ -537,6 +538,10 @@ impl Interp {
                 Ok(Value::Track(Rc::new(Track::Play { events: p, voice, interp: self.clone() })))
             }
             B::Neg => lift1(&self.need(&args, P::In)?, Rc::new(neg)),
+            B::Dorisch => Ok(Value::Scale(ScaleKind::Dorisch)),
+            B::Mixolydisch => Ok(Value::Scale(ScaleKind::Mixolydisch)),
+            B::Phrygisch => Ok(Value::Scale(ScaleKind::Phrygisch)),
+            B::Lydisch => Ok(Value::Scale(ScaleKind::Lydisch)),
             B::Dur => Ok(Value::Scale(ScaleKind::Dur)),
             B::Moll => Ok(Value::Scale(ScaleKind::Moll)),
             B::PentatonikDur => Ok(Value::Scale(ScaleKind::PentatonikDur)),
@@ -716,9 +721,13 @@ impl Interp {
                 let Value::Events(p) = self.need(&args, P::In)? else {
                     return Err("manchmal_weg braucht Ereignisse".into());
                 };
-                let pr = self.need(&args, P::P)?.as_f64().ok_or("p must be a number")?;
+                let pr = self.need(&args, P::P)?;
                 let seed = self.arg(&args, P::Saat)?.and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
-                Ok(Value::Events(p.map_events(move |e| (hash01(seed, e.start, 7) >= pr).then_some(e))))
+                // die Wahrscheinlichkeit darf ein Verlauf sein: gelesen wird am Beginn des Ereignisses
+                Ok(Value::Events(p.map_events(move |e| {
+                    let pr = sample(&pr, e.start)?.as_f64()?;
+                    (hash01(seed, e.start, 7) >= pr).then_some(e)
+                })))
             }
             B::Abschneiden | B::Binden => {
                 let Value::Events(p) = self.need(&args, P::In)? else { return Err("braucht Ereignisse".into()) };
@@ -809,6 +818,128 @@ impl Interp {
                     return Err("overlay needs events".into());
                 };
                 Ok(Value::Events(Pat::stack(vec![p, q])))
+            }
+            B::Kurve => {
+                let Value::List(l) = self.need(&args, P::Punkte)? else { return Err("curve needs a list".into()) };
+                let mut pts: Vec<(Time, f64)> = vec![];
+                for item in &l.items {
+                    let Value::Bundle(b) = item else { return Err("curve needs `at(time, number)` points".into()) };
+                    let get = |k| b.iter().find(|(x, _)| *x == FieldKey::Builtin(k)).map(|(_, v)| v.clone());
+                    let (Some(Value::Takt(t)), Some(v)) = (get(BuiltinField::Beginn), get(BuiltinField::Wert)) else {
+                        return Err("curve needs `at(time, number)` points".into());
+                    };
+                    pts.push((t, v.as_f64().ok_or("curve values must be numbers")?));
+                }
+                if pts.is_empty() {
+                    return Err("curve needs at least one point".into());
+                }
+                pts.sort_by_key(|p| p.0);
+                Ok(Value::Sig(SigV::new(move |t| {
+                    let i = pts.partition_point(|p| p.0 <= t);
+                    let v = if i == 0 {
+                        pts[0].1
+                    } else if i == pts.len() {
+                        pts[i - 1].1
+                    } else {
+                        let ((t0, v0), (t1, v1)) = (pts[i - 1], pts[i]);
+                        v0 + (v1 - v0) * ((t - t0).to_f() / (t1 - t0).to_f())
+                    };
+                    Some(plain(v))
+                })))
+            }
+            B::Zwischen => {
+                let Value::Events(p) = self.need(&args, P::In)? else { return Err("between needs events".into()) };
+                let (a, z) = (time_of(&self.need(&args, P::Von)?)?, time_of(&self.need(&args, P::Bis)?)?);
+                Ok(Value::Events(windowed(p, a, z)))
+            }
+            B::Noten => {
+                let mut notes: Vec<Event> = vec![];
+                for (k, s) in &args {
+                    if *k != ParamKey::Builtin(P::Elemente) {
+                        continue;
+                    }
+                    let Value::Bundle(b) = self.src(s)? else { return Err("notes needs bundles".into()) };
+                    let get = |f| b.iter().find(|(x, _)| *x == FieldKey::Builtin(f)).map(|(_, v)| v.clone());
+                    let (Some(st), Some(du), Some(v)) =
+                        (get(BuiltinField::Beginn), get(BuiltinField::Dauer), get(BuiltinField::Wert))
+                    else {
+                        return Err("A note needs `start`, `duration` and `value`".into());
+                    };
+                    notes.push(Event { start: time_of(&st)?, dur: time_of(&du)?, value: v, fields: vec![] });
+                }
+                // linear: kein Wiederholen, jede Note genau einmal
+                Ok(Value::Events(Pat::new(move |span, out| {
+                    out.extend(notes.iter().filter(|e| span.contains(e.start)).cloned());
+                })))
+            }
+            B::Euklid => {
+                let (k, n) = (self.need(&args, P::K)?, self.need(&args, P::N)?);
+                // k darf ein Verlauf sein: je Takt am Taktbeginn gelesen
+                Ok(Value::Events(Pat::new(move |span, out| {
+                    for c in floor_t(span.start)..=floor_t(span.end) {
+                        let a = Ratio::from_integer(c);
+                        let (Some(kv), Some(nv)) = (sample(&k, a), sample(&n, a)) else { continue };
+                        let (Some(kk), Some(nn)) = (kv.as_f64(), nv.as_f64()) else { continue };
+                        let nn = (nn.round() as i64).clamp(1, 64) as usize;
+                        let kk = (kk.round().max(0.0) as usize).min(nn);
+                        for (i, hit) in crate::pat::euclid(kk, nn).into_iter().enumerate() {
+                            let st = a + Ratio::new(i as i64, nn as i64);
+                            if hit && span.contains(st) {
+                                out.push(Event {
+                                    start: st,
+                                    dur: Ratio::new(1, nn as i64),
+                                    value: Value::Int(1),
+                                    fields: vec![],
+                                });
+                            }
+                        }
+                    }
+                })))
+            }
+            B::Schrittweite => {
+                let Value::Events(p) = self.need(&args, P::In)? else { return Err("step needs events".into()) };
+                let d = time_of(&self.need(&args, P::Dauer)?)?;
+                if d <= Ratio::from_integer(0) {
+                    return Err("step: duration must be greater than zero".into());
+                }
+                // die Elemente eines Durchlaufs liegen im festen Abstand `d`; der Durchlauf ist so lang wie die Zahl der Elemente
+                let one_cycle = p.query(Span::new(Ratio::from_integer(0), one()));
+                let count = one_cycle.len() as i64;
+                if count == 0 {
+                    return Ok(Value::Events(Pat::empty()));
+                }
+                let items: Vec<Event> = one_cycle;
+                let period = d * Ratio::from_integer(count);
+                Ok(Value::Events(Pat::new(move |span, out| {
+                    let c0 = (span.start / period).floor().to_integer() - 1;
+                    let c1 = (span.end / period).ceil().to_integer() + 1;
+                    for c in c0..=c1 {
+                        for (i, e) in items.iter().enumerate() {
+                            let st = period * Ratio::from_integer(c) + d * Ratio::from_integer(i as i64);
+                            if span.contains(st) {
+                                out.push(Event { start: st, dur: d, ..e.clone() });
+                            }
+                        }
+                    }
+                })))
+            }
+            B::Überblenden => {
+                let (Value::Events(x), Value::Events(y)) = (self.need(&args, P::A)?, self.need(&args, P::B)?) else {
+                    return Err("crossfade needs events".into());
+                };
+                let am = self.need(&args, P::Anteil)?;
+                let seed = self.arg(&args, P::Saat)?.and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+                // jedes Ereignis gehört mit der Wahrscheinlichkeit des Anteils zu `b`, sonst zu `a`
+                let (am2,) = (am.clone(),);
+                let xa = x.map_events(move |e| {
+                    let q = sample(&am, e.start)?.as_f64()?;
+                    (hash01(seed, e.start, 11) >= q).then_some(e)
+                });
+                let yb = y.map_events(move |e| {
+                    let q = sample(&am2, e.start)?.as_f64()?;
+                    (hash01(seed, e.start, 11) < q).then_some(e)
+                });
+                Ok(Value::Events(Pat::stack(vec![xa, yb])))
             }
             B::Bei => {
                 let t = time_of(&self.need(&args, P::Zeit)?)?;

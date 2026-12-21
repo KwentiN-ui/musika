@@ -148,3 +148,14 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - `each(liste, f)` bildet eine Liste ab. Stück 13 schreibt `sequence([...]) | each(...)`, also `each` auf dem Ablauf. Das trägt der Typ nicht (der Ablauf kennt seine Abschnitte nur vereinigt). Vorschlag: `sequence([...] | each(...))`; Konzept-Thread bitte entscheiden.
 - Zeiten bei `replace`, `at`, `at_end`: Musikzeit (`8 bar`, bloße Zahl zählt Takte), keine Sekunden.
 - In Stück 13 war `ab:` bei `ersetzen` durch die Umbenennung zu `decay:` geworden; jetzt `from:`; `lautstärke` heißt `volume`.
+
+## Stufe 4c: Kurven, Marken, lineares Material
+- **`curve([at(zeit, wert), ...])`** statt `[zeit: wert]`: ein Signal, stückweise linear in Songzeit, vor dem ersten und nach dem letzten Punkt gehalten. Zeiten dürfen Marken sein (`marks.peak`, ein Bündel aus Takten). Die Schreibweise `[0 bar: 0, marks.x: 1]` aus `stuecke.md` hat Ausdrücke als Schlüssel; die Liste kennt bisher nur Namen als Schlüssel. Kippbar: Parser nachziehen.
+- **`between(in, from, to)`** lässt Ereignisse nur im Bereich durch.
+- **`notes(...)`** (Textform des Notenblatts): beliebig viele Bündel `{ start: 0 bar, duration: 1/4 bar, value: 5 }`, jede Note genau einmal (keine Schleife). Der Fach-Editor (Stufe 5) schreibt genau diese Form.
+- **`euclid(k:, n:)`** als eigene Quelle (Treffer `1`); `k` darf ein Verlauf sein, gelesen je Takt am Taktbeginn. `step(in, duration)`: Elemente im festen Abstand, der Durchlauf ist so lang wie die Zahl der Elemente (verschiebt sich gegen den Takt). `crossfade(a, b, amount:, seed:)`: jedes Ereignis gehört mit Wahrscheinlichkeit `amount` zu `b`, sonst zu `a` (feste Würfel je Beginn). `drop_sometimes` nimmt `p` als Verlauf.
+- Skalen `dorian`, `mixolydian`, `phrygian`, `lydian`.
+- `echo(feedback:)` darf ein Verlauf sein (Graphknoten statt fester Zahl, ±0.99 je Abtastwert begrenzt).
+- Prüferfehler behoben, die Stücke 2, 13 und die Bibliothek (`wide`) betrafen: `smooth` behielt die Größe nicht (geglättete Frequenz galt als Zahl), `square(0.3)` ohne Frequenz galt als Signal statt als Form. Beides zeigte erst `musika check` ohne Kopfzeile; Bibliotheksfehler sind unsichtbar (Kandidat: Bibliothek im Prüftest prüfen).
+- Stück 13 geändert: `each` auf dem Ablauf ersetzt durch eine Funktion `fill(a)` je Abschnitt; `notes(...)` und `tension` ausgeschrieben; `with(accent: 0)` für `acid`. Stück 14 nutzt `at(...)` in `curve` und englische Markennamen. Beide haben Kopfzeilen (CI scharf) und Klangtests (4 s).
+- **Rechenzeit**: Stück 13 ganz (205 s) braucht im Release-Build rund 9,5 min, also 2,7-fache Echtzeit. Für die Werkbank (Schleife von 8 Takten) kein Thema, für Ganz-Song-Wiedergabe schon (Steuerrate, Stimmenvorrat, Filterkoeffizienten, siehe offene Punkte).

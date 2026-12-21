@@ -22,7 +22,12 @@ fn checked_type_matches_evaluated_kind() {
             .iter()
             .map(|n| (n.clone(), p.project.defs.iter().find(|d| &d.name == n && !d.library).unwrap().id))
             .collect();
-        let types: Vec<_> = ids.iter().map(|(_, id)| c.def_types[id].to_string()).collect();
+        let types: Vec<_> = ids
+            .iter()
+            .map(|(n, id)| {
+                c.def_types.get(id).unwrap_or_else(|| panic!("{}: `{n}` has no type", path.display())).to_string()
+            })
+            .collect();
         let it = Interp::new(p.project);
         for ((name, id), ty) in ids.iter().zip(types) {
             let v = it.def_value(*id).unwrap_or_else(|e| panic!("{}: {name}: {e}", path.display()));
@@ -31,6 +36,8 @@ fn checked_type_matches_evaluated_kind() {
                 Value::Sig(_) => ty.starts_with("signal"),
                 Value::List(_) => ty.starts_with("list"),
                 Value::Func(_) => ty == "function",
+                // Klang (Spuren und Signale mit Ton) wird als Signal oder Liste von Signalen geprüft
+                Value::Track(_) | Value::Audio(_) => ty.starts_with("signal") || ty.starts_with("list"),
                 _ => !ty.starts_with("events") && !ty.starts_with("signal") && !ty.starts_with("list"),
             };
             assert!(ok, "{}: {name}: geprüft `{ty}`, ausgewertet {}", path.display(), v.kind());

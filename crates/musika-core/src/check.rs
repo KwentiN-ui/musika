@@ -928,7 +928,14 @@ impl Cx<'_> {
                     Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: leaf, fields })),
                 })
             }
-            B::Dur | B::Moll | B::PentatonikDur | B::PentatonikMoll => Ok(Ty::ScaleKind),
+            B::Dur
+            | B::Moll
+            | B::PentatonikDur
+            | B::PentatonikMoll
+            | B::Dorisch
+            | B::Mixolydisch
+            | B::Phrygisch
+            | B::Lydisch => Ok(Ty::ScaleKind),
             B::Pi => Ok(Ty::NUM),
             B::Skala => {
                 let g = self.need(call, b, tys, P::Grundton)?;
@@ -938,7 +945,7 @@ impl Cx<'_> {
                     return Err(self.report(
                         &a.node,
                         format!("`scale` expects a scale kind for `kind`, found: {}", a.ty.name()),
-                        Some("Available: `major`, `minor`, `pentatonic_major`, `pentatonic_minor`".into()),
+                        Some("Available: `major`, `minor`, `pentatonic_major`, `pentatonic_minor`, `dorian`, `mixolydian`, `phrygian`, `lydian`".into()),
                         vec![],
                     ));
                 }
@@ -1271,7 +1278,6 @@ impl Cx<'_> {
                 let t = self.need(call, b, tys, P::Zeit)?;
                 self.expect(name, t, P::Zeit, Expect::Bars)?;
                 let v = self.need(call, b, tys, P::Wert)?;
-                self.events_of(b, v)?;
                 use crate::builtins::BuiltinField as F;
                 Ok(Ty::Bundle(vec![
                     (FieldKey::Builtin(F::Beginn), Ty::Num(Dim::BARS)),
@@ -1377,6 +1383,87 @@ impl Cx<'_> {
                 }
                 Ok(Ty::List(Box::new(acc.ok_or(Fail::Silent)?)))
             }
+            B::Kurve => {
+                let l = self.need(call, b, tys, P::Punkte)?;
+                use crate::builtins::BuiltinField as F;
+                let ok = matches!(&l.ty, Ty::List(e) if matches!(&**e, Ty::Bundle(fs)
+                    if fs.iter().any(|(k, t)| *k == FieldKey::Builtin(F::Wert) && matches!(t, Ty::Int | Ty::Num(Dim::NONE)))));
+                if !ok {
+                    return Err(self.report(
+                        &l.node,
+                        format!("`curve` expects a list of `at(time, number)`, found: {}", l.ty.name()),
+                        Some("Write the points as `curve([at(0 bar, 0), at(8 bar, 1)])`.".into()),
+                        vec![],
+                    ));
+                }
+                Ok(Ty::sig(Ty::NUM))
+            }
+            B::Zwischen => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                for p in [P::Von, P::Bis] {
+                    let t = self.need(call, b, tys, p)?;
+                    self.expect(name, t, p, Expect::Bars)?;
+                }
+                Ok(Ty::Events(Box::new(ev)))
+            }
+            B::Noten => {
+                use crate::builtins::BuiltinField as F;
+                let mut acc: Option<Ty> = None;
+                for t in tys.iter().filter(|t| t.key == ParamKey::Builtin(P::Elemente)) {
+                    let Ty::Bundle(fs) = &t.ty else {
+                        return Err(self.report(
+                            &t.node,
+                            format!("`notes` expects bundles `{{ start, duration, value }}`, found: {}", t.ty.name()),
+                            None,
+                            vec![],
+                        ));
+                    };
+                    let get = |f: F| fs.iter().find(|(k, _)| *k == FieldKey::Builtin(f)).map(|(_, t)| t.clone());
+                    let (Some(Ty::Num(Dim::BARS)), Some(Ty::Num(Dim::BARS)), Some(v)) =
+                        (get(F::Beginn), get(F::Dauer), get(F::Wert))
+                    else {
+                        return Err(self.report(
+                            &t.node,
+                            "A note needs `start` and `duration` (musical times) and a `value`",
+                            Some("Example: `{ start: 0 bar, duration: 1/4 bar, value: 5 }`".into()),
+                            vec![],
+                        ));
+                    };
+                    acc = Some(match acc {
+                        None => v,
+                        Some(a) => unify(&a, &v).ok_or_else(|| {
+                            self.report(&t.node, format!("`notes` mixes {} and {}", a.name(), v.name()), None, vec![])
+                        })?,
+                    });
+                }
+                Ok(Ty::events(acc.unwrap_or(Ty::Int)))
+            }
+            B::Euklid => {
+                for p in [P::K, P::N] {
+                    let t = self.need(call, b, tys, p)?;
+                    self.expect(name, t, p, Expect::NumNone)?;
+                }
+                Ok(Ty::events(Ty::Int))
+            }
+            B::Schrittweite => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                let d = self.need(call, b, tys, P::Dauer)?;
+                self.expect(name, d, P::Dauer, Expect::Bars)?;
+                Ok(Ty::Events(Box::new(ev)))
+            }
+            B::Überblenden => {
+                let x = self.need(call, b, tys, P::A)?;
+                let y = self.need(call, b, tys, P::B)?;
+                let (ex, ey) = (self.events_of(b, x)?.clone(), self.events_of(b, y)?.clone());
+                let am = self.need(call, b, tys, P::Anteil)?;
+                self.expect(name, am, P::Anteil, Expect::NumNone)?;
+                if let Some(s) = Self::get(tys, P::Saat) {
+                    self.expect(name, s, P::Saat, Expect::NumNone)?;
+                }
+                self.join_events(&y.node, ex, ey, "crossfade")
+            }
             B::Nur | B::Ohne => {
                 let a = self.need(call, b, tys, P::In)?;
                 let Ty::Bundle(mut fs) = a.ty.clone() else {
@@ -1427,7 +1514,16 @@ impl Cx<'_> {
                         listy = true;
                     }
                 }
-                Ok(if listy { Ty::List(Box::new(Ty::sig(Ty::NUM))) } else { Ty::sig(Ty::NUM) })
+                // `square(0.3)` ohne Frequenz ist eine Schwingungsform (Funktion), kein Signal
+                if b == B::Rechteck && Self::get(tys, P::Frequenz).is_none() {
+                    return Ok(Ty::func(FuncRef::Builtin(B::Rechteck)));
+                }
+                // Glätten ändert die Größe nicht: eine geglättete Frequenz bleibt eine Frequenz
+                let base = match (b, Self::get(tys, P::In).and_then(|a| dim_of(leaf_of(&a.ty)))) {
+                    (B::Glätten, Some(d)) => Ty::Num(d),
+                    _ => Ty::NUM,
+                };
+                Ok(if listy { Ty::List(Box::new(Ty::sig(base))) } else { Ty::sig(base) })
             }
             B::Pan => {
                 for a in tys {

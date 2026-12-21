@@ -55,7 +55,8 @@ pub enum Au {
     Echo {
         x: Rc<Au>,
         secs: f64,
-        fb: f64,
+        /// Rückgabe, fest oder als Verlauf (je Abtastwert gelesen, auf ±0.99 begrenzt)
+        fb: Rc<Au>,
     },
     Hall(Rc<Au>, f64),
     Limit(Rc<Au>),
@@ -116,7 +117,7 @@ enum K {
     Filt(FiltKind, usize, usize, usize),
     Pan(usize, usize),
     Sum(Vec<usize>),
-    Echo { x: usize, fb: f64 },
+    Echo { x: usize, fb: usize },
     Hall(usize),
     Limit(usize),
 }
@@ -195,7 +196,7 @@ impl Proc {
             Au::Echo { x, secs, fb } => {
                 let n = ((secs * SR) as usize).max(1);
                 st.bufs.push((vec![0.0; n * 2], 0));
-                K::Echo { x: self.add(x, memo), fb: *fb }
+                K::Echo { x: self.add(x, memo), fb: self.add(fb, memo) }
             }
             Au::Hall(x, size) => {
                 let size = size.clamp(0.1, 2.0);
@@ -387,7 +388,7 @@ impl Proc {
                 for ch in 0..2 {
                     let d = buf[*pos * 2 + ch];
                     o[ch] = vals[*x][ch] + d;
-                    buf[*pos * 2 + ch] = vals[*x][ch] + d * *fb;
+                    buf[*pos * 2 + ch] = vals[*x][ch] + d * vals[*fb][0].clamp(-0.99, 0.99);
                 }
                 *pos = (*pos + 1) % n;
                 o

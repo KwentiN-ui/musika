@@ -106,7 +106,8 @@ builtin_enum! {
     Add "+" "in b", Sub "-" "in b", Mul "*" "in b", Div "/" "in b", Neg "neg" "in",
     Eq "==" "in b", Ne "!=" "in b", Lt "<" "in b", Gt ">" "in b", Le "<=" "in b", Ge ">=" "in b",
     // Konstanten
-    Dur "major" "", Moll "minor" "", PentatonikDur "major_pentatonic" "", PentatonikMoll "minor_pentatonic" "", Pi "pi" "",
+    Dur "major" "", Moll "minor" "", PentatonikDur "major_pentatonic" "", PentatonikMoll "minor_pentatonic" "", Dorisch "dorian" "", Mixolydisch "mixolydian" "",
+    Phrygisch "phrygian" "", Lydisch "lydian" "", Pi "pi" "",
     // Quellen
     Kurve "curve" "points", Folge "sequence" "list", Aufnahme "recording" "$file", Regler "knob" "default",
     Noten "notes" "items...", Anordnung "arrangement" "list", Bei "at" "time value",
@@ -116,7 +117,7 @@ builtin_enum! {
     Wo "where" "in @condition", Jede "every" "in n f", Manchmal "sometimes" "in p f seed?",
     ManchmalWeg "drop_sometimes" "in p seed?", Euklid "euclid" "k n", Schwung "swing" "in amount",
     Schrittweite "step" "in duration", Vermenschlichen "humanize" "in time? strength? seed?",
-    Überblenden "crossfade" "a b amount", Zwischen "between" "in from to", Raster "grid" "in division",
+    Überblenden "crossfade" "a b amount seed?", Zwischen "between" "in from to", Raster "grid" "in division",
     Binden "tie" "in #field", Abschneiden "choke" "in @group",
     // Muster, Werte
     Runden "round" "in", Bereich "range" "in from to", Mit "with" "in ..", Zufall "random" "seed",
