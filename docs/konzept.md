@@ -1,167 +1,167 @@
-# Musika – Konzept (Entwurf 4)
+# Musika – Konzept (Entwurf 5)
 
-Stand: 2026-12-20. Geprüft an sechs Anwendungsfällen, siehe `durchspiel.md`.
-Bedienung siehe `oberflaeche.md`.
+Stand: 2026-12-21. Ersetzt Entwurf 4. Anwendungsfälle in `durchspiel.md`, Bedienung in `oberflaeche.md`,
+Rückmeldungen aus dem Prototypen in `befunde.md`.
 
-## Ziel
+## Leitbild
 
-Musikproduktion über Muster, Mathematik und Beziehungen ("Essenz von Strudel"),
-als einsteigerfreundliche GUI mit Timeline. Leitbild: Onshape statt Blender.
-Alles Nötige ist eingebaut.
+Musika ist eine **Programmiersprache für Musik mit grafischem Editor**, kein Nachbau einer DAW.
+Die Sprache ist klein, typisiert und allgemein; die Oberfläche macht sie einsteigerfreundlich.
+Onshape statt Blender: alles bleibt parametrisch und nachträglich änderbar.
 
-## Kern: vier Begriffe
+Schwerpunkt ist **Klangerzeugung und Effekte**, sehr tief steuerbar. Aufnahmen (WAV) sind nutzbar,
+aber wie importierte STEP-Geometrie: verwendbar, nicht von innen bearbeitbar.
 
-1. **Verlauf** – typisierte Funktion der Zeit. Alles ist ein Verlauf:
-   Melodie, Reglerwert, Tonart, Tempo, das Tonsignal.
-2. **Quelle** – von Hand gemachter Verlauf mit eigenem Editor:
-   Zahl, Kurve, Kacheln, Piano Roll, Sample/Aufnahme, Anordnung.
-3. **Funktion** – nimmt Verläufe, liefert einen Verlauf. Jeder Eingang ist selbst ein Verlauf.
-4. **Name** – jeder Verlauf und jede Funktion kann benannt und überall verwendet werden.
+## Die Sprache
 
-Ein Stück ist eine Menge benannter Ausdrücke aus Quellen und Funktionen.
+### Vier Begriffe
+1. **Verlauf** – typisierte Funktion der Zeit. Melodie, Reglerwert, Tempo, Tonsignal: alles Verläufe.
+2. **Quelle** – von Hand gemachter Wert mit Editor: Zahl, Kurve, Kacheln, Piano Roll, Anordnung, Liste, Aufnahme.
+3. **Funktion** – nimmt Werte, liefert einen Wert. Jeder Eingang nimmt selbst einen Verlauf.
+4. **Name** – jeder Wert und jede Funktion kann benannt und überall verwendet werden.
+
+Ein Stück ist eine Menge benannter Ausdrücke.
 
 ```
-motiv   = Kacheln [1 3 5 <4 6>]
-schwung = Kurve ╱╲_╱
-bass    = motiv | tonart(oktave: -1) | synth(welle: säge)
-                | filter(grenze: schwung) | hall(anteil: 0.3)
+motiv  = Kacheln [1 3 5 <4 6>]                       # nur Zahlen mit Zeitbezug
+melodie = motiv | wählen(aus: tonart) | synth()
+trommel = motiv | wählen(aus: kit)    | spielen()    # dasselbe Muster, andere Liste
+bass    = motiv - 7 | wählen(aus: tonart) | synth(welle: säge)
 ```
 
-(Schreibweise nur zur Erklärung. Bedient wird grafisch.)
+(Schreibweise zur Erklärung und für Tests. Bedient wird grafisch.)
 
-## Drei Regeln
+### Muster sind allgemein
+Ein Muster ist eine Folge von **Zahlen mit Zeitbezug**, sonst nichts. Es weiß nicht, ob es
+eine Melodie oder ein Schlagzeug ist. Bedeutung entsteht erst durch die Funktion, die es verwendet.
+Je allgemeiner die Muster, desto mächtiger das Werkzeug: Jede Musterfunktion (umkehren, dehnen,
+rechnen, ersetzen) gilt für alles.
 
-1. **Behälter platzieren.** Anordnung (freie Position) und Kacheln (teilen sich die Zeit)
-   enthalten feste Werte oder Verläufe. Ein fester Wert im Behälter ist ein Ereignis.
-   Behälter dienen für Noten, Schlagzeug, Clips, Reglerfahrten und den Songablauf.
-2. **Zeit.** Namen sind global und meinen den Verlauf in Songzeit.
-   Nur Behälter, `spielen` und `neu_starten` starten ihren Inhalt bei null.
-   Jede Quelle hat eine natürliche Länge und eine Danach-Regel (wiederholen, halten, still).
-   Ein Behälter-Eintrag beendet Noten an seinem Ende (wie Loslassen der Taste); der Ausklang läuft weiter.
-   Dasselbe gilt am Ende des Schleifenbereichs.
-   Zeit zählt in Takten als Bruchzahl; Aufnahmen merken sich ihr Aufnahmetempo.
-3. **Funktionen als Werte.** Eine Kette mit offenen Eingängen ist eine Funktion.
-   Die Eingänge haben Namen und Vorgaben. Sie darf in einem Feld stehen oder einen Namen tragen.
-   Nach außen zeigt sie nur ihre Eingänge (Fassade), innen lässt sie sich öffnen.
+### Listen und Indizieren
+- **Liste<T>** – Werte nach Nummer, gezählt ab 1. Mit Fortsetzungsregel für Nummern außerhalb:
+  *wiederholen* (Kit), *versetzt wiederholen* (Tonleiter: je Umlauf eine Oktave), *begrenzen*.
+  Eine Liste ist für die Nummer, was ein Verlauf für die Zeit ist.
+- **`wählen(muster, aus: Liste<T>)`** macht aus Zahlen Werte vom Typ T. Das ist die eine Funktion,
+  die Mustern Bedeutung gibt.
 
-## Typen
+| Liste | Elemente | ergibt |
+|---|---|---|
+| Tonart (`skala(grundton, art)`) | Tonhöhen | Melodie |
+| Akkord | Tonhöhen | Akkordtöne, Arpeggio |
+| Kit | Klänge | Schlagzeug |
+| Liste von Zahlen | Zahlen | Umsortieren ("1 → 3"), Reglerwerte |
+| Liste von Mustern | Muster | Mustervarianten wählen |
 
+Folgen:
+- Kein eigener Typ für Stufe, Schlag, Tonart, Kit oder Akkord. Es gibt Zahlen und Listen.
+- Transponieren ist Addieren (`motiv + 2`), auch für Schlagzeug.
+- "Bezug Akkord" ist kein Modus mehr: man wählt aus der Akkordliste statt aus der Tonart.
+- Ein Akkord ist selbst eine Auswahl aus der Tonart: `wählen([1 3 5] + n, aus: tonart)`.
+
+### Drei Regeln
+1. **Behälter platzieren.** Anordnung (freie Position) und Kacheln (teilen sich die Zeit) enthalten
+   feste Werte oder Verläufe. Ein fester Wert im Behälter ist ein Ereignis.
+2. **Zeit.** Namen meinen den Verlauf in Songzeit. Behälter, `spielen` und `neu_starten` starten
+   ihren Inhalt bei null. Quellen haben eine natürliche Länge und eine Danach-Regel.
+   Ein Eintrag beendet Noten an seinem Ende, der Ausklang läuft weiter; ebenso das Schleifenende.
+   Zeit zählt in Takten als Bruchzahl.
+3. **Funktionen als Werte.** Eine Kette mit offenen, benannten Eingängen ist eine Funktion.
+   Nach außen zeigt sie ihre Eingänge (Fassade), innen lässt sie sich öffnen.
+
+### Typen
 Typ = **Inhalt** × **Zeitform**.
 
-- Inhalt, mit Einheit: Zahl[Hz | s | Takte | dB | Anteil | ohne], Stufe, Tonhöhe, Schlag, Klang, Kit,
-  Tonart, Akkord, Amplitude. Einheiten werden mitgerechnet.
-  Punkt und Abstand sind getrennt (Zeitpunkt/Dauer, Stufe/Stufenabstand).
-- Zeitform: **fest**, **stetig**, **Ereignisse**. Fest passt überall.
-  Das Tonsignal ist stetige Amplitude.
-- **Bündel**: benannte Werte zusammen (wie ein struct), Zugriff per Punkt, Felder optional.
-  Ein Ereignis ist ein Bündel `{ wert, stärke, dauer, ... }`. Behälter reichen Feldzugriff durch.
-- **Funktionstyp** für Ketten mit offenen Eingängen.
-- Umwandlung automatisch: fest → alles; Ereignisse → stetig durch Halten;
-  einheitenlos → Einheit über "von–bis" am Feld. Alles andere nur über Funktionen.
-- Jeder Eingang deklariert seinen Typ, Unpassendes lässt sich nicht einsetzen.
-  Ein eigener Typprüfer läuft bei jeder Änderung.
+- Inhalt: Zahl[Einheit: Hz | s | Takte | dB | Anteil | Halbton | ohne], ganze Zahl, Tonhöhe, Amplitude,
+  Klang, Liste<T>, Bündel, Funktion. Einheiten werden mitgerechnet.
+- Zeitform: **fest**, **stetig**, **Ereignisse**. Fest passt überall. Das Tonsignal ist stetige Amplitude.
+- **Bündel** = benannte Felder (struct). Ein Ereignis ist ein Bündel `{ wert, stärke, dauer, ... }`.
+- **Klang** = Funktion Ereignis → Tonsignal (eine Stimme).
+- Automatisch: fest → alles; Ereignisse → stetig durch Halten; einheitenlos → Einheit über "von–bis".
+  Sonst nur über Funktionen.
+- Die Typsicherheit sitzt hinter dem `wählen`: Ein Synth verlangt Tonhöhen, `spielen` verlangt Klänge.
+  Das Zahlenmuster davor ist absichtlich frei.
+- Eigener Typprüfer, läuft bei jeder Änderung. Fehler sind sichtbar, nichts verschwindet still.
 
-## Tonart, Stufe, Akkord
+## Klang (Schwerpunkt)
 
-- **Tonart** = Grundton + Skala. `tonart` ist ein globaler Name, Vorgabe fest.
-- **Stufe** = ganze Zahl, 1 = Grundton, durchlaufend über Oktaven, optional ♯/♭.
-  Angezeigt wird sie als Stufe innerhalb der Skala plus Oktavversatz (`3`, `3 +1`, `7 -1`). Das Modell bleibt eine Zahl.
-- **Akkord** = Grundstufe + Bauart + Umkehrung; Bauart folgt als Vorgabe aus der Skala.
-- Funktion `tonart(stufen, oktave, bezug)` macht aus Stufen Tonhöhen.
-  `bezug`: Tonart | Akkord (Skalenstufen ab Akkordgrundton) | Akkordtöne.
-- `akkord | töne` liefert die Töne des Akkords als gleichzeitige Stufen.
+Ziel: maximale Kontrolle. Mittel: wenige Grundbausteine, und **jeder Eingang nimmt einen Verlauf,
+ausgewertet je Abtastwert**.
 
-## Klang
+- Grundbausteine: `oszillator`, `rauschen`, `filter` (mehrere Arten), `hüllkurve` (Kurve in Notenzeit),
+  `verzerrer`, `verzögerung`, `hall`, Rechnen und Mischen.
+- Was daraus ohne Zusatz folgt:
+  - LFO = langsamer Oszillator an einem Eingang.
+  - FM, AM, Ringmodulation, Filter-FM = Oszillator am Eingang eines anderen Bausteins.
+  - Additive Synthese = `oszillator(obertöne: Liste<Zahl>)`.
+  - Schlagzeugklänge = dieselben Bausteine (Kick: Oszillator mit fallender Frequenzkurve; Hi-Hat: gefiltertes Rauschen).
+- `spielen(ereignisse, stimme)` wertet die Stimme je Ereignis in Notenzeit aus und summiert.
+  Ist keine Stimme angegeben, bringt jedes Ereignis seinen eigenen Klang mit (Schlagzeug).
+  `synth` ist `spielen` mit einer mitgelieferten, öffnbaren Stimme.
+- Ein **Kit** ist eine Liste von Klängen. Mitgelieferte Kits sind berechnet, nicht aufgenommen,
+  und damit vollständig öffnbar und verstellbar.
+- Effekte in der Stimme wirken je Note, dahinter auf die Summe.
+- Beschreibung statt Abtastung: Die Abtastrate existiert nur beim Rendern (Profile *Live*, *Export*).
 
-- `spielen(ereignisse, stimme)` wertet die Funktion `stimme` je Ereignis in Notenzeit aus
-  und summiert. Die Felder des Ereignisses sind dort Namen. Mehrstimmigkeit folgt daraus.
-- Eine Hüllkurve ist eine Kurve in Notenzeit. Ein LFO ist ein langsamer Oszillator.
-- Effekte in der Stimme wirken je Note, Effekte dahinter auf die Summe.
-- Synth, Mono-Synth (mit Gleiten) und Schlagzeug sind mitgelieferte, öffnbare Funktionen.
-- Vorhören: ein einzelnes Ereignis direkt durch seine Stimme (Klick auf Kachel).
-
-## Schlagzeug
-
-Leitsatz: **Das Kit ist für das Schlagzeug, was die Tonart für die Melodie ist.**
-
-| | abstrakt im Muster | Kontext löst auf | konkret |
-|---|---|---|---|
-| Melodie | Stufe | Tonart | Tonhöhe → Stimme des Synths |
-| Schlagzeug | Schlag (Rolle) | Kit | Klang (eigene Stimme je Rolle) |
-
-- **Schlag** = eine Rolle ohne Tonhöhe: `kick`, `snare`, `hat`, `hat_offen`, `clap`, `tom_hoch` ...
-  Im Muster stehen nur Rollen, nie konkrete Klänge.
-- **Klang** = eine Stimme (Funktion Ereignis → Tonsignal) mit eigenen Eingängen
-  (z. B. Stimmung, Ausklang, Pegel). Braucht keine Tonhöhe.
-- **Kit** = Bündel von Klängen, ein Feld je Rolle. `kit` ist eine globale Vorgabe wie `tonart`.
-  Kit tauschen ändert den Klang aller Muster; einzelne Klänge lassen sich im Kit überschreiben.
-- `schlagzeug(in: Ereignisse<Schlag>, kit)` spielt jedes Ereignis mit dem Klang seiner Rolle.
-  Fehlt die Rolle im Kit: sichtbarer Fehler, Stille.
-- Die Dauer eines Schlags wird ignoriert, der Klang klingt selbst aus. Die Stärke ist der Akzent.
-- Mitgelieferte Kits sind **berechnet, nicht aufgenommen** (Sinus mit fallender Tonhöhe, Rauschen, Filter).
-  Passt zu "Beschreibung statt Abtastung": keine Dateien, jede Abtastrate, alles einstellbar.
-  Samples kommen später als weitere Art von Klang.
-- Kacheln bringen mehr als ein Lauflicht: Unterteilen ergibt Wirbel, jede Zeile kann eine
-  eigene Schrittzahl haben (3 gegen 4), Kartenstapel ergeben Fills.
-- Später: gestimmte Schläge (Ereignis trägt zusätzlich eine Tonhöhe, z. B. 808-Bass),
-  Abwürgen (offene Hi-Hat endet bei geschlossener), Samples.
-
-## Vorgaben und lokales Überschreiben (Vorschlag)
-
-- Globale Namen wie `tonart` und `kit` sind **Vorgaben**, keine festen Werte.
-- Behälter-Einträge, Abschnitte und Spuren können eine Vorgabe überschreiben. Technisch geben sie
-  ihren Ereignissen ein Feld mit (`tonart`, `kit`); die auflösende Funktion nimmt das Feld des
-  Ereignisses, sonst die globale Vorgabe. Es entsteht kein neuer Mechanismus: Werte reisen mit dem Ereignis.
-- Reihenfolge: Eintrag vor Abschnitt vor Spur vor Projekt. Ein ausdrücklich gesetzter Eingang gewinnt immer.
-- `tempo` gehört nicht dazu, es ist die Zeitachse des Songs und bleibt ein Verlauf in Songzeit.
+### Aufnahmen (WAV)
+- Eine Aufnahme ist ein Klang bzw. ein Tonsignal als Quelle. Sie lässt sich abspielen, schneiden,
+  in der Tonhöhe versetzen (durch Umrechnen der Abspielgeschwindigkeit) und durch Effekte schicken.
+- Sie lässt sich nicht öffnen: keine Obertöne, keine Hüllkurve zum Anfassen. Das ist die STEP-Geometrie.
+- Eine Aufnahme kann Element einer Liste sein, also auch Teil eines Kits.
+- **Brücke in die Synthese (später, begrenzt):** `spektrum(aufnahme)` misst die Obertonstärken eines
+  gehaltenen Klangs und liefert eine Liste für `oszillator(obertöne: ...)`. Das überträgt die Klangfarbe,
+  nicht den Verlauf. Eine vollständige Zerlegung in zeitveränderliche Teiltöne wäre ein eigenes
+  Forschungsprojekt und versagt bei Schlägen und Geräuschen; sie ist nicht geplant.
 
 ## Songstruktur
 
-- **Abschnitt** = Bündel mit einem Feld je Spur: `refrain = { bass, melodie, drums, akkord }`.
-- `ablauf` = Anordnung von Abschnitten. Jede Spur hat *eine* Kette über den ganzen Song
-  und liest ihr Feld (`ablauf.bass | ...`). Fehlendes Feld heißt Stille.
-- Akkordfolge und Tonart können im Abschnitt liegen und wandern mit.
-- Abwandlung = Abschnitt verwenden und Felder überschreiben.
-- Freie Einträge neben dem Ablauf sind möglich. Abschnitte sind schachtelbar.
+- **Abschnitt** = Bündel mit einem Feld je Spur. `ablauf` = Anordnung von Abschnitten.
+  Jede Spur hat eine Kette über den ganzen Song und liest ihr Feld (`ablauf.bass | ...`).
+- Abwandlung = Abschnitt verwenden und Felder überschreiben. Abschnitte sind schachtelbar.
 - Einstieg ohne Abschnitte; "Abschnitt aus Auswahl bilden" baut später um.
+
+## Vorgaben und lokales Überschreiben (Vorschlag)
+
+- `tonart` und `kit` sind globale **Vorgaben**: Der Eingang `aus` von `wählen` verweist darauf, wenn nichts gesetzt ist.
+- Einträge, Abschnitte und Spuren können eine Vorgabe überschreiben. Sie geben ihren Ereignissen
+  ein Feld mit; die Funktion nimmt das Feld des Ereignisses, sonst die globale Vorgabe.
+- Reihenfolge: Eintrag vor Abschnitt vor Spur vor Projekt. Ein gesetzter Eingang gewinnt immer.
+- `tempo` ist ausgenommen (Zeitachse des Songs).
 
 ## Ableiten und Ausnahmen
 
-- Ableiten = Name + Funktionen (`motiv | umkehren`).
-- Ausnahme an handgemachten Elementen (Kachel, Note): hängt an der internen ID.
-  Verwaiste Ausnahmen werden markiert.
-- Ausnahme an berechneten Noten: `ersetzen(bereich, durch)` per Zeitbereich.
-- Einfrieren = Ergebnis als neue Quelle übernehmen. Normaler Schritt nur beim Einsummen.
+- Ableiten = Name + Funktionen (`motiv | umkehren`, `motiv + 2`).
+- Ausnahme an handgemachten Elementen: hängt an der internen ID. Verwaiste Ausnahmen werden markiert.
+- Ausnahme an berechneten Noten: `ersetzen(bereich, durch)`.
+- Einfrieren = Ergebnis als neue Quelle übernehmen (Ausnahmefall).
 
-## Eigenschaften, die aus dem Kern folgen
+## Eigenschaften, die aus der Sprache folgen
 
-- **Parametrisch**: Nichts wird eingebrannt, Änderungen an Quellen wirken überall.
-- **Tief konfigurierbar**: Jeder Eingang nimmt Kurve, Pattern oder Ausdruck.
-- **Beschreibung statt Abtastung**: Abtastrate nur beim Rendern (Profile *Live*, *Export*).
-  Filter, Hall und Aufnahmen bleiben intern numerisch.
-- **Rückgängig unbegrenzt**: Das Projekt ist eine unveränderliche Beschreibung, jeder Schritt ein neuer Stand.
-- **Nahtlose Änderung** bei laufender Wiedergabe (gleicher Mechanismus).
-- **Gute Vorgaben**: Jeder Eingang hat einen Standardwert, neue Spuren kommen aus Vorlagen.
-- **Reproduzierbarer Zufall**: fester Startwert, neu würfelbar.
-- **Sichtbare Fehler**: fehlende Namen, Zyklen, Typfehler, verwaiste Ausnahmen. Nichts verschwindet still.
+Parametrisch; unbegrenztes Rückgängig (Projekt ist unveränderliche Beschreibung); nahtlose Änderung
+bei laufender Wiedergabe; reproduzierbarer Zufall; gute Vorgaben und Vorlagen für neue Spuren.
 
 ## Was es nicht gibt
 
-Bedingungen/Löser, Node-Editor, Inspektor, getrennte Konzepte für Variable, Clip,
-Automation, Instrument, Effekt, LFO, Hüllkurve. VST-Plugins.
-Grenze in Version 1: Time-Stretching von Samples.
+Eigene Typen für Stufe, Schlag, Tonart, Kit, Akkord. Bedingungen/Löser, Node-Editor, Inspektor,
+getrennte Konzepte für Variable, Clip, Automation, Instrument, Effekt, LFO, Hüllkurve, Transponieren.
+VST-Plugins. Time-Stretching und Zerlegung von Aufnahmen.
 
-## Reihenfolge der Umsetzung (Vorschlag)
+## Offen
 
-1. **Erster Ton**: Kern, Typprüfer, eine Spur, Kacheln, Tonart, Synth, Wiedergabe, Rückgängig.
-2. **Parametrik**: Namen, Ableiten, Ausnahmen, Kurven und Ausdrücke in Feldern, Anordnung, Schlagzeug.
-3. **Klangtiefe**: Effekte, Stimme öffnen, eigene Funktionen, Export, Projektdatei.
-4. **Songstruktur**: Abschnitte, Ablauf, Akkorde.
-5. **Einsummen**: Aufnahme, Tonhöhenerkennung.
+- Töne außerhalb der Tonleiter (♯/♭): als zweites Feld am Ereignis oder als eigene Liste (chromatisch)?
+- Listen als gleichzeitige Werte (ein Eingang bekommt eine Liste und der Baustein vervielfacht sich,
+  z. B. verstimmte Oszillatoren): mächtig, aber eigene Semantik. Entscheidung bei der Klangtiefe.
+- Textform der Sprache: als Format für Tests und Beispiele sinnvoll, als Bedienweg nicht geplant.
+
+## Reihenfolge der Umsetzung
+
+1. **Erster Ton** (erledigt): Kern, Typprüfer, Kacheln, Synth, Wiedergabe, Rückgängig.
+2. **Listen**: Muster als Zahlen, `wählen`, Tonart und Kit als Listen, `spielen` mit berechneten Klängen. Siehe `spec-listen.md`.
+3. **Felder**: Wert, Name, Kurve oder Kette in jedem Eingang; Rechnen mit Mustern. Das ist die Oberfläche der Sprache.
+4. **Klangtiefe**: Stimme öffnen, Grundbausteine, Modulation je Abtastwert, Effekte, eigene Funktionen.
+5. **Songstruktur**: Abschnitte, Ablauf, Vorgaben überschreiben.
+6. **Aufnahmen**: WAV einbinden, Projektdatei, Export. Danach Einsummen.
 
 ## Rahmen
 
-- Rust, voraussichtlich egui, Windows + Linux, CI für MSI und AppImage.
-- Projektdatei binär mit Versionsnummer. Keine Rückwärtskompatibilität bis 1.0.
-- GUI-Umsetzung testet sich selbst (automatisierte GUI-Tests mit Bildvergleich,
-  Logik ohne Fenster testbar).
+Rust, egui, Windows + Linux, CI für MSI und AppImage. Projektdatei binär, keine Rückwärtskompatibilität bis 1.0.
+GUI-Umsetzung testet sich selbst.

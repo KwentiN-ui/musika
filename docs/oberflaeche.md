@@ -110,24 +110,26 @@ Ein Pattern ist ein Baum, gezeigt als verschachtelte Kacheln auf einer Zeitleist
 - **Einsummen**: Aufnahmeknopf an der Spur, danach Karten `Aufnahme → Tonhöhe erkennen → Einrasten`
   mit Vorschau; "Übernehmen" macht daraus eine Piano Roll.
 
-## Schlagzeug-Editor
+## Zwei Ansichten des Kachel-Editors
 
-Der Kachel-Editor in der Ansicht "Zeilen":
+Ein Muster ist eine Zahlenfolge. Der Editor zeigt es in zwei Ansichten, unabhängig vom Verwendungszweck:
+
+- **Baum**: verschachtelte Kacheln (Folge, Unterteilung, Kartenstapel).
+- **Zeilen**: ein Lauflicht. Jede Zeile steht für eine Zahl, Klick schaltet die Kachel an oder aus.
 
 ```
-kick   [x][ ][ ][ ][x][ ][ ][ ]
-snare  [ ][ ][x][ ][ ][ ][x][ ]
-hat    [x][x][x][x][x][x][xx][x]      xx = unterteilte Kachel (Wirbel)
+1 kick   [x][ ][ ][ ][x][ ][ ][ ]
+2 snare  [ ][ ][x][ ][ ][ ][x][ ]
+3 hat    [x][x][x][x][x][x][xx][x]     xx = unterteilte Kachel (Wirbel)
 + Zeile
 ```
 
-- Jede Zeile gehört zu einer Rolle des Kits. Klick schaltet eine Kachel an oder aus und spielt sie an.
-- Ziehen nach oben/unten an einer Kachel ändert die Stärke (Akzent), sichtbar als Füllhöhe.
-- Unterteilen, Gewicht und Kartenstapel funktionieren wie bei Melodien.
-- Schrittzahl je Zeile einstellbar. "+ Zeile" bietet die Rollen des aktuellen Kits an.
-- Intern ist das ein gewöhnliches Kachel-Muster: gleichzeitige Zeilen, jede eine Folge.
-- Karte **Schlagzeug** in der Kette: Auswahl des Kits, aufklappbar zu einer Tabelle
-  Rolle | Pegel | Stimmung | Ausklang.
+- Beschriftung kommt aus der Liste, in die das Muster mündet: Klangnamen beim Kit,
+  Stufe mit Oktavversatz bei der Tonart. Ohne eindeutiges Ziel steht die Zahl da.
+- Dasselbe Muster kann also als Schlagzeug-Lauflicht und als Melodie-Raster erscheinen.
+- Vertikales Ziehen ändert die Stärke. Schrittzahl je Zeile einstellbar (3 gegen 4).
+- Karte **Wählen** in der Kette: zeigt die Liste, aufklappbar zum Bearbeiten
+  (Tonart: Grundton und Skala; Kit: Tabelle Klang | Pegel | Stimmung | Ausklang; Werte: Zahlenzeile).
 
 ## Oktaven im Kachel-Editor
 

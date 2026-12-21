@@ -196,3 +196,25 @@ Gewählt: Rolle im Muster, Kit als Kontext (wie Stufe und Tonart).
 
 Fazit: Kein neuer Begriff. Zwei Inhaltstypen (Schlag, Klang) und das Kit als Bündel von Klängen.
 Das Kit verhält sich wie die Tonart, also greift dieselbe Regel für Vorgaben und lokales Überschreiben.
+
+---
+
+# Runde 8: Schlagzeug über Listen (ersetzt Runde 7)
+
+Einwand von Quentin: Ein eigener Typ "Schlag" ist unelegant. Ein Muster ist nur eine Zahlenfolge
+mit Zeitbezug und soll als Index in die Klänge eines Kits dienen, damit dasselbe Muster überall verwendbar ist.
+
+Ergebnis: Der Einwand führt weiter als gedacht. Auch die Tonart ist nur eine Liste, in die ein Muster zeigt.
+Stufe, Schlag, Tonart, Kit und Akkord fallen als eigene Typen weg; es bleiben Zahl, Liste und `wählen`.
+
+| # | Schritt | Befund |
+|---|---------|--------|
+| 1 | Dasselbe Muster als Melodie und als Schlagzeug | ✔ Zwei Ketten, zwei Listen, ein Name. |
+| 2 | Klänge umsortieren ("1 → 3") | ✔ Liste von Zahlen dazwischen: `wählen(aus: [3 1 2])`. Dieselbe Funktion. |
+| 3 | Transponieren | ✔ Wird Addieren. Eine Funktion weniger. |
+| 4 | Bass folgt dem Akkord | ✔ Aus der Akkordliste wählen statt aus der Tonart. Der Modus "Bezug" entfällt. |
+| 5 | Zahl größer als die Liste | ✔ Fortsetzungsregel der Liste: Kit wiederholt, Tonleiter geht eine Oktave höher. |
+| 6 | Typsicherheit | ✔ Bleibt hinter dem `wählen`: Synth verlangt Tonhöhen, `spielen` verlangt Klänge. |
+| 7 | Editor weiß nicht mehr, was das Muster bedeutet | ⚠ Beschriftung kommt aus der Liste am Ende der Kette. Wird ein Muster mehrfach verwendet, gilt die Kette, aus der heraus es geöffnet wurde. |
+| 8 | Töne außerhalb der Tonleiter | ✖ Offen: zweites Feld am Ereignis oder chromatische Liste. |
+| 9 | Hall nur auf der Snare, Abwürgen der Hi-Hat | wie Runde 7, unverändert offen. |
