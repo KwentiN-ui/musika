@@ -431,3 +431,94 @@ fn a_pause_in_typing_applies_a_readable_cell_by_itself() {
     h.run();
     assert!(!h.state().is_busy());
 }
+
+#[test]
+fn pattern_sheet_shows_notes_and_result_probe() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "bass_m");
+    h.state_mut().scroll_to = Some(k);
+    h.run();
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("sheet");
+}
+
+fn pointer(h: &mut Harness<'static, App>, x: f32, y: f32, pressed: Option<bool>) {
+    let pos = egui::pos2(x, y);
+    h.event(egui::Event::PointerMoved(pos));
+    if let Some(down) = pressed {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: down,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.step();
+}
+
+#[test]
+fn dragging_a_note_in_the_sheet_changes_the_text_and_applies_on_release() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "bass_m");
+    h.state_mut().scroll_to = Some(k);
+    h.run();
+    h.run();
+    // Die Note `3` liegt in Spalte 3 (x 381..499, y 412 im Bild "sheet"): nach Spalte 4 und Wert 5 ziehen
+    pointer(&mut h, 440.0, 412.0, None);
+    pointer(&mut h, 440.0, 412.0, Some(true));
+    pointer(&mut h, 500.0, 400.0, None);
+    pointer(&mut h, 560.0, 381.0, None);
+    // Text läuft mit, aber noch nicht übernommen (keine neue Rechnung)
+    assert!(h.state().cells[k].contains("1 ~ 1 ~ 5 1 5 ~"), "{}", h.state().cells[k]);
+    assert!(!h.state().is_busy(), "no render while dragging");
+    pointer(&mut h, 560.0, 381.0, Some(false));
+    h.step();
+    assert!(h.state().is_busy(), "applied on release");
+    wait_for_render(&mut h);
+    assert!(h.state().cells[k].contains("\"1 ~ 1 ~ 5 1 5 ~\""));
+    // Klick auf eine Note löscht sie, Klick auf Leeres setzt eine
+    #[cfg(target_os = "linux")]
+    h.snapshot("sheet_dragged");
+}
+
+#[test]
+fn clicking_in_the_sheet_sets_and_clears_notes() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "bass_m");
+    h.state_mut().scroll_to = Some(k);
+    h.run();
+    h.run();
+    // Klick auf die erste Note (Spalte 0, Wert 1) löscht sie
+    pointer(&mut h, 80.0, 444.0, None);
+    pointer(&mut h, 80.0, 444.0, Some(true));
+    pointer(&mut h, 80.0, 444.0, Some(false));
+    h.step();
+    assert!(h.state().cells[k].contains("\"~ ~ 1 3 ~ 1 5 ~\""), "{}", h.state().cells[k]);
+    // Klick auf Leeres in Spalte 1 setzt eine Note mit dem Wert der Zeile (y 412: Wert 3)
+    pointer(&mut h, 200.0, 412.0, None);
+    pointer(&mut h, 200.0, 412.0, Some(true));
+    pointer(&mut h, 200.0, 412.0, Some(false));
+    h.step();
+    assert!(h.state().cells[k].contains("\"~ 3 1 3 ~ 1 5 ~\""), "{}", h.state().cells[k]);
+}
+
+#[test]
+fn dragging_the_right_edge_of_a_note_changes_its_length() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "bass_m");
+    h.state_mut().scroll_to = Some(k);
+    h.run();
+    h.run();
+    pointer(&mut h, 139.0, 444.0, None);
+    pointer(&mut h, 139.0, 444.0, Some(true));
+    pointer(&mut h, 170.0, 444.0, None);
+    pointer(&mut h, 200.0, 444.0, None);
+    pointer(&mut h, 200.0, 444.0, Some(false));
+    h.step();
+    assert!(h.state().cells[k].contains("\"1@2 1 3 ~ 1 5 ~\""), "{}", h.state().cells[k]);
+}
