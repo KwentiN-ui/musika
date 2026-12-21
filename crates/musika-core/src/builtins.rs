@@ -48,7 +48,7 @@ label_enum!(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamKind {
     Value,
-    /// Ausdruck über Ereignisse: Feldnamen sind direkt sichtbar (`wo(stärke > 0.5)`).
+    /// Ausdruck über Ereignisse: Feldnamen sind direkt sichtbar (`wo(strength > 0.5)`).
     Event,
     /// Bloßer Feldname (`binden(feld: bindung)`, `nur(akkorde, bass)`).
     FieldName,
@@ -178,7 +178,7 @@ fn build() -> Vec<BuiltinInfo> {
                 let t = t.trim_end_matches("...");
                 let optional = t.ends_with('?');
                 let t = t.trim_end_matches('?');
-                let pid = BuiltinParam::from_label(t).unwrap_or_else(|| panic!("Eingang `{t}` fehlt für {id:?}"));
+                let pid = BuiltinParam::from_label(t).unwrap_or_else(|| panic!("Input `{t}` is missing for {id:?}"));
                 params.push(ParamInfo { id: pid, kind, optional, variadic });
             }
             BuiltinInfo { id, name: id.name(), params, open_fields }
@@ -212,7 +212,7 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
 }
 
 impl BuiltinId {
-    /// Infix-Operator: Zeichen und Bindungsstärke (höher bindet stärker).
+    /// Infix-Operator: Zeichen und Bindungsstrength (höher bindet strengthr).
     pub fn infix(self) -> Option<(&'static str, u8)> {
         Some(match self {
             BuiltinId::Eq => ("==", 1),

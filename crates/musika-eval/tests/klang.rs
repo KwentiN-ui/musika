@@ -20,8 +20,11 @@ fn rms(b: &[[f64; 2]]) -> f64 {
 
 #[test]
 fn sine_has_the_right_pitch_and_level() {
-    let b =
-        render("tempo = 120\nv(e) = sine(e.value) | times(e.gate)\nx = \"1\" | with(value: 440 Hz) | play(v)", "x", 0.5);
+    let b = render(
+        "tempo = 120\nv(e) = sine(e.value) | times(e.gate)\nx = \"1\" | with(value: 440 Hz) | play(v)",
+        "x",
+        0.5,
+    );
     let cross = b.windows(2).filter(|w| w[0][0] < 0.0 && w[1][0] >= 0.0).count();
     assert!((cross as i64 - 220).abs() <= 2, "Nulldurchgänge: {cross}");
     let peak = b.iter().map(|s| s[0].abs()).fold(0.0, f64::max);
@@ -53,7 +56,7 @@ fn lowpass_removes_highs() {
 fn bass_follows_the_sidechain() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let src = std::fs::read_to_string(root.join("stuecke/01-house-groove.mus")).unwrap();
-    let b = render(&src, "ausgang", 4.0);
+    let b = render(&src, "output", 4.0);
     assert!(b.iter().all(|s| s[0].is_finite() && s[1].is_finite()));
     let peak = b.iter().map(|s| s[0].abs()).fold(0.0, f64::max);
     assert!(peak > 0.2 && peak <= 1.0, "Spitze {peak}");
@@ -67,7 +70,7 @@ fn stueck(file: &str, name: &str, secs: f64) -> Buf {
 #[test]
 fn pieces_2_3_5_sound() {
     for (file, name) in
-        [("02-acid-linie.mus", "ausgang"), ("03-ambient-phasen.mus", "ausgang"), ("05-schlagzeug.mus", "ausgang")]
+        [("02-acid-linie.mus", "output"), ("03-ambient-phasen.mus", "output"), ("05-schlagzeug.mus", "output")]
     {
         let b = stueck(file, name, 4.0);
         let peak = b.iter().fold(0.0f64, |m, s| m.max(s[0].abs()).max(s[1].abs()));
@@ -93,7 +96,7 @@ fn track_gain_in_db_and_with_audio() {
 
 #[test]
 fn echo_tail_survives_and_feedback_is_bounded() {
-    // Ereignis dauert 1/32 Takt (62 ms); das Echo kommt 375 ms später
+    // Event lasts 1/32 Takt (62 ms); das Echo kommt 375 ms später
     let src = "tempo = 120\nv(e) = sine(220 Hz) | times(e.gate) | echo\nx = \"1\" | fast(32) | where(start < 1/32 bar) | play(v)";
     let b = render(src, "x", 1.0);
     assert!(rms(&b[(0.4 * SR) as usize..(0.5 * SR) as usize]) > 0.05, "Echo fehlt");

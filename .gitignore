@@ -1,2 +1,5 @@
 /target
 /dist
+**/snapshots/*.old.png
+**/snapshots/*.diff.png
+**/snapshots/*.new.png

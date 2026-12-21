@@ -12,13 +12,13 @@ fn roundtrip(src: &str) -> String {
     let p1 = ok(src);
     let text = print_project(&p1.project);
     let p2 = ok(&text);
-    assert_eq!(text, print_project(&p2.project), "Drucker nicht stabil für\n{src}");
+    assert_eq!(text, print_project(&p2.project), "Printer not stable for\n{src}");
     text
 }
 
 fn err(src: &str) -> musika_text::ParseError {
     let p = parse_project(src);
-    assert!(!p.errors.is_empty(), "Fehler erwartet: {src}");
+    assert!(!p.errors.is_empty(), "error expected: {src}");
     p.errors[0].clone()
 }
 
@@ -41,7 +41,7 @@ fn literals_and_units() {
 
 #[test]
 fn note_names() {
-    let p = ok("a = [c4, cb4, db4, eb4, fb3, ab3, bb3, bb3]");
+    let p = ok("a = [c4, cs4, db4, eb4, fs3, ab3, bb3, b3]");
     let Expr::List(items) = &p.project.defs[0].body.expr else { panic!() };
     let v: Vec<i32> = items
         .iter()
@@ -51,15 +51,14 @@ fn note_names() {
         })
         .collect();
     assert_eq!(v, [48, 49, 49, 51, 42, 44, 46, 47]);
-    roundtrip("a = [c4, cb4, eb4, fb3, ab3, bb3, bb3]");
+    roundtrip("a = [c4, cs4, db4, eb4, fs3, ab3, bb3, b3]");
 }
 
 #[test]
 fn precedence_and_chain() {
     // Kette bindet am schwächsten
-    let t = roundtrip(
-        "x = 1 + 2 * 3\ny = x | fast(2) | slow(4)\nz = (1 + 2) * 3\nw = 1 - (2 - 3)\nv = (x | fast(2)) + 1",
-    );
+    let t =
+        roundtrip("x = 1 + 2 * 3\ny = x | fast(2) | slow(4)\nz = (1 + 2) * 3\nw = 1 - (2 - 3)\nv = (x | fast(2)) + 1");
     assert!(t.contains("x = 1 + 2 * 3"), "{t}");
     assert!(t.contains("y = x | fast(2) | slow(4)"), "{t}");
     assert!(t.contains("z = (1 + 2) * 3"), "{t}");
@@ -75,7 +74,7 @@ fn operators_as_chain_forms() {
 
 #[test]
 fn blocks_lambdas_and_defaults() {
-    let src = "f(x, time: 50 ms) =\n    a = x * 2\n    g(y) = y + a\n    g(a) + zeit\n\nh = m -> m | fast(2)\nk = (m, n) -> m + n\nj = f(1)";
+    let src = "f(x, time: 50 ms) =\n    a = x * 2\n    g(y) = y + a\n    g(a) + time\n\nh = m -> m | fast(2)\nk = (m, n) -> m + n\nj = f(1)";
     let t = roundtrip(src);
     assert!(t.contains("f(x, time: 50 ms) ="), "{t}");
     assert!(t.contains("    g(y) = y + a"), "{t}");
@@ -105,7 +104,7 @@ fn pattern_leaves_resolve_names() {
     let p = ok("x = 5\nm = \"1 x ~\"");
     let Expr::Pattern(_) = &p.project.defs[1].body.expr else { panic!() };
     let e = err("m = \"1 y\"");
-    assert!(e.message.contains("Unbekannter Name `y`"), "{e}");
+    assert!(e.message.contains("Unknown name `y`"), "{e}");
     // Spalte zeigt auf das Blatt innerhalb des Textes
     assert_eq!((e.line, e.col), (1, 8));
 }
@@ -113,28 +112,27 @@ fn pattern_leaves_resolve_names() {
 #[test]
 fn unknown_function_suggests_similar() {
     // Fehlerfall 9
-    let e = err("a = 1 | tiefpas(800 Hz)");
-    assert!(e.message.contains("tiefpas"), "{e}");
-    assert!(e.hint.as_deref().unwrap_or("").contains("tiefpass"), "{e}");
+    let e = err("a = 1 | lowpas(800 Hz)");
+    assert!(e.message.contains("lowpas"), "{e}");
+    assert!(e.hint.as_deref().unwrap_or("").contains("lowpass"), "{e}");
 }
 
 #[test]
 fn unknown_input_lists_available() {
     // Fehlerfall 10
     let e = err("a = 1 | lowpass(freq: 800 Hz)");
-    assert!(e.message.contains("keinen Eingang `frequenz`"), "{e}");
+    assert!(e.message.contains("no input `freq`"), "{e}");
     let h = e.hint.unwrap();
-    assert!(h.contains("grenze") && h.contains("güte"), "{h}");
+    assert!(h.contains("cutoff") && h.contains("q"), "{h}");
 }
 
 #[test]
 fn positional_fill_and_named() {
-    let t = roundtrip(
-        "a = 1 | lowpass(800 Hz, q: 0.7)\nb = oscillator(440 Hz, sine)\nc = adsr(1, 2 ms, 3 ms, 0.5, 4 ms)",
-    );
+    let t =
+        roundtrip("a = 1 | lowpass(800 Hz, q: 0.7)\nb = oscillator(440 Hz, sine)\nc = adsr(1, 2 ms, 3 ms, 0.5, 4 ms)");
     assert!(t.contains("a = 1 | lowpass(800 Hz, q: 0.7)"), "{t}");
     assert!(t.contains("b = oscillator(440 Hz, sine)"), "{t}");
-    assert!(err("a = 1 | lowpass(800 Hz, 1, 2)").message.contains("Eingänge"));
+    assert!(err("a = 1 | lowpass(800 Hz, 1, 2)").message.contains("inputs"));
 }
 
 #[test]
@@ -143,7 +141,7 @@ fn duplicate_names_are_allowed_but_ambiguous() {
     let t = roundtrip(src);
     assert!(t.contains("x = riff~2 + riff~1"), "{t}");
     let e = err("riff = 1\nriff = 2\nx = riff");
-    assert!(e.message.contains("mehrdeutig"), "{e}");
+    assert!(e.message.contains("ambiguous"), "{e}");
 }
 
 #[test]
@@ -193,25 +191,25 @@ fn event_fields_are_visible_in_event_arguments() {
     let Expr::Call { args, .. } = &p.project.defs[0].body.expr else { panic!() };
     let Expr::Call { args: cmp, .. } = &args[1].value.expr else { panic!() };
     assert!(matches!(cmp[0].value.expr, Expr::EventField(_)));
-    // außerhalb eines Ereignisausdrucks ist `stärke` kein Feld
+    // außerhalb eines Ereignisausdrucks ist `strength` kein Feld
     let e = err("m = strength > 0.5");
-    assert!(e.message.contains("Unbekannter Name"), "{e}");
+    assert!(e.message.contains("Unknown name"), "{e}");
 }
 
 #[test]
 fn zero_required_functions_are_called_when_bare() {
     let p = ok("a = noise\nb = sine\nc = pi");
     assert!(matches!(&p.project.defs[0].body.expr, Expr::Call { args, .. } if args.is_empty()));
-    assert!(matches!(&p.project.defs[1].body.expr, Expr::Builtin(_)), "sinus verlangt eine Frequenz: Wert");
+    assert!(matches!(&p.project.defs[1].body.expr, Expr::Builtin(_)), "sine needs a frequency value");
     assert!(matches!(&p.project.defs[2].body.expr, Expr::Call { .. }));
     roundtrip("a = noise\nb = sine\nc = pi");
 }
 
 #[test]
 fn bundles_lists_fields_labels() {
-    let t = roundtrip("s = { length: 8 bar, chords: \"1 6\" }\nr = s | change(length: 4 bar)\nablauf = sequence([s1: s, r])\nx = flow.s1.start\ny = s | only(length, chords)");
+    let t = roundtrip("s = { length: 8 bar, chords: \"1 6\" }\nr = s | change(length: 4 bar)\nflow = sequence([s1: s, r])\nx = flow.s1.start\ny = s | only(length, chords)");
     assert!(t.contains("[s1: s, r]"), "{t}");
-    assert!(t.contains("only(länge, akkorde)"), "{t}");
+    assert!(t.contains("only(length, chords)"), "{t}");
 }
 
 #[test]
@@ -226,17 +224,17 @@ fn errors_are_per_definition() {
 
 #[test]
 fn error_rendering_points_at_the_place() {
-    let src = "a = 1 | tiefpas(800 Hz)";
+    let src = "a = 1 | lowpas(800 Hz)";
     let e = err(src);
     let r = e.render(src);
-    assert!(r.contains("^^^^^^^"), "{r}");
-    assert!(r.contains("Ähnlich: `tiefpass`"), "{r}");
+    assert!(r.contains("^^^^^^"), "{r}");
+    assert!(r.contains("Similar: `lowpass`"), "{r}");
 }
 
 #[test]
 fn placeholder_and_unknown_char_report() {
     let any = |src: &str, part: &str| parse_project(src).errors.iter().any(|e| e.message.contains(part));
-    assert!(any("a = notes(...)", "Platzhalter"));
-    assert!(any("a = 1 $ 2", "Unbekanntes Zeichen"));
-    assert!(any("a = \"1 2", "nicht geschlossen"));
+    assert!(any("a = notes(...)", "Placeholder"));
+    assert!(any("a = 1 $ 2", "Unknown character"));
+    assert!(any("a = \"1 2", "not closed"));
 }

@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn cells_roundtrip_and_names() {
         let src =
-            "# Kopf\n#! stufe1: a\n\ntempo = 124\n\n# der Bass\nbass = x\n   | y(1)\n\nf(e) =\n    a = 1\n    a\n";
+            "# Kopf\n#! stage1: a\n\ntempo = 124\n\n# der Bass\nbass = x\n   | y(1)\n\nf(e) =\n    a = 1\n    a\n";
         let cells = split_cells(src);
         assert_eq!(cells.len(), 3, "{cells:?}");
         assert!(cells[0].starts_with("# Kopf") && cells[0].ends_with("tempo = 124"));

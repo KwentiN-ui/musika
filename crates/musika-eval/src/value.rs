@@ -124,20 +124,20 @@ impl Value {
 
     pub fn kind(&self) -> &'static str {
         match self {
-            Value::Int(_) => "ganze Zahl",
-            Value::Num(..) => "Zahl",
-            Value::Takt(_) => "Musikzeit",
-            Value::Bool(_) => "Wahrheitswert",
-            Value::Text(_) => "Text",
-            Value::Scale(_) => "Skalenart",
-            Value::List(_) => "Liste",
-            Value::Bundle(_) => "Bündel",
-            Value::Func(_) => "Funktion",
-            Value::Events(_) => "Ereignisse",
-            Value::Sig(_) => "Signal",
-            Value::Audio(_) => "Klangsignal",
-            Value::Track(_) => "Spur",
-            Value::Form(_) => "Form",
+            Value::Int(_) => "integer",
+            Value::Num(..) => "number",
+            Value::Takt(_) => "musical time",
+            Value::Bool(_) => "truth value",
+            Value::Text(_) => "text",
+            Value::Scale(_) => "scale kind",
+            Value::List(_) => "list",
+            Value::Bundle(_) => "bundle",
+            Value::Func(_) => "function",
+            Value::Events(_) => "events",
+            Value::Sig(_) => "signal",
+            Value::Audio(_) => "audio signal",
+            Value::Track(_) => "track",
+            Value::Form(_) => "shape",
         }
     }
 }
@@ -163,7 +163,7 @@ impl fmt::Display for Value {
                 Dim::Level => write!(f, "{} dB", fmt_f(*v)),
                 _ => write!(f, "{}", fmt_f(*v)),
             },
-            Value::Takt(t) => write!(f, "{} T", fmt_time(*t)),
+            Value::Takt(t) => write!(f, "{} bar", fmt_time(*t)),
             Value::Bool(b) => write!(f, "{}", if *b { "true" } else { "false" }),
             Value::Text(s) => write!(f, "\"{s}\""),
             Value::Scale(_) => write!(f, "<Skalenart>"),
@@ -177,11 +177,11 @@ impl fmt::Display for Value {
                 }
                 write!(f, "]")
             }
-            Value::Bundle(_) => write!(f, "<Bündel>"),
-            Value::Func(_) => write!(f, "<Funktion>"),
+            Value::Bundle(_) => write!(f, "<bundle>"),
+            Value::Func(_) => write!(f, "<function>"),
             Value::Events(_) => write!(f, "<Ereignisse>"),
             Value::Sig(_) => write!(f, "<Signal>"),
-            Value::Audio(_) => write!(f, "<Klangsignal>"),
+            Value::Audio(_) => write!(f, "<audio signal>"),
             Value::Track(_) => write!(f, "<Spur>"),
             Value::Form(_) => write!(f, "<Form>"),
         }
@@ -236,7 +236,7 @@ impl Event {
         self.fields.push((k, v));
     }
 
-    /// `stärke`, 1 wenn nicht gesetzt.
+    /// `strength`, 1 wenn nicht gesetzt.
     pub fn strength(&self) -> Value {
         self.field(FieldKey::Builtin(musika_core::BuiltinField::Stärke)).cloned().unwrap_or(Value::num(1.0))
     }

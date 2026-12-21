@@ -14,8 +14,8 @@ fn subst(template: &str, p: &Project, d: &Diagnostic) -> String {
 
 pub fn render_diagnostic(p: &Project, d: &Diagnostic) -> String {
     let head = match d.class {
-        Class::Fehler => "Fehler",
-        Class::Hinweis => "Hinweis",
+        Class::Fehler => "Error",
+        Class::Hinweis => "Hint",
     };
     let mut out = format!("{head}: {}\n", subst(&d.message, p, d));
     // Die Stelle kann in einer anderen Definition liegen als der Aufruf (Stimme, Bibliothek).
@@ -43,7 +43,7 @@ pub fn render_diagnostic(p: &Project, d: &Diagnostic) -> String {
     }
     for v in d.via.iter().rev() {
         if let Some(n) = p.find_node(*v) {
-            out.push_str(&format!("  aufgerufen von: `{}`\n", print_node(p, &n)));
+            out.push_str(&format!("  called from: `{}`\n", print_node(p, &n)));
         }
     }
     out

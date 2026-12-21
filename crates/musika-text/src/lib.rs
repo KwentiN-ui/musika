@@ -17,7 +17,7 @@ use musika_core::Project;
 pub struct Parsed {
     pub project: Project,
     pub errors: Vec<ParseError>,
-    /// Zeilen der Form `#! stufe1: a b c`: (Schlüssel, Werte)
+    /// Zeilen der Form `#! stage1: a b c`: (Schlüssel, Werte)
     pub headers: Vec<(String, Vec<String>)>,
 }
 
@@ -57,7 +57,7 @@ fn headers(src: &str) -> Vec<(String, Vec<String>)> {
 }
 
 impl Parsed {
-    /// Prüft die Kopfzeilen `#! stufe1: a b c`: Jede genannte Definition muss da sein und fehlerfrei lesbar.
+    /// Prüft die Kopfzeilen `#! stage1: a b c`: Jede genannte Definition muss da sein und fehlerfrei lesbar.
     pub fn check_headers(&self) -> Vec<String> {
         let mut problems = vec![];
         for (key, names) in &self.headers {
@@ -67,13 +67,13 @@ impl Parsed {
             for n in names {
                 let found: Vec<_> = self.project.defs.iter().filter(|d| !d.library && &d.name == n).collect();
                 match found.as_slice() {
-                    [] => problems.push(format!("{key}: Definition `{n}` fehlt")),
+                    [] => problems.push(format!("{key}: definition `{n}` is missing")),
                     [d] => {
                         if let musika_core::Expr::Invalid(m) = &d.body.expr {
-                            problems.push(format!("{key}: `{n}` ist fehlerhaft: {m}"));
+                            problems.push(format!("{key}: `{n}` has errors: {m}"));
                         }
                     }
-                    _ => problems.push(format!("{key}: `{n}` ist mehrdeutig")),
+                    _ => problems.push(format!("{key}: `{n}` is ambiguous")),
                 }
             }
         }
@@ -100,7 +100,7 @@ impl Parsed {
                 for d in self.project.defs.iter().filter(|d| !d.library && &d.name == n) {
                     if c.silent.contains(&d.id) {
                         let why: Vec<_> = diags.iter().filter(|x| x.def == d.id).map(|x| x.message.clone()).collect();
-                        problems.push(format!("{key}: `{n}` besteht die Typprüfung nicht: {}", why.join("; ")));
+                        problems.push(format!("{key}: `{n}` fails the type check: {}", why.join("; ")));
                     }
                 }
             }

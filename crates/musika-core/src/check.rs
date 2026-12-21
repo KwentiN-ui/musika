@@ -136,7 +136,7 @@ enum Expect {
     Time,
     Level,
     Bool,
-    /// Tonsignal: Zahl ohne Einheit (als Signal)
+    /// Tonsignal: number without unit (als Signal)
     Audio,
 }
 
@@ -186,14 +186,14 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
 
 fn expect_name(e: Expect) -> &'static str {
     match e {
-        Expect::Any => "einen Wert",
-        Expect::NumNone => "eine Zahl ohne Einheit",
-        Expect::Int => "eine ganze Zahl",
-        Expect::Freq => "eine Frequenz",
-        Expect::Time => "eine Zeit",
-        Expect::Level => "einen Pegel",
-        Expect::Bool => "einen Wahrheitswert",
-        Expect::Audio => "ein Tonsignal",
+        Expect::Any => "a value",
+        Expect::NumNone => "a number without unit",
+        Expect::Int => "an integer",
+        Expect::Freq => "a frequency",
+        Expect::Time => "a time",
+        Expect::Level => "a level",
+        Expect::Bool => "a truth value",
+        Expect::Audio => "an audio signal",
     }
 }
 
@@ -345,11 +345,11 @@ fn leaf_op(op: Op, a: &Ty, b: &Ty) -> Result<Ty, OpErr> {
         return if unify(a, b).is_some() {
             Ok(Ty::Bool)
         } else {
-            Err(op_err(format!("{} und {} lassen sich nicht vergleichen", a.name(), b.name()), None))
+            Err(op_err(format!("{} and {} cannot be compared", a.name(), b.name()), None))
         };
     }
     let (Some(da), Some(db)) = (dim_of(a), dim_of(b)) else {
-        return Err(op_err(format!("Rechnen mit {} und {} ist nicht definiert", a.name(), b.name()), None));
+        return Err(op_err(format!("Arithmetic on {} and {} is not defined", a.name(), b.name()), None));
     };
     let both_int = matches!((a, b), (Ty::Int, Ty::Int));
     let mk = |d: Dim| if d.is_none() && both_int { Ty::Int } else { Ty::Num(d) };
@@ -358,22 +358,22 @@ fn leaf_op(op: Op, a: &Ty, b: &Ty) -> Result<Ty, OpErr> {
             Some(d) => Ok(mk(d)),
             None => {
                 let verb = if op == Op::Add { "plus" } else { "minus" };
-                let hint =
-                    (da == Dim::FREQ && db.is_none()).then(|| "Gemeint `{1} ht`, `{1} Hz` oder `* {1}`?".to_string());
-                Err(op_err(format!("{} {verb} {} ist nicht definiert", da.name(), db.name()), hint))
+                let hint = (da == Dim::FREQ && db.is_none())
+                    .then(|| "Did you mean `{1} ht`, `{1} Hz` or `* {1}`?".to_string());
+                Err(op_err(format!("{} {verb} {} is not defined", da.name(), db.name()), hint))
             }
         },
         Op::Mul => Dim::times(da, db)
             .map(mk)
-            .ok_or_else(|| op_err(format!("{} mal {} ist nicht definiert", da.name(), db.name()), None)),
+            .ok_or_else(|| op_err(format!("{} times {} is not defined", da.name(), db.name()), None)),
         Op::Div => Dim::over(da, db)
             .map(|d| if both_int { Ty::NUM } else { Ty::Num(d) })
-            .ok_or_else(|| op_err(format!("{} durch {} ist nicht definiert", da.name(), db.name()), None)),
+            .ok_or_else(|| op_err(format!("{} over {} is not defined", da.name(), db.name()), None)),
         Op::Cmp => {
             if da == db {
                 Ok(Ty::Bool)
             } else {
-                Err(op_err(format!("{} und {} lassen sich nicht vergleichen", da.name(), db.name()), None))
+                Err(op_err(format!("{} and {} cannot be compared", da.name(), db.name()), None))
             }
         }
         Op::Eq => unreachable!(),
@@ -413,8 +413,8 @@ impl Cx<'_> {
                     let name = d.name.clone();
                     self.report(
                         &d.body,
-                        format!("Kreis ohne Gedächtnis: `{name}` hängt von sich selbst ab"),
-                        Some("Ein Kreis braucht `verzögerung` oder `integral`.".into()),
+                        format!("Cycle without memory: `{name}` depends on itself"),
+                        Some("A cycle needs `delay` or `integral`.".into()),
                         vec![],
                     );
                 }
@@ -445,8 +445,8 @@ impl Cx<'_> {
                 Some(Slot::Busy) => {
                     return Err(self.report(
                         node,
-                        "Kreis ohne Gedächtnis in lokalen Definitionen",
-                        Some("Ein Kreis braucht `verzögerung` oder `integral`.".into()),
+                        "Cycle without memory in local definitions",
+                        Some("A cycle needs `delay` or `integral`.".into()),
                         vec![],
                     ))
                 }
@@ -497,7 +497,7 @@ impl Cx<'_> {
                             None => {
                                 return Err(self.report(
                                     &i.value,
-                                    format!("Die Liste mischt {} und {}", a.name(), t.name()),
+                                    format!("The list mixes {} and {}", a.name(), t.name()),
                                     None,
                                     vec![],
                                 ))
@@ -558,7 +558,7 @@ impl Cx<'_> {
                     let ev = ev.clone();
                     self.event_field(n, &ev, *k)
                 }
-                None => Err(self.report(n, "Ein Ereignisfeld gibt es nur in Ausdrücken über Ereignisse", None, vec![])),
+                None => Err(self.report(n, "An event field exists only in expressions over events", None, vec![])),
             },
             Expr::FieldName(_) => Ok(Ty::Text),
             Expr::Invalid(_) => Err(Fail::Silent),
@@ -580,15 +580,15 @@ impl Cx<'_> {
                     let name = self.field_name(k);
                     Err(self.report(
                         n,
-                        format!("Feld `{name}` fehlt"),
-                        Some(format!("`mit({name}: 0)` am Muster oder `e.{name} | sonst(0)` in der Stimme.")),
+                        format!("Field `{name}` is missing"),
+                        Some(format!("`with({name}: 0)` on the pattern or `e.{name} | fallback(0)` in the voice.")),
                         vec![],
                     ))
                 }
             },
             t => {
                 let name = self.field_name(k);
-                Err(self.report(n, format!("`.{name}` verlangt ein Bündel, gefunden: {}", t.name()), None, vec![]))
+                Err(self.report(n, format!("`.{name}` needs a bundle, found: {}", t.name()), None, vec![]))
             }
         }
     }
@@ -605,8 +605,8 @@ impl Cx<'_> {
                     let name = self.field_name(k);
                     Err(self.report(
                         n,
-                        format!("Feld `{name}` fehlt"),
-                        Some(format!("`mit({name}: 0)` am Muster ergänzen.")),
+                        format!("Field `{name}` is missing"),
+                        Some(format!("Add `with({name}: 0)` to the pattern.")),
                         vec![],
                     ))
                 }
@@ -633,7 +633,7 @@ impl Cx<'_> {
             if !matches!(lt, Ty::Int | Ty::Num(_) | Ty::Bool) {
                 return Err(self.report(
                     l,
-                    format!("Im Muster steht {}, erwartet: eine Zahl", lt.name()),
+                    format!("The pattern holds {}, expected: a number", lt.name()),
                     None,
                     vec![],
                 ));
@@ -645,7 +645,7 @@ impl Cx<'_> {
                     None => {
                         return Err(self.report(
                             l,
-                            format!("Das Muster mischt {} und {}", a.name(), lt.name()),
+                            format!("The pattern mixes {} and {}", a.name(), lt.name()),
                             None,
                             vec![],
                         ))
@@ -670,7 +670,7 @@ impl Cx<'_> {
                 let Ty::Func(cands) = &ft else {
                     return Err(self.report(
                         func,
-                        format!("Hier wird {} aufgerufen, keine Funktion", ft.name()),
+                        format!("{} is called here, not a function", ft.name()),
                         None,
                         vec![],
                     ));
@@ -719,8 +719,8 @@ impl Cx<'_> {
                     let Some(ev) = main_ev.clone() else {
                         return Err(self.report(
                             n,
-                            format!("`{}` verlangt Ereignisse als Eingang", info.name),
-                            Some("Ein Muster in Anführungszeichen liefert Ereignisse.".into()),
+                            format!("`{}` needs events as input", info.name),
+                            Some("A pattern in quotes yields events.".into()),
                             vec![],
                         ));
                     };
@@ -767,7 +767,7 @@ impl Cx<'_> {
         if self.depth > 40 {
             return Err(self.report(
                 call,
-                "Rekursion ohne Gedächtnis: die Funktion ruft sich ohne Ende selbst",
+                "Recursion without memory: the function calls itself endlessly",
                 None,
                 vec![],
             ));
@@ -783,7 +783,7 @@ impl Cx<'_> {
                     Some(d) => self.ty_of(d, env)?,
                     None => {
                         let name = p.name.clone();
-                        return Err(self.report(call, format!("Der Eingang `{name}` fehlt"), None, vec![]));
+                        return Err(self.report(call, format!("The input `{name}` is missing"), None, vec![]));
                     }
                 },
             };
@@ -814,18 +814,18 @@ impl Cx<'_> {
             return Ok(());
         }
         let found = leaf.name();
-        let msg = format!("`{fname}` erwartet für `{}` {}, gefunden: {found}", pname.label(), expect_name(e));
+        let msg = format!("`{fname}` expects {} for `{}`, found: {found}", expect_name(e), pname.label());
         let node = a.node.clone();
         let hint = match (e, leaf) {
             (Expect::Freq, Ty::Num(Dim::TIME)) => Some(match &node.expr {
                 Expr::Lit(Lit::Num(v, u @ (Unit::Ms | Unit::S))) => {
                     let secs = if *u == Unit::Ms { v / 1000.0 } else { *v };
-                    format!("meintest du `1 / {{0}}` (= {} Hz)?", fmt_num(1.0 / secs))
+                    format!("did you mean `1 / {{0}}` (= {} Hz)?", fmt_num(1.0 / secs))
                 }
-                _ => "meintest du `1 / {0}`?".to_string(),
+                _ => "did you mean `1 / {0}`?".to_string(),
             }),
-            (Expect::Freq, Ty::Int) => Some("Fehlt `wählen(tonart)`?".to_string()),
-            (Expect::Bool, Ty::Int | Ty::Num(_)) => Some("Vergleich fehlt, etwa `{0} > 0.5`".to_string()),
+            (Expect::Freq, Ty::Int) => Some("Missing `pick(key)`?".to_string()),
+            (Expect::Bool, Ty::Int | Ty::Num(_)) => Some("Comparison missing, e.g. `{0} > 0.5`".to_string()),
             _ => None,
         };
         Err(self.report(&node, msg, hint, vec![node.id]))
@@ -840,7 +840,7 @@ impl Cx<'_> {
             Some(a) => Ok(a),
             None => Err(self.report(
                 call,
-                format!("`{}` fehlt der Eingang `{}`", builtins::info(b).name, p.label()),
+                format!("`{}` is missing the input `{}`", builtins::info(b).name, p.label()),
                 None,
                 vec![],
             )),
@@ -852,8 +852,8 @@ impl Cx<'_> {
             Ty::Events(e) => Ok(e),
             t => Err(self.report(
                 &a.node,
-                format!("`{}` erwartet Ereignisse, gefunden: {}", builtins::info(b).name, t.name()),
-                Some("Ein Muster in Anführungszeichen liefert Ereignisse.".into()),
+                format!("`{}` expects events, found: {}", builtins::info(b).name, t.name()),
+                Some("A pattern in quotes yields events.".into()),
                 vec![],
             )),
         }
@@ -862,7 +862,7 @@ impl Cx<'_> {
     fn bin(&mut self, call: &Arc<Node>, b: BuiltinId, tys: &[TArg]) -> R {
         let op = op_of(b).expect("Operator");
         let (Some(x), Some(y)) = (Self::get(tys, BuiltinParam::In), Self::get(tys, BuiltinParam::B)) else {
-            return Err(self.report(call, "Operator ohne zwei Seiten", None, vec![]));
+            return Err(self.report(call, "Operator without two sides", None, vec![]));
         };
         let (sa, la) = shape_leaf(&x.ty);
         let (sb, lb) = shape_leaf(&y.ty);
@@ -899,14 +899,7 @@ impl Cx<'_> {
                 let leaf = match &l {
                     Ty::Int => Ty::Int,
                     Ty::Num(d) => Ty::Num(*d),
-                    t => {
-                        return Err(self.report(
-                            call,
-                            format!("Vorzeichen auf {} ist nicht definiert", t.name()),
-                            None,
-                            vec![],
-                        ))
-                    }
+                    t => return Err(self.report(call, format!("Sign on {} is not defined", t.name()), None, vec![])),
                 };
                 Ok(match s {
                     Shape::Scalar => leaf,
@@ -923,8 +916,8 @@ impl Cx<'_> {
                 if !matches!(a.ty, Ty::ScaleKind) {
                     return Err(self.report(
                         &a.node,
-                        format!("`skala` erwartet für `art` eine Skalenart, gefunden: {}", a.ty.name()),
-                        Some("Vorhanden: `dur`, `moll`, `pentatonik_dur`, `pentatonik_moll`".into()),
+                        format!("`scale` expects a scale kind for `kind`, found: {}", a.ty.name()),
+                        Some("Available: `major`, `minor`, `pentatonic_major`, `pentatonic_minor`".into()),
                         vec![],
                     ));
                 }
@@ -949,9 +942,7 @@ impl Cx<'_> {
                     let found = leaf_of(&u.ty).name();
                     return Err(self.report(
                         &u.node,
-                        format!(
-                            "`versetzen` erwartet für `um` eine Zahl ohne Einheit oder Musikzeit, gefunden: {found}"
-                        ),
+                        format!("`shift` expects a number without unit or a musical time for `by`, found: {found}"),
                         None,
                         vec![],
                     ));
@@ -973,7 +964,7 @@ impl Cx<'_> {
                             _ => {
                                 return Err(self.report(
                                     &a.node,
-                                    format!("`stapeln` mischt {} und {}", x.value.name(), e.value.name()),
+                                    format!("`stack` mixes {} and {}", x.value.name(), e.value.name()),
                                     None,
                                     vec![],
                                 ))
@@ -983,7 +974,7 @@ impl Cx<'_> {
                 }
                 match acc {
                     Some(e) => Ok(Ty::Events(Box::new(e))),
-                    None => Err(self.report(call, "`stapeln` braucht mindestens ein Muster", None, vec![])),
+                    None => Err(self.report(call, "`stack` needs at least one pattern", None, vec![])),
                 }
             }
             B::Wo | B::Abschneiden => {
@@ -1003,7 +994,7 @@ impl Cx<'_> {
                 let Ty::Func(cands) = &f.ty else {
                     return Err(self.report(
                         &f.node,
-                        format!("`jede` erwartet für `f` eine Funktion, gefunden: {}", f.ty.name()),
+                        format!("`every` expects a function for `f`, found: {}", f.ty.name()),
                         None,
                         vec![],
                     ));
@@ -1022,7 +1013,7 @@ impl Cx<'_> {
                     let Ty::Events(_) = &t else {
                         return Err(self.report(
                             &f.node,
-                            format!("Die Funktion in `jede` muss Ereignisse liefern, liefert: {}", t.name()),
+                            format!("The function in `every` must yield events, yields: {}", t.name()),
                             None,
                             vec![],
                         ));
@@ -1069,7 +1060,7 @@ impl Cx<'_> {
                 let Some(u) = unify(&l, leaf_of(&v.ty)) else {
                     return Err(self.report(
                         &v.node,
-                        format!("`sonst` mischt {} und {}", l.name(), v.ty.name()),
+                        format!("`fallback` mixes {} and {}", l.name(), v.ty.name()),
                         None,
                         vec![],
                     ));
@@ -1088,8 +1079,8 @@ impl Cx<'_> {
                 let Some(u) = unify(&d.ty, &s.ty) else {
                     return Err(self.report(
                         &s.node,
-                        format!("`wenn` liefert {} und {}", d.ty.name(), s.ty.name()),
-                        Some("Beide Zweige brauchen denselben Typ.".into()),
+                        format!("`if` yields {} and {}", d.ty.name(), s.ty.name()),
+                        Some("Both branches need the same type.".into()),
                         vec![],
                     ));
                 };
@@ -1106,8 +1097,8 @@ impl Cx<'_> {
                 }) else {
                     return Err(self.report(
                         &l.node,
-                        format!("`wählen` erwartet für `aus` eine Liste, gefunden: {}", l.ty.name()),
-                        Some("Eine Tonart ist `skala(a3, moll)`, ein Kit eine Liste von Klängen.".into()),
+                        format!("`pick` expects a list for `of`, found: {}", l.ty.name()),
+                        Some("A key is `scale(a3, minor)`, a kit is a list of sounds.".into()),
                         vec![],
                     ));
                 };
@@ -1117,8 +1108,11 @@ impl Cx<'_> {
                         if !is_mixable(&elem) {
                             return Err(self.report(
                                 &n.node,
-                                format!("`wählen` mit gebrochener Nummer verlangt mischbare Elemente; {} sind nicht mischbar", if matches!(*elem, Ty::Func(_)) { "Klänge".to_string() } else { elem.name() }),
-                                Some("Meintest du `runden`?".into()),
+                                format!(
+                                    "`pick` with a fractional index needs mixable elements; {} cannot be mixed",
+                                    if matches!(*elem, Ty::Func(_)) { "sounds".to_string() } else { elem.name() }
+                                ),
+                                Some("Did you mean `round`?".into()),
                                 vec![],
                             ));
                         }
@@ -1126,7 +1120,7 @@ impl Cx<'_> {
                     t => {
                         return Err(self.report(
                             &n.node,
-                            format!("`wählen` erwartet für `nummer` eine Zahl, gefunden: {}", t.name()),
+                            format!("`pick` expects a number for `index`, found: {}", t.name()),
                             None,
                             vec![],
                         ));
@@ -1161,7 +1155,7 @@ impl Cx<'_> {
                             if dim_of(&v) != Some(Dim::NONE) {
                                 return Err(self.report(
                                     &t.node,
-                                    format!("`stärke` ist eine Zahl ohne Einheit, gefunden: {}", v.name()),
+                                    format!("`strength` is a number without unit, found: {}", v.name()),
                                     None,
                                     vec![],
                                 ));
@@ -1182,14 +1176,14 @@ impl Cx<'_> {
                         Ty::Events(_) => Ok((**e).clone()),
                         t => Err(self.report(
                             &l.node,
-                            format!("`folge` reiht in dieser Fassung nur Muster, gefunden: {}", t.name()),
-                            Some("Abschnitte als Bündel folgen mit Stufe 4.".into()),
+                            format!("`sequence` chains only patterns in this version, found: {}", t.name()),
+                            Some("Sections as bundles follow with stage 4.".into()),
                             vec![],
                         )),
                     },
                     t => Err(self.report(
                         &l.node,
-                        format!("`folge` erwartet eine Liste, gefunden: {}", t.name()),
+                        format!("`sequence` expects a list, found: {}", t.name()),
                         None,
                         vec![],
                     )),
@@ -1204,7 +1198,7 @@ impl Cx<'_> {
                     }),
                     t => Err(self.report(
                         &a.node,
-                        format!("`summe` erwartet eine Liste von Signalen, gefunden: {}", t.name()),
+                        format!("`sum` expects a list of signals, found: {}", t.name()),
                         None,
                         vec![],
                     )),
@@ -1233,7 +1227,7 @@ impl Cx<'_> {
             }
             _ => {
                 let _ = env;
-                Err(self.report(call, format!("`{name}` ist in dieser Fassung noch nicht eingebaut"), None, vec![]))
+                Err(self.report(call, format!("`{name}` is not built in yet in this version"), None, vec![]))
             }
         }
     }
@@ -1263,7 +1257,7 @@ impl Cx<'_> {
                 t => {
                     return Err(self.report(
                         &s.node,
-                        format!("`spielen` erwartet für `stimme` eine Funktion, gefunden: {}", t.name()),
+                        format!("`play` expects a function for `voice`, found: {}", t.name()),
                         None,
                         vec![],
                     ))
@@ -1277,8 +1271,8 @@ impl Cx<'_> {
                 t => {
                     return Err(self.report(
                         &a.node,
-                        format!("`spielen` ohne Stimme verlangt Klänge als Wert, gefunden: {}", t.name()),
-                        Some("Fehlt `wählen(kit)` oder eine Stimme, etwa `spielen(glas)`?".into()),
+                        format!("`play` without a voice needs sounds as value, found: {}", t.name()),
+                        Some("Missing `pick(kit)` or a voice, e.g. `play(glass)`?".into()),
                         vec![],
                     ))
                 }
@@ -1297,7 +1291,7 @@ impl Cx<'_> {
             if dim_of(leaf_of(&r)) != Some(Dim::NONE) && !matches!(leaf_of(&r), Ty::List(_)) {
                 return Err(self.report(
                     call,
-                    format!("Die Stimme liefert {}, erwartet: ein Tonsignal", r.name()),
+                    format!("The voice yields {}, expected: an audio signal", r.name()),
                     None,
                     vec![],
                 ));

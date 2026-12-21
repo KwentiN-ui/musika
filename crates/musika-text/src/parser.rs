@@ -89,7 +89,7 @@ impl Parser {
         if self.eat_sym(s) {
             Ok(())
         } else {
-            self.err(format!("`{s}` erwartet, gefunden {}", describe(self.peek())))
+            self.err(format!("expected `{s}`, found {}", describe(self.peek())))
         }
     }
     fn skip_newlines(&mut self) {
@@ -148,7 +148,7 @@ impl Parser {
             return self.err("Eine Definition beginnt in der ersten Spalte");
         }
         let Tok::Ident(name) = self.bump().tok else {
-            return Err(ParseError::at(pos.line, pos.col, pos.len, "Name der Definition erwartet"));
+            return Err(ParseError::at(pos.line, pos.col, pos.len, "Name of the definition expected"));
         };
         let params = if self.is_sym("(") { Some(self.params()?) } else { None };
         Ok((name, pos, params))
@@ -160,7 +160,7 @@ impl Parser {
         let body = self.body(1)?;
         match self.peek() {
             Tok::Newline | Tok::Eof => {}
-            t => return self.err(format!("Ende der Definition erwartet, gefunden {}", describe(t))),
+            t => return self.err(format!("End of the definition expected, found {}", describe(t))),
         }
         Ok(ADef { file: 0, name, pos, params, body: Ok(body) })
     }
@@ -171,7 +171,7 @@ impl Parser {
         while !self.is_sym(")") {
             let pos = self.pos();
             let Tok::Ident(name) = self.bump().tok else {
-                return Err(ParseError::at(pos.line, pos.col, pos.len, "Name des Parameters erwartet"));
+                return Err(ParseError::at(pos.line, pos.col, pos.len, "Name of the parameter expected"));
             };
             let default = if self.eat_sym(":") { Some(self.expr()?) } else { None };
             ps.push(AParam { name, pos, default });
@@ -191,7 +191,7 @@ impl Parser {
         self.skip_newlines();
         let col = self.cur().col;
         if col <= outer_col || *self.peek() == Tok::Eof {
-            return self.err("Eingerückter Block erwartet");
+            return self.err("Indented block expected");
         }
         let pos = self.pos();
         let mut lets = vec![];
@@ -208,23 +208,23 @@ impl Parser {
                 };
                 lets.push(ALet { name, pos: lpos, params: None, value });
                 if *self.peek() != Tok::Newline {
-                    return self.err("Zeilenende erwartet");
+                    return self.err("End of line expected");
                 }
                 self.skip_newlines();
                 if self.cur().col != col || *self.peek() == Tok::Eof {
                     return Err(ParseError::at(pos.line, pos.col, pos.len, "Der Block endet ohne Ergebnis")
-                        .hint("die letzte Zeile ist das Ergebnis"));
+                        .hint("the last line is the result"));
                 }
             } else {
                 let result = self.expr()?;
                 if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
-                    return self.err(format!("Ende der Zeile erwartet, gefunden {}", describe(self.peek())));
+                    return self.err(format!("End of line expected, found {}", describe(self.peek())));
                 }
                 self.skip_newlines();
                 if self.cur().col >= col && *self.peek() != Tok::Eof && self.cur().col > outer_col {
                     return self
                         .err("Nach dem Ergebnis steht noch etwas im Block")
-                        .map_err(|e: ParseError| e.hint("die letzte Zeile ist das Ergebnis"));
+                        .map_err(|e: ParseError| e.hint("the last line is the result"));
                 }
                 // Der Newline wurde verbraucht; der Aufrufer erwartet ihn, also zurückstellen.
                 if self.i > 0 && self.toks[self.i - 1].tok == Tok::Newline {
@@ -302,7 +302,7 @@ impl Parser {
             match &rhs.kind {
                 AK::Name(_) | AK::Call(..) => {}
                 _ => {
-                    return Err(ParseError::at(pos.line, pos.col, pos.len, "Rechts von `|` muss eine Funktion stehen")
+                    return Err(ParseError::at(pos.line, pos.col, pos.len, "A function must follow `|`")
                         .hint("zum Beispiel `x | schnell(2)`"))
                 }
             }
@@ -382,7 +382,7 @@ impl Parser {
                 self.bump();
                 let pos = self.pos();
                 let Tok::Ident(f) = self.bump().tok else {
-                    return Err(ParseError::at(pos.line, pos.col, pos.len, "Feldname nach `.` erwartet"));
+                    return Err(ParseError::at(pos.line, pos.col, pos.len, "Field name expected after `.`"));
                 };
                 e = A { pos: e.pos, kind: AK::Field(Box::new(e), f) };
             } else {
@@ -454,7 +454,7 @@ impl Parser {
                     self.bump();
                     AK::Takt(
                         decimal_ratio(&format!("{v}"))
-                            .ok_or_else(|| ParseError::at(pos.line, pos.col, pos.len, "Taktangabe zu genau"))?,
+                            .ok_or_else(|| ParseError::at(pos.line, pos.col, pos.len, "Bar position too precise"))?,
                     )
                 } else {
                     AK::Num(v, self.unit().unwrap_or(Unit::None))
@@ -484,7 +484,7 @@ impl Parser {
                 }
             }
             Tok::Ellipsis => {
-                return Err(ParseError::at(pos.line, pos.col, pos.len, "Platzhalter `...` ist noch nicht ausgefüllt"))
+                return Err(ParseError::at(pos.line, pos.col, pos.len, "Placeholder `...` is not filled in yet"))
             }
             Tok::Sym("(") => {
                 let e = self.expr()?;
@@ -518,7 +518,7 @@ impl Parser {
                 while !self.is_sym("}") {
                     let fpos = self.pos();
                     let Tok::Ident(n) = self.bump().tok else {
-                        return Err(ParseError::at(fpos.line, fpos.col, fpos.len, "Feldname erwartet"));
+                        return Err(ParseError::at(fpos.line, fpos.col, fpos.len, "Field name expected"));
                     };
                     self.expect_sym(":")?;
                     let e = self.expr()?;
@@ -535,7 +535,7 @@ impl Parser {
                     pos.line,
                     pos.col,
                     pos.len,
-                    format!("Ausdruck erwartet, gefunden {}", describe(&tok)),
+                    format!("Expression expected, found {}", describe(&tok)),
                 ))
             }
         };
@@ -553,7 +553,7 @@ fn describe(t: &Tok) -> String {
         Tok::Percent => "`%`".into(),
         Tok::Ellipsis => "`...`".into(),
         Tok::Sym(s) => format!("`{s}`"),
-        Tok::Newline => "das Zeilenende".into(),
+        Tok::Newline => "the end of the line".into(),
         Tok::Eof => "das Ende".into(),
     }
 }
