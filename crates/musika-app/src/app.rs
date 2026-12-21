@@ -597,6 +597,7 @@ impl App {
                     if let Some(new) = knob_row(ui, &self.cells[k])
                         .or_else(|| tile_row(ui, &self.cells[k]))
                         .or_else(|| roll_row(ui, &self.cells[k]))
+                        .or_else(|| curve_row(ui, &self.cells[k]))
                     {
                         self.cells[k] = new;
                         self.commit(k);
@@ -663,6 +664,53 @@ fn roll_row(ui: &mut Ui, text: &str) -> Option<String> {
         let eighths = (t * 8.0).floor().max(0.0) as i64;
         let value = lo + ((rect.bottom() - pos.y) / rect.height() * rows).floor() as i64;
         return Some(r.add(text, Frac(eighths, 8), Frac(2, 8), value));
+    }
+    None
+}
+
+/// Kurveneditor für `curve([at(..), ..])`: Klick setzt einen Punkt (Achtelraster), Klick auf einen Punkt entfernt ihn.
+fn curve_row(ui: &mut Ui, text: &str) -> Option<String> {
+    use crate::roll::Frac;
+    let c = crate::curve::find(text)?;
+    let end = c.points.iter().map(|p| p.t.f().ceil() as i64).max().unwrap_or(0).max(4);
+    let (mut lo, mut hi) = c.points.iter().fold((0.0f64, 1.0f64), |(a, b), p| (a.min(p.v), b.max(p.v)));
+    if hi - lo < 1e-9 {
+        (lo, hi) = (0.0, 1.0);
+    }
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 90.0), egui::Sense::click());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 2.0, Color32::from_gray(24));
+    let x_of = |t: f64| rect.left() + (t / end as f64) as f32 * rect.width();
+    let y_of = |v: f64| rect.bottom() - 6.0 - ((v - lo) / (hi - lo)) as f32 * (rect.height() - 12.0);
+    for b in 0..=end {
+        let x = x_of(b as f64);
+        p.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(1.0, Color32::from_gray(50)),
+        );
+    }
+    let mut pts: Vec<(f64, f64)> = c.points.iter().map(|q| (q.t.f(), q.v)).collect();
+    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let screen: Vec<egui::Pos2> = pts.iter().map(|&(t, v)| egui::pos2(x_of(t), y_of(v))).collect();
+    if let (Some(f), Some(l)) = (screen.first(), screen.last()) {
+        let mut line = vec![egui::pos2(rect.left(), f.y)];
+        line.extend(&screen);
+        line.push(egui::pos2(rect.right().max(l.x), l.y));
+        p.add(egui::Shape::line(line, egui::Stroke::new(2.0, Color32::from_rgb(70, 200, 170))));
+    }
+    let dots: Vec<egui::Pos2> = c.points.iter().map(|q| egui::pos2(x_of(q.t.f()), y_of(q.v))).collect();
+    for d in &dots {
+        p.circle_filled(*d, 4.0, Color32::from_rgb(240, 180, 60));
+    }
+    if resp.clicked() {
+        let pos = resp.interact_pointer_pos()?;
+        if let Some(i) = dots.iter().position(|d| d.distance(pos) < 8.0) {
+            return c.remove(text, i);
+        }
+        let t = ((pos.x - rect.left()) / rect.width()) as f64 * end as f64;
+        let eighths = (t * 8.0).round().max(0.0) as i64;
+        let v = lo + ((rect.bottom() - 6.0 - pos.y) / (rect.height() - 12.0)) as f64 * (hi - lo);
+        return Some(c.add(text, Frac(eighths, 8), v.clamp(lo, hi)));
     }
     None
 }

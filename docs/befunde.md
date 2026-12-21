@@ -190,3 +190,7 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 ## Stufe 5c: Notenblatt
 - Zellen mit `notes({ start: .. bar, duration: .. bar, value: n }, ...)` (nur ganze Zahlen als Wert, Zeiten als Bruch oder Zahl mit `bar`) zeigen ein Notenblatt (`roll.rs`): Klick auf eine leere Stelle setzt eine Note (Achtelraster, Viertel lang), Klick auf eine Note entfernt sie; der Text wird umgeschrieben (Bündel eingefügt oder samt Komma entfernt).
 - Noch nicht: Verschieben/Verlängern durch Ziehen, Notennamen und Tonhöhen als Werte (Beschriftung aus dem Kontext), Wertebereich nach Tonart, Abspielen beim Setzen.
+
+## Stufe 5d: Kurve
+- Zellen mit `curve([at(zeit, zahl), ...])` (nur einfache Zahlen) zeigen einen Kurveneditor (`curve.rs`): Klick setzt einen Punkt (Achtelraster), Klick auf einen Punkt entfernt ihn; der Text wird umgeschrieben. Punkte werden hinten angehängt (die Kurve sortiert selbst).
+- Noch nicht: Ziehen von Punkten, Marken als Zeiten (`marks.peak`), Werte mit Einheit, Kurve in `pick`/Ausdrücken mitten in der Zelle bleibt erreichbar nur, wenn sie das erste `curve([` der Zelle ist.
