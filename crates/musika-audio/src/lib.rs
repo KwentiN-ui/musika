@@ -16,6 +16,8 @@ pub enum Msg {
     Stop,
     /// Position in Abtastwerten.
     Seek(u64),
+    /// Schleifenbereich in Takten (`None` = keine Schleife).
+    Loop(Option<(musika_core::Time, musika_core::Time)>),
 }
 
 /// Echtzeit-Seite. Läuft im Audio-Callback (oder in Tests gegen einen Attrappen-Callback).
@@ -23,6 +25,7 @@ pub struct Rt {
     plan: Option<Box<Plan<Prepared>>>,
     playing: bool,
     pos: u64,
+    loop_bars: Option<(musika_core::Time, musika_core::Time)>,
     rx: Consumer<Msg>,
     ret: Producer<Box<Plan<Prepared>>>,
     position: Arc<AtomicU64>,
@@ -51,6 +54,7 @@ pub fn create(sample_rate: u32) -> (Control, Rt) {
             plan: None,
             playing: false,
             pos: 0,
+            loop_bars: None,
             rx,
             ret: ret_tx,
             position,
@@ -79,6 +83,10 @@ impl Control {
     }
     pub fn seek(&mut self, samples: u64) {
         self.send(Msg::Seek(samples))
+    }
+    /// Wiedergabe läuft zwischen `start` und `end` (Takte) in Schleife.
+    pub fn set_loop(&mut self, range: Option<(musika_core::Time, musika_core::Time)>) {
+        self.send(Msg::Loop(range))
     }
 
     fn send(&mut self, m: Msg) {
@@ -136,6 +144,7 @@ impl Rt {
                     p.reset();
                 }
             }
+            Msg::Loop(l) => self.loop_bars = l,
             Msg::Seek(s) => {
                 self.pos = s;
                 if let Some(p) = &mut self.plan {
@@ -155,12 +164,34 @@ impl Rt {
             return;
         }
         if let (true, Some(plan)) = (self.playing, self.plan.as_mut()) {
-            for chunk in out.chunks_mut(MAX_BLOCK * channels) {
-                let frames = chunk.len() / channels;
-                let buf = &mut self.scratch[..frames];
+            let sr = plan.sample_rate();
+            let tempo = plan.tempo();
+            // Schleife in Abtastwerten; Position vor dem Bereich läuft normal bis zum Ende, ab dem Ende geht es zum Anfang.
+            let range =
+                self.loop_bars.map(|(a, b)| (tempo.samples_at(a, sr), tempo.samples_at(b, sr))).filter(|(a, b)| b > a);
+            let total = out.len() / channels;
+            let mut done = 0;
+            while done < total {
+                // Position hinter dem Ende (z. B. Bereich wurde verkürzt): zurück zum Anfang.
+                if let Some((start, end)) = range {
+                    if self.pos >= end {
+                        self.pos = start;
+                    }
+                }
+                let mut n = (total - done).min(MAX_BLOCK);
+                if let Some((_, end)) = range {
+                    n = n.min((end - self.pos) as usize);
+                }
+                let buf = &mut self.scratch[..n];
                 plan.process(self.pos, buf);
-                self.pos += frames as u64;
-                for (frame, s) in chunk.chunks_mut(channels).zip(buf.iter()) {
+                self.pos += n as u64;
+                if let Some((start, end)) = range {
+                    if self.pos >= end {
+                        self.pos = start;
+                    }
+                }
+                let dst = &mut out[done * channels..(done + n) * channels];
+                for (frame, s) in dst.chunks_mut(channels).zip(buf.iter()) {
                     if channels == 1 {
                         frame[0] = 0.5 * (s[0] + s[1]);
                     } else {
@@ -168,6 +199,7 @@ impl Rt {
                         frame[1] = s[1];
                     }
                 }
+                done += n;
             }
         }
         self.position.store(self.pos, Ordering::Relaxed);
@@ -372,6 +404,29 @@ mod tests {
             "{bars_before} -> {bars_after} ({before} -> {after})"
         );
         assert_eq!(ctl.position_samples(), after);
+    }
+
+    #[test]
+    fn loop_wraps_at_range_end_and_runs_through_before_it() {
+        use musika_core::time::t;
+        let p = held_note();
+        let (mut ctl, mut rt) = create(48000);
+        ctl.send_plan(plan(&p));
+        ctl.set_loop(Some((t(1, 1), t(2, 1)))); // 96000..192000 bei 120 BPM
+        ctl.play();
+        let mut buf = vec![0.0f32; 2 * 4800];
+        let mut seen_before_start = false;
+        for _ in 0..60 {
+            rt.render(&mut buf, 2);
+            let pos = ctl.position_samples();
+            assert!(pos < 192_000, "nie auf oder hinter dem Ende: {pos}");
+            if pos < 96_000 {
+                seen_before_start = true; // läuft vor dem Bereich normal weiter
+            }
+        }
+        assert!(seen_before_start);
+        let pos = ctl.position_samples();
+        assert!((96_000..192_000).contains(&pos), "in der Schleife: {pos}");
     }
 
     #[test]
