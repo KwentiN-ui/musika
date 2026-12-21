@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/musika-core", "crates/musika-eval", "crates/musika-audio", "crates/musika-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+num-rational = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive", "rc"] }
+musika-core = { path = "crates/musika-core" }
+musika-eval = { path = "crates/musika-eval" }
+musika-audio = { path = "crates/musika-audio" }

@@ -1,0 +1,25 @@
+[package]
+name = "musika-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "musika"
+path = "src/main.rs"
+
+[dependencies]
+musika-core.workspace = true
+musika-eval.workspace = true
+musika-audio.workspace = true
+num-rational.workspace = true
+eframe = "0.38"
+egui = "0.38"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+
+[package.metadata.packager]
+product-name = "Musika"
+identifier = "de.kosmo.musika"
+formats = ["appimage", "wix"]
+out-dir = "../../dist"
