@@ -368,7 +368,7 @@ marks = { entry: 16 bar, peak: 96 bar, wind_down: 128 bar, end: 160 bar }
 
 density = curve([at(0 bar, 0), at(marks.entry, 0.3), at(marks.peak, 1), at(marks.wind_down, 0.5), at(marks.end, 0)])
 
-kick  = "1*4" | between(marks.einstieg, marks.abbau)
+kick  = "1*4" | between(marks.entry, marks.wind_down)
 hats  = "3*16" | drop_sometimes(1 - density, seed: 4) | with(strength: 0.4 + 0.6 * random(seed: 9))
 click = euclid(k: 3 + 8 * density | round, n: 16) | mal_wert(4)
 drum_parts = stack(kick, hats, click) | pick(kit) | play
