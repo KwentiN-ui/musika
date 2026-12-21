@@ -31,6 +31,8 @@ pub struct CellInfo {
     pub probe: Probe,
     /// Ergibt Klang (Spur): kann gehört werden
     pub sound: bool,
+    /// Zellen (Index), die diese Definition verwenden
+    pub used_by: Vec<usize>,
 }
 
 pub struct Analysis {
@@ -102,7 +104,14 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64) -> Analysis {
     let parsed = musika_text::parse_with_library(lib, &src);
     let mut infos: Vec<CellInfo> = cells
         .iter()
-        .map(|c| CellInfo { name: cell_name(c), ty: None, messages: vec![], probe: Probe::None, sound: false })
+        .map(|c| CellInfo {
+            name: cell_name(c),
+            ty: None,
+            messages: vec![],
+            probe: Probe::None,
+            sound: false,
+            used_by: vec![],
+        })
         .collect();
     for e in parsed.errors.iter().filter(|e| e.file == 0) {
         let k = cell_of_line(e.line.max(1));
@@ -125,6 +134,20 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64) -> Analysis {
     let has_output = parsed.project.output.is_some();
     let has_errors = !parsed.errors.is_empty() || diags.iter().any(|d| d.class == musika_core::Class::Fehler);
     let ids: Vec<_> = parsed.project.defs.iter().filter(|d| !d.library).map(|d| (d.name.clone(), d.id)).collect();
+    // Verwendung: welche Zelle verweist auf welche Definition
+    let cell_of_def: HashMap<_, _> = ids.iter().filter_map(|(n, id)| by_name.get(n).map(|&k| (*id, k))).collect();
+    for d in parsed.project.defs.iter().filter(|d| !d.library) {
+        let Some(&user) = cell_of_def.get(&d.id) else { continue };
+        let mut refs = vec![];
+        d.body.def_refs(&mut refs);
+        for r in refs {
+            if let Some(&used) = cell_of_def.get(&r) {
+                if used != user && !infos[used].used_by.contains(&user) {
+                    infos[used].used_by.push(user);
+                }
+            }
+        }
+    }
     let it = Interp::new(parsed.project);
     for (name, id) in ids {
         let Some(&k) = by_name.get(&name) else { continue };

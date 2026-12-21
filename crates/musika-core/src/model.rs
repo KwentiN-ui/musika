@@ -332,3 +332,56 @@ impl Project {
         })
     }
 }
+
+impl<L> Tiles<L> {
+    /// Alle Blätter in Lesereihenfolge.
+    pub fn leaves(&self) -> Vec<&L> {
+        fn go<'a, L>(t: &'a Tiles<L>, out: &mut Vec<&'a L>) {
+            match t {
+                Tiles::Atom(n) => out.push(n),
+                Tiles::Seq(s) => s.iter().for_each(|s| go(&s.tile, out)),
+                Tiles::Stack(v) | Tiles::Alt(v) | Tiles::Bars(v) => v.iter().for_each(|t| go(t, out)),
+                Tiles::Fast(t, _) | Tiles::Slow(t, _) | Tiles::Maybe(t, _) => go(t, out),
+                Tiles::Euclid { tile, .. } => go(tile, out),
+                Tiles::Rest => {}
+            }
+        }
+        let mut out = vec![];
+        go(self, &mut out);
+        out
+    }
+}
+
+impl Node {
+    /// Direkte Teilausdrücke.
+    pub fn children(&self) -> Vec<&Node> {
+        match &self.expr {
+            Expr::Pattern(t) => t.leaves().into_iter().map(|n| n.as_ref()).collect(),
+            Expr::List(v) => v.iter().map(|i| i.value.as_ref()).collect(),
+            Expr::Bundle(v) => v.iter().map(|(_, n)| n.as_ref()).collect(),
+            Expr::Call { func, args } => {
+                std::iter::once(func.as_ref()).chain(args.iter().map(|a| a.value.as_ref())).collect()
+            }
+            Expr::Lambda { params, body } => {
+                params.iter().filter_map(|p| p.default.as_deref()).chain(std::iter::once(body.as_ref())).collect()
+            }
+            Expr::Block { lets, result } => {
+                lets.iter().map(|l| l.value.as_ref()).chain(std::iter::once(result.as_ref())).collect()
+            }
+            Expr::Field { of, .. } => vec![of.as_ref()],
+            _ => vec![],
+        }
+    }
+
+    /// Alle Definitionen, auf die dieser Ausdruck (auch tief darin) verweist.
+    pub fn def_refs(&self, out: &mut Vec<Id<Def>>) {
+        if let Expr::Def(id) = &self.expr {
+            if !out.contains(id) {
+                out.push(*id);
+            }
+        }
+        for c in self.children() {
+            c.def_refs(out);
+        }
+    }
+}

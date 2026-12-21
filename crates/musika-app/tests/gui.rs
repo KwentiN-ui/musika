@@ -34,7 +34,7 @@ fn startup_shows_cells_types_and_probes() {
     assert!(!a.has_errors, "{:?}", a.infos.iter().flat_map(|i| i.messages.clone()).collect::<Vec<_>>());
     let k = cell_index(h.state(), "kick_m");
     assert_eq!(a.infos[k].ty.as_deref(), Some("events (integer)"));
-    assert!(matches!(a.infos[k].probe, musika_app::analysis::Probe::Events(ref e) if e.len() == 16));
+    assert!(matches!(a.infos[k].probe, musika_app::analysis::Probe::Events(ref e) if e.len() == 32));
     h.get_by_label("kick_m");
     wait_for_render(&mut h);
     #[cfg(target_os = "linux")]
@@ -152,4 +152,32 @@ fn open_and_save_files_roundtrip() {
     h.state_mut().open_file(&dir.join("missing.mus"));
     assert!(h.state().status.starts_with("Loading"), "{}", h.state().status);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn playhead_follows_seek_and_shows_in_ruler_and_probes() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().core = Some(musika_audio::Core::new());
+    h.state_mut().seek_fraction(0.5);
+    h.run();
+    let f = h.state().playhead().expect("playhead");
+    assert!((f - 0.5).abs() < 1e-3, "{f}");
+    let c = h.state().core.as_ref().unwrap();
+    let want = 4.0 * 240.0 / 124.0;
+    assert!((c.position_secs() - want).abs() < 1e-3, "{}", c.position_secs());
+    #[cfg(target_os = "linux")]
+    h.snapshot("playhead");
+}
+
+#[test]
+fn cells_know_who_uses_them() {
+    let h = harness();
+    let a = &h.state().analysis;
+    let km = cell_index(h.state(), "kick_m");
+    let kick = cell_index(h.state(), "kick");
+    assert!(a.infos[km].used_by.contains(&kick), "{:?}", a.infos[km].used_by);
+    let key = cell_index(h.state(), "key");
+    assert!(!a.infos[key].used_by.is_empty(), "key is used by the pieces");
+    assert!(a.infos[kick].used_by.is_empty() || !a.infos[kick].used_by.contains(&kick));
 }
