@@ -791,10 +791,12 @@ impl Interp {
                 let mut named = vec![];
                 for (k, s) in &args {
                     if *k == ParamKey::Builtin(P::Felder) {
-                        if let Src::Node(n, _) = s {
-                            if let Expr::FieldName(f) = &n.expr {
-                                named.push(*f);
-                            }
+                        match s {
+                            Src::Node(n, _) => match &n.expr {
+                                Expr::FieldName(f) => named.push(*f),
+                                _ => return Err("only/without expect field names".into()),
+                            },
+                            Src::Val(_) => return Err("only/without expect field names".into()),
                         }
                     }
                 }
@@ -957,7 +959,11 @@ fn lift_t(v: &Value, f: Rc<TimedFn>) -> R {
             let s = s.clone();
             Ok(Value::Sig(SigV::new(move |t| f(&s.at(t)?, t).ok())))
         }
-        v => f(v, Ratio::from_integer(0)),
+        // fester Index, zeitveränderliche Liste: das Ergebnis ist ein Signal
+        v => {
+            let v = v.clone();
+            Ok(Value::Sig(SigV::new(move |t| f(&v, t).ok())))
+        }
     }
 }
 

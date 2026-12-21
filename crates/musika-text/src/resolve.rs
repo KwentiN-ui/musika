@@ -354,7 +354,7 @@ impl Resolver {
                 for (n, v) in fs {
                     let k = self.field(n);
                     if out.iter().any(|(x, _)| *x == k) {
-                        return Err(perr(a.pos, format!("Feld `{n}` kommt doppelt vor")));
+                        return Err(perr(a.pos, format!("Field `{n}` appears twice")));
                     }
                     out.push((k, self.expr(v)?));
                 }
@@ -537,7 +537,7 @@ impl Resolver {
                     let k = self.field(n);
                     Ok(self.node(Expr::FieldName(k)))
                 }
-                _ => Err(perr(a.pos, "Hier steht ein Feldname")),
+                _ => Err(perr(a.pos, "A field name is expected here")),
             },
             ParamKind::Text => match &a.kind {
                 AK::Str(s) => Ok(self.node(Expr::Lit(Lit::Text(s.clone())))),

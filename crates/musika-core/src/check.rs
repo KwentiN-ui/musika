@@ -283,15 +283,15 @@ fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
             Ty::Func(Arc::new(v))
         }
         (Ty::Bundle(x), Ty::Bundle(y)) => {
-            // Abschnitte dürfen verschiedene Felder haben; gemeinsame Felder müssen zusammenpassen
-            let mut out = x.clone();
-            for (k, t) in y {
-                match out.iter_mut().find(|(k2, _)| k2 == k) {
-                    Some((_, t0)) => *t0 = unify(t0, t)?,
-                    None => out.push((*k, t.clone())),
-                }
-            }
-            Ty::Bundle(out)
+            // nur die gemeinsamen Felder sind sicher da (Abschnitte vereinigt `flow_ty` selbst)
+            Ty::Bundle(
+                x.iter()
+                    .filter_map(|(k, t)| {
+                        let (_, t2) = y.iter().find(|(k2, _)| k2 == k)?;
+                        Some((*k, unify(t, t2)?))
+                    })
+                    .collect(),
+            )
         }
         _ => return None,
     })
@@ -1150,7 +1150,9 @@ impl Cx<'_> {
                     }
                 }
                 let elem = if listy { Ty::List(elem) } else { *elem };
+                let timed = matches!(l.ty, Ty::Sig(_) | Ty::Events(_));
                 Ok(match nshape {
+                    Shape::Scalar if timed => Ty::sig(elem),
                     Shape::Scalar => elem,
                     Shape::Sig => Ty::sig(elem),
                     Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: elem, fields })),
@@ -1197,7 +1199,7 @@ impl Cx<'_> {
                 match &l.ty {
                     Ty::List(e) => match &**e {
                         Ty::Events(_) => Ok((**e).clone()),
-                        Ty::Bundle(fs) => Ok(self.flow_ty(&l.node, fs)),
+                        Ty::Bundle(_) => self.flow_ty(&l.node, env),
                         t => Err(self.report(
                             &l.node,
                             format!("`sequence` chains patterns or bundles, found: {}", t.name()),
@@ -1225,6 +1227,17 @@ impl Cx<'_> {
                 };
                 for t in tys {
                     if let ParamKey::Field(k) = t.key {
+                        // neue Felder sind erlaubt (`ending = hook | change(key: ...)`); `length` bleibt eine Länge
+                        if k == FieldKey::Builtin(crate::builtins::BuiltinField::Länge)
+                            && !matches!(t.ty, Ty::Int | Ty::Num(Dim::BARS))
+                        {
+                            return Err(self.report(
+                                &t.node,
+                                format!("`length` is a musical time (e.g. `8 bar`), found: {}", t.ty.name()),
+                                None,
+                                vec![],
+                            ));
+                        }
                         fs.retain(|(x, _)| *x != k);
                         fs.push((k, t.ty.clone()));
                     }
@@ -1243,18 +1256,14 @@ impl Cx<'_> {
                 };
                 let mut named = vec![];
                 for t in tys.iter().filter(|t| t.key == ParamKey::Builtin(P::Felder)) {
-                    if let Expr::FieldName(k) = &t.node.expr {
-                        if !fs.iter().any(|(x, _)| x == k) {
-                            let fname = self.field_name(*k);
-                            return Err(self.report(
-                                &t.node,
-                                format!("The bundle has no field `{fname}`"),
-                                None,
-                                vec![],
-                            ));
-                        }
-                        named.push(*k);
+                    let Expr::FieldName(k) = &t.node.expr else {
+                        return Err(self.report(&t.node, format!("`{name}` expects field names"), None, vec![]));
+                    };
+                    if !fs.iter().any(|(x, _)| x == k) {
+                        let fname = self.field_name(*k);
+                        return Err(self.report(&t.node, format!("The bundle has no field `{fname}`"), None, vec![]));
                     }
+                    named.push(*k);
                 }
                 fs.retain(|(k, _)| named.contains(k) == (b == B::Nur));
                 Ok(Ty::Bundle(fs))
@@ -1303,33 +1312,79 @@ impl Cx<'_> {
     }
 
     /// Typ von `sequence` über Bündel: Felder über die Songzeit, benannte Abschnitte, Gesamtlänge.
-    fn flow_ty(&mut self, list: &Node, fs: &[(FieldKey, Ty)]) -> Ty {
+    /// Jeder Abschnitt braucht `length`; Felder dürfen in einzelnen Abschnitten fehlen.
+    fn flow_ty(&mut self, list: &Arc<Node>, env: &Env) -> R {
         use crate::builtins::BuiltinField as F;
         let bars = Ty::Num(Dim::BARS);
+        let Expr::List(items) = &list.expr else {
+            return Err(self.report(
+                list,
+                "`sequence` over bundles needs the sections written out as a list",
+                Some("Name the sections in the list itself: `sequence([intro: a, b])`.".into()),
+                vec![],
+            ));
+        };
+        let len_key = FieldKey::Builtin(F::Länge);
+        let meta = [F::Beginn, F::Ende, F::Länge].map(FieldKey::Builtin);
+        let taken = "is already taken by another section or a field";
         let mut out: Vec<(FieldKey, Ty)> = vec![];
-        for (k, t) in fs {
-            if matches!(k, FieldKey::Builtin(F::Länge | F::Beginn | F::Ende)) {
-                continue;
-            }
-            let t = match t {
-                Ty::Events(_) | Ty::Sig(_) => t.clone(),
-                t => Ty::sig(t.clone()),
+        let mut labels: Vec<(FieldKey, Arc<Node>)> = vec![];
+        for i in items {
+            let t = self.ty_of(&i.value, env)?;
+            let Ty::Bundle(fs) = t else {
+                return Err(self.report(&i.value, format!("`sequence` mixes bundles and {}", t.name()), None, vec![]));
             };
-            out.push((*k, t));
-        }
-        if let Expr::List(items) = &list.expr {
-            let section =
-                Ty::Bundle([F::Beginn, F::Ende, F::Länge].map(|f| (FieldKey::Builtin(f), bars.clone())).to_vec());
-            for i in items {
-                if let Some(l) = i.label {
-                    out.push((l, section.clone()));
+            match fs.iter().find(|(k, _)| *k == len_key) {
+                Some((_, Ty::Int | Ty::Num(Dim::BARS))) => {}
+                Some((_, t)) => {
+                    let msg = format!("`length` of a section is a musical time (e.g. `8 bar`), found: {}", t.name());
+                    return Err(self.report(&i.value, msg, None, vec![]));
+                }
+                None => {
+                    return Err(self.report(&i.value, "A section needs a `length`, e.g. `length: 8 bar`", None, vec![]))
                 }
             }
+            for (k, t) in fs.iter().filter(|(k, _)| !meta.contains(k)) {
+                let t = match t {
+                    Ty::Events(_) | Ty::Sig(_) => t.clone(),
+                    Ty::Func(_) | Ty::Bundle(_) | Ty::Flow(_) => {
+                        let fname = self.field_name(*k);
+                        let msg = format!("Section field `{fname}` holds {}, which a flow cannot carry yet", t.name());
+                        return Err(self.report(&i.value, msg, None, vec![]));
+                    }
+                    t => Ty::sig(t.clone()),
+                };
+                match out.iter_mut().find(|(x, _)| x == k) {
+                    Some((_, t0)) => match unify(t0, &t) {
+                        Some(u) => *t0 = u,
+                        None => {
+                            let fname = self.field_name(*k);
+                            let msg =
+                                format!("Field `{fname}` is {} in one section and {} in another", t0.name(), t.name());
+                            return Err(self.report(&i.value, msg, None, vec![]));
+                        }
+                    },
+                    None => out.push((*k, t)),
+                }
+            }
+            if let Some(l) = i.label {
+                if labels.iter().any(|(x, _)| *x == l) || meta.contains(&l) {
+                    let lname = self.field_name(l);
+                    return Err(self.report(&i.value, format!("The section name `{lname}` {taken}"), None, vec![]));
+                }
+                labels.push((l, i.value.clone()));
+            }
         }
-        for f in [F::Beginn, F::Ende, F::Länge] {
-            out.push((FieldKey::Builtin(f), bars.clone()));
+        for (l, node) in &labels {
+            if out.iter().any(|(k, _)| k == l) {
+                let lname = self.field_name(*l);
+                return Err(self.report(node, format!("The section name `{lname}` {taken}"), None, vec![]));
+            }
         }
-        Ty::Flow(out)
+        let section = Ty::Bundle(meta.map(|k| (k, bars.clone())).to_vec());
+        out.extend(labels.into_iter().map(|(l, _)| (l, section.clone())));
+        out.extend(meta.map(|k| (k, bars.clone())));
+        Ok(Ty::Flow(out))
     }
 
     fn spielen(&mut self, call: &Arc<Node>, tys: &[TArg]) -> R {
