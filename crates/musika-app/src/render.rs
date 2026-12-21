@@ -32,6 +32,22 @@ pub struct Done {
 
 /// Rechnet synchron; Ergebnis: Puffer und Sekunden je Takt.
 pub fn render_job(job: &Job) -> Result<(Samples, f64), String> {
+    let mut last = None;
+    render_parts(job, |buf, _bars, _final| {
+        last = Some(buf);
+        true
+    })?;
+    let it = last.ok_or("Nothing rendered")?;
+    Ok(it)
+}
+
+/// Rechnet die Schleife in Teilen von `PREVIEW_BARS` Takten. Nach jedem Teil bekommt `publish` den bisherigen
+/// Puffer, die Zahl der fertigen Takte und ob es der letzte ist; es gibt `false` zurück, um abzubrechen.
+/// Jeder Teil rechnet bis zu 2 Takte davor mit (Hall, Echo, Filter eingeschwungen) und schneidet sie ab; der
+/// Ausklang nach dem Teil wird verworfen, weil der nächste Teil ihn über seinen Vorlauf selbst mitbringt.
+/// Nur der Ausklang der ganzen Schleife wird auf deren Anfang gefaltet (nahtlose Schleife).
+/// Gibt Sekunden je Takt zurück, wenn bis zum Ende gerechnet wurde.
+pub fn render_parts(job: &Job, mut publish: impl FnMut((Samples, f64), i64, bool) -> bool) -> Result<f64, String> {
     let parsed = musika_text::parse_with_library(&job.lib, &job.src);
     if let Some(e) = parsed.errors.first() {
         return Err(format!("Lesefehler: {}", e.message));
@@ -57,24 +73,36 @@ pub fn render_job(job: &Job) -> Result<(Samples, f64), String> {
     }
     let it = Interp::new(parsed.project);
     let bar = it.bar_secs()?;
-    let secs = job.bars as f64 * bar;
-    let tail = 2.0 * bar;
-    // Nur Ereignisse der Schleife spielen; ihr Ausklang (`tail`) wird auf den Anfang gefaltet.
-    // Vorlauf: bis zu 2 Takte vor dem Start mitrechnen (Hall, Echo und Filter sind dann eingeschwungen)
-    let lead_bars = job.from.min(2);
-    let lead = lead_bars as f64 * bar;
-    let full = it.render_def_limited(target, lead + secs + tail, lead + secs, (job.from - lead_bars) as f64)?;
-    let buf = &full[((lead * SR) as usize).min(full.len())..];
-    let n = (secs * SR) as usize;
-    let mut out: Vec<[f32; 2]> = buf.iter().take(n).map(|s| [s[0] as f32, s[1] as f32]).collect();
-    // Ausklang auf den Anfang falten, damit die Schleife nahtlos klingt
-    for (i, s) in buf.iter().skip(n).enumerate() {
-        if let Some(o) = out.get_mut(i) {
-            o[0] += s[0] as f32;
-            o[1] += s[1] as f32;
+    let mut acc: Vec<[f32; 2]> = vec![];
+    let mut done_bars = 0;
+    while done_bars < job.bars {
+        let part = PREVIEW_BARS.min(job.bars - done_bars);
+        let start = job.from + done_bars;
+        let last = done_bars + part >= job.bars;
+        let secs = part as f64 * bar;
+        let lead_bars = start.min(2);
+        let lead = lead_bars as f64 * bar;
+        let tail = 2.0 * bar;
+        let full = it.render_def_limited(target, lead + secs + tail, lead + secs, (start - lead_bars) as f64)?;
+        let buf = &full[((lead * SR) as usize).min(full.len())..];
+        let n = (secs * SR) as usize;
+        acc.extend(buf.iter().take(n).map(|s| [s[0] as f32, s[1] as f32]));
+        done_bars += part;
+        let mut out = acc.clone();
+        if last {
+            // Ausklang der Schleife auf ihren Anfang falten
+            for (i, s) in buf.iter().skip(n).enumerate() {
+                if let Some(o) = out.get_mut(i) {
+                    o[0] += s[0] as f32;
+                    o[1] += s[1] as f32;
+                }
+            }
+        }
+        if !publish((Arc::new(out), bar), done_bars, last) {
+            return Ok(bar);
         }
     }
-    Ok((Arc::new(out), bar))
+    Ok(bar)
 }
 
 pub struct Worker {
@@ -101,29 +129,31 @@ impl Worker {
                 while let Ok(newer) = jobs.try_recv() {
                     job = newer;
                 }
-                let run = |job: &Job| {
-                    std::panic::catch_unwind(|| render_job(job))
-                        .unwrap_or_else(|_| Err("The computation crashed".into()))
-                };
-                // Lange Schleifen: zuerst die ersten Takte, damit es sofort klingt, dann das Ganze
-                if job.bars > PREVIEW_BARS {
-                    let result = run(&Job { bars: PREVIEW_BARS, ..job.clone() });
-                    let failed = result.is_err();
-                    if done_tx.send(Done { id: job.id, bars: PREVIEW_BARS, last: failed, result }).is_err() {
+                let mut aborted = false;
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    render_parts(&job, |res, bars, last| {
+                        if done_tx.send(Done { id: job.id, bars, last, result: Ok(res) }).is_err() {
+                            aborted = true;
+                            return false;
+                        }
+                        // Ein neuerer Auftrag hat Vorrang vor dem Rest dieses Auftrags
+                        if !last {
+                            if let Ok(newer) = jobs.try_recv() {
+                                next = Some(newer);
+                                return false;
+                            }
+                        }
+                        true
+                    })
+                }))
+                .unwrap_or_else(|_| Err("The computation crashed".into()));
+                if aborted {
+                    break;
+                }
+                if let Err(e) = result {
+                    if done_tx.send(Done { id: job.id, bars: job.bars, last: true, result: Err(e) }).is_err() {
                         break;
                     }
-                    if failed {
-                        continue;
-                    }
-                    // Ein neuerer Auftrag hat Vorrang vor dem Rest dieses Auftrags
-                    if let Ok(newer) = jobs.try_recv() {
-                        next = Some(newer);
-                        continue;
-                    }
-                }
-                let result = run(&job);
-                if done_tx.send(Done { id: job.id, bars: job.bars, last: true, result }).is_err() {
-                    break;
                 }
             }
         });

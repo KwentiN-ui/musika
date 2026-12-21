@@ -187,10 +187,11 @@ impl App {
                 self.buf_bars = done.bars;
                 if let Some(c) = &self.core {
                     c.set_buffer(buf);
+                    c.set_growing(!done.last);
                     c.set_looping(self.looping);
                 }
                 self.status = match (&self.solo, done.last) {
-                    (_, false) => "Ready: first bars, computing the rest ...".into(),
+                    (_, false) => format!("Computing ... {} of {} bars", done.bars, self.bars),
                     (Some(n), _) => format!("Ready: listening to `{n}`"),
                     (None, _) => "Ready: output".into(),
                 };
