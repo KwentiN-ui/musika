@@ -1,4 +1,5 @@
-use crate::analysis::{analyze, Analysis, Probe};
+use crate::analysis::{analyze, lint, scope_of, Analysis, Probe};
+use crate::complete::{self, Completion};
 use crate::doc::{bump_number, join_cells, split_cells};
 use crate::render::Worker;
 use egui::{Color32, Key, Modifiers, RichText, Ui};
@@ -34,6 +35,13 @@ pub struct App {
     pub path: Option<std::path::PathBuf>,
     dialog: Option<std::sync::mpsc::Receiver<Dialog>>,
     bar_secs: f64,
+    /// Offene Vorschlagsliste: (Zelle, Vorschläge, Auswahl, Cursor)
+    pub popup: Option<(usize, Completion, usize, usize)>,
+    /// Zelltext, bei dem die Liste mit Esc geschlossen wurde
+    dismissed: Option<String>,
+    /// Meldungen der Schnellprüfung je Zelle für den aktuellen Text
+    pub lint: Vec<Vec<String>>,
+    lint_src: String,
 }
 
 impl App {
@@ -63,6 +71,10 @@ impl App {
             status,
             bars: 8,
             scroll_to: None,
+            popup: None,
+            dismissed: None,
+            lint: vec![],
+            lint_src: String::new(),
             looping: true,
             solo: None,
             path: None,
@@ -220,6 +232,11 @@ impl App {
 
     pub fn ui(&mut self, ui: &mut Ui) {
         self.poll();
+        let joined = join_cells(&self.cells);
+        if joined != self.lint_src {
+            self.lint = lint(&self.lib, &self.cells);
+            self.lint_src = joined;
+        }
         egui::Panel::top("transport").show(ui, |ui| self.transport(ui));
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
@@ -352,6 +369,27 @@ impl App {
         None
     }
 
+    fn accept_completion(
+        &mut self,
+        ui: &mut Ui,
+        k: usize,
+        id: egui::Id,
+        comp: &Completion,
+        item: &complete::Item,
+        cursor: usize,
+    ) {
+        let (text, at) = complete::apply(&self.cells[k], cursor, comp, item);
+        self.cells[k] = text;
+        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(
+                egui::text::CharIndex(at),
+            ))));
+            st.store(ui.ctx(), id);
+        }
+        self.popup = None;
+        ui.ctx().request_repaint();
+    }
+
     fn cell(&mut self, ui: &mut Ui, k: usize) {
         let info = self.analysis.infos.get(k).cloned();
         let id = egui::Id::unique(("zelle", k));
@@ -396,6 +434,33 @@ impl App {
                     }
                 });
             }
+            // Vorschlagsliste: Tab übernimmt, Pfeile wählen, Esc schließt
+            let mut accept = None;
+            if focused {
+                if let Some((pk, comp, sel, cur)) = self.popup.clone() {
+                    if pk == k {
+                        ui.input_mut(|i| {
+                            if i.consume_key(Modifiers::NONE, Key::Tab) {
+                                accept = Some((comp.clone(), comp.items[sel.min(comp.items.len() - 1)].clone(), cur));
+                            } else if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                                if let Some(p) = self.popup.as_mut() {
+                                    p.2 = (sel + 1) % comp.items.len();
+                                }
+                            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                                if let Some(p) = self.popup.as_mut() {
+                                    p.2 = (sel + comp.items.len() - 1) % comp.items.len();
+                                }
+                            } else if i.consume_key(Modifiers::NONE, Key::Escape) {
+                                self.dismissed = Some(self.cells[k].clone());
+                                self.popup = None;
+                            }
+                        });
+                    }
+                }
+            }
+            if let Some((comp, item, cur)) = accept.take() {
+                self.accept_completion(ui, k, id, &comp, &item, cur);
+            }
             let rows = self.cells[k].lines().count().max(1);
             let mut out = egui::TextEdit::multiline(&mut self.cells[k])
                 .id(id)
@@ -417,11 +482,61 @@ impl App {
             if out.response.lost_focus() {
                 commit = true;
             }
+            // Vorschläge für die Stelle am Cursor
+            if out.response.has_focus() {
+                let cur = out.cursor_range.map(|r| r.primary.index.0);
+                let comp = cur
+                    .filter(|_| self.dismissed.as_deref() != Some(self.cells[k].as_str()))
+                    .and_then(|c| complete::complete(&self.cells[k], c, &scope_of(&self.analysis)).map(|x| (x, c)));
+                match comp {
+                    Some((c, cur)) => {
+                        let sel = match &self.popup {
+                            Some((pk, old, sel, _)) if *pk == k && old.items == c.items => *sel,
+                            _ => 0,
+                        };
+                        self.popup = Some((k, c, sel, cur));
+                    }
+                    None => {
+                        if self.popup.as_ref().is_some_and(|p| p.0 == k) {
+                            self.popup = None;
+                        }
+                    }
+                }
+                let shown = self.popup.clone().filter(|p| p.0 == k);
+                if let Some((_, comp, sel, cur)) = shown {
+                    let mut clicked = None;
+                    egui::Area::new(egui::Id::unique(("complete", k)))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(out.response.rect.left_bottom())
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                for (n, it) in comp.items.iter().enumerate() {
+                                    let text = format!("{}   {}", it.label, it.detail);
+                                    if ui.selectable_label(n == sel, text).clicked() {
+                                        clicked = Some(it.clone());
+                                    }
+                                }
+                                ui.weak("Tab inserts, Up/Down select, Esc closes");
+                            });
+                        });
+                    if let Some(it) = clicked {
+                        self.accept_completion(ui, k, id, &comp, &it, cur);
+                    }
+                }
+            } else if self.popup.as_ref().is_some_and(|p| p.0 == k) && !ui.ctx().memory(|m| m.has_focus(id)) {
+                self.popup = None;
+            }
             if commit {
                 self.commit(k);
             }
             if let Some(i) = &info {
-                for m in &i.messages {
+                let live = self.cells[k] != self.committed[k];
+                let msgs: Vec<String> =
+                    if live { self.lint.get(k).cloned().unwrap_or_default() } else { i.messages.clone() };
+                if live && !msgs.is_empty() {
+                    ui.weak("while typing:");
+                }
+                for m in &msgs {
                     ui.label(RichText::new(m).monospace().color(Color32::from_rgb(220, 110, 110)));
                 }
                 if let Some(f) = draw_probe(ui, &i.probe, self.analysis.probe_bars, self.playhead()) {
