@@ -203,3 +203,10 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - Werkbank: F2 auf einem Namen öffnet den Dialog mit Vorschau der betroffenen Zeilen, Enter übernimmt (alle Zellen sofort neu gelesen und neu gerechnet). Voraussetzung: alle Zellen sind übernommen.
 - Felder haben eine ID je Name (eine Feldtabelle): Umbenennen eines Feldes trifft alle Bündel, in denen dieses Feld steht, nicht nur die eines Ablaufs (E2b verlangt die Einschränkung auf denselben Ablauf; siehe offen). Gleichnamige Definition und Feld (`drum_parts` in Stück 13) werden getrennt behandelt.
 - Offen aus 6a: Fach-Editoren und Alt+Auf/Ab über Knotenbereiche statt "erstes Literal der Zelle" (kommt mit 6d, wenn die Knoten unter der Marke ausgewählt werden); Feld-Umbenennen eingeschränkt auf denselben Ablauf; Positionen in Klammerausdrücken (Name direkt hinter `(`) werden als "nicht schlicht geschrieben" abgelehnt statt falsch ersetzt.
+
+## Offen nach 6d (Opus-Review PR #36)
+
+- Teilausdruck abhören: Die Sonde meldet bei Klängen nur "play it with the Listen button"; Listen spielt die ganze Zelle, nicht den gewählten Knoten (Solo auf den Knoten fehlt).
+- Fach-Editoren fehlen noch für Notennamen (Klaviatur) und Wellenformen (`saw`, ...); Ziehen direkt auf der Zahl fehlt. Die Skalenliste in `node_editor` ist fest verdrahtet (besser aus der Signaturtabelle lesen).
+- Brüche `3/4`: Zähler, Nenner und Division haben denselben Textbereich; gewählt wird der Zähler (`Int(3)`) statt der Division.
+- Eine Auswahl in Zelle k bleibt nur über `reanalyze` gültig (Text unverändert); `first_line` nutzt jetzt den übernommenen Text.

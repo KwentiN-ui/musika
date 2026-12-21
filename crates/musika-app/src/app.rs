@@ -37,6 +37,9 @@ pub struct App {
     pub looping: bool,
     /// Zelle, die allein gehört wird; sonst der Ausgang
     pub solo: Option<String>,
+    /// Gewählter Ausdruck (Pfad-Leiste, Sonde und Fach-Editor gehören dazu)
+    pub sel: Option<Sel>,
+    sel_probe: Option<Probe>,
     /// Zuletzt geladene oder gespeicherte Datei
     pub path: Option<std::path::PathBuf>,
     dialog: Option<std::sync::mpsc::Receiver<Dialog>>,
@@ -50,6 +53,18 @@ pub struct App {
     lint_src: String,
     /// Offener Umbenennen-Dialog (F2)
     rename: Option<RenameState>,
+}
+
+/// Ein gewählter Ausdruck einer Zelle (Zeichenindizes im Zellentext).
+#[derive(Clone, Debug)]
+pub struct Sel {
+    pub cell: usize,
+    pub start: usize,
+    pub end: usize,
+    pub node: std::sync::Arc<musika_core::Node>,
+    pub label: String,
+    /// Zellentext, auf den sich die Indizes beziehen
+    pub text: String,
 }
 
 struct RenameState {
@@ -97,6 +112,8 @@ impl App {
             rename: None,
             looping: true,
             solo: None,
+            sel: None,
+            sel_probe: None,
             path: None,
             dialog: None,
             bar_secs: 2.0,
@@ -135,8 +152,76 @@ impl App {
         self.commit(k);
     }
 
+    pub fn sel_probe_for_test(&self) -> Option<&Probe> {
+        self.sel_probe.as_ref()
+    }
+
+    /// Ausdruck wählen (oder abwählen) und seine Sonde bestimmen.
+    pub fn set_sel(&mut self, sel: Option<Sel>) {
+        self.sel_probe = sel.as_ref().map(|s| self.analysis.probe_node(&s.node));
+        self.sel = sel;
+    }
+
+    /// Wählt den Ausdruck `start..end` der Zelle `k` (Zeichenindizes im übernommenen Text), falls es ihn gibt.
+    pub fn select_range(&mut self, k: usize, start: usize, end: usize) -> bool {
+        let Some(text) = self.committed.get(k) else { return false };
+        let found = self.analysis.path_in_cell(k, text, start).into_iter().find(|n| n.start == start && n.end == end);
+        match found {
+            Some(n) => {
+                let text = self.committed[k].clone();
+                self.set_sel(Some(Sel { cell: k, start, end, node: n.node, label: n.label, text }));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Auswahl aus der Cursorstellung ableiten: ein markierter Bereich, der genau ein Ausdruck ist, sonst der
+    /// innerste Ausdruck am Cursor.
+    pub fn select_at_cursor(&mut self, k: usize, primary: usize, secondary: usize) {
+        if self.cells[k] != self.committed[k] {
+            return;
+        }
+        let (lo, hi) = (primary.min(secondary), primary.max(secondary));
+        if lo != hi && self.select_range(k, lo, hi) {
+            return;
+        }
+        let path = self.analysis.path_in_cell(k, &self.committed[k], primary);
+        match path.last() {
+            Some(n) => {
+                if self.sel.as_ref().is_some_and(|s| s.cell == k && s.start == n.start && s.end == n.end) {
+                    return;
+                }
+                let text = self.committed[k].clone();
+                let sel =
+                    Sel { cell: k, start: n.start, end: n.end, node: n.node.clone(), label: n.label.clone(), text };
+                self.set_sel(Some(sel));
+            }
+            None => {
+                if self.sel.is_some() {
+                    self.set_sel(None);
+                }
+            }
+        }
+    }
+
+    /// Nach einer Änderung im Ausdruck: Auswahl mit neuem Ende wieder aufnehmen.
+    fn reselect(&mut self, k: usize, start: usize, end: usize) {
+        if !self.select_range(k, start, end) {
+            self.set_sel(None);
+        }
+    }
+
     pub fn reanalyze(&mut self) {
-        self.analysis = analyze(&self.lib, &self.cells, self.bars, self.from_bar);
+        // Gerechnet wird auf dem übernommenen Text; unübernommene Eingaben ändern die Zeilenzuordnung nicht.
+        self.analysis = analyze(&self.lib, &self.committed, self.bars, self.from_bar);
+        // Die Auswahl gilt nur, solange ihr Zellentext derselbe ist; Knoten und Sonde kommen aus der neuen Analyse.
+        if let Some(s) = self.sel.take() {
+            let same = self.committed.get(s.cell) == Some(&s.text);
+            if !same || !self.select_range(s.cell, s.start, s.end) {
+                self.set_sel(None);
+            }
+        }
     }
 
     pub fn load_source(&mut self, src: &str) {
@@ -788,18 +873,73 @@ impl App {
                 for m in &msgs {
                     ui.label(RichText::new(m).monospace().color(Color32::from_rgb(220, 110, 110)));
                 }
-                if !live {
-                    if let Some(new) = knob_row(ui, &self.cells[k])
-                        .or_else(|| tile_row(ui, &self.cells[k]))
-                        .or_else(|| roll_row(ui, &self.cells[k]))
-                        .or_else(|| curve_row(ui, &self.cells[k]))
-                    {
-                        self.cells[k] = new;
-                        self.commit_formatted(k);
+                let has_focus = out.response.has_focus();
+                if has_focus && !live {
+                    if let Some(r) = out.cursor_range {
+                        self.select_at_cursor(k, r.primary.index.0, r.secondary.index.0);
                     }
                 }
+                let sel = self.sel.clone().filter(|s| s.cell == k && !live);
+                if let Some(sel) = &sel {
+                    // Pfad-Leiste: die umgebenden Ausdrücke, anklickbar
+                    let path = self.analysis.path_in_cell(k, &self.committed[k], sel.start);
+                    let mut clicked = None;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.weak("node:");
+                        for n in path.iter().filter(|n| !n.label.is_empty()) {
+                            let here = n.start == sel.start && n.end == sel.end;
+                            if ui.selectable_label(here, RichText::new(&n.label).monospace()).clicked() {
+                                clicked = Some((n.start, n.end));
+                            }
+                            if n.start == sel.start && n.end == sel.end {
+                                break;
+                            }
+                        }
+                    });
+                    if let Some((a, b)) = clicked {
+                        if self.select_range(k, a, b) {
+                            if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
+                                st.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                                    egui::text::CCursor::new(egui::text::CharIndex(a)),
+                                    egui::text::CCursor::new(egui::text::CharIndex(b)),
+                                )));
+                                st.store(ui.ctx(), id);
+                            }
+                            ui.memory_mut(|m| m.request_focus(id));
+                        }
+                    }
+                }
+                if !live {
+                    let cell = self.cells[k].clone();
+                    let edited = match &sel {
+                        // Fach-Editor des gewählten Ausdrucks: er ersetzt nur dessen Textbereich
+                        Some(sel) => {
+                            let (a, b) = (char_to_byte(&cell, sel.start), char_to_byte(&cell, sel.end));
+                            node_editor(ui, &cell[a..b]).map(|new| {
+                                let len = new.chars().count();
+                                (format!("{}{}{}", &cell[..a], new, &cell[b..]), Some((sel.start, sel.start + len)))
+                            })
+                        }
+                        // Ohne Auswahl: erstes Literal der Zelle. Hier bewusst `commit` statt Autoformat: beim Ziehen
+                        // soll sich der Text nicht bei jedem Bild neu setzen.
+                        None => knob_row(ui, &cell)
+                            .or_else(|| tile_row(ui, &cell))
+                            .or_else(|| roll_row(ui, &cell))
+                            .or_else(|| curve_row(ui, &cell))
+                            .map(|n| (n, None)),
+                    };
+                    if let Some((new, keep)) = edited {
+                        self.cells[k] = new;
+                        self.commit(k);
+                        if let Some((a, b)) = keep {
+                            self.reselect(k, a, b);
+                        }
+                    }
+                }
+                let sel_probe = sel.as_ref().and(self.sel_probe.clone());
+                let probe = sel_probe.as_ref().unwrap_or(&i.probe);
                 if let Some(f) =
-                    draw_probe(ui, &i.probe, self.analysis.probe_bars, self.analysis.probe_from, self.playhead())
+                    draw_probe(ui, probe, self.analysis.probe_bars, self.analysis.probe_from, self.playhead())
                 {
                     self.scrub_fraction(f);
                 }
@@ -908,6 +1048,52 @@ fn curve_row(ui: &mut Ui, text: &str) -> Option<String> {
         return Some(c.add(text, Frac(eighths, 8), v.clamp(lo, hi)));
     }
     None
+}
+
+/// Byte-Index zu einem Zeichenindex.
+fn char_to_byte(s: &str, idx: usize) -> usize {
+    s.char_indices().nth(idx).map_or(s.len(), |(b, _)| b)
+}
+
+/// Fach-Editor für den Text eines einzelnen Ausdrucks: Zahl, Wahrheitswert, Muster, Notenblatt, Kurve.
+fn node_editor(ui: &mut Ui, sub: &str) -> Option<String> {
+    if let Some(k) = crate::knob::find_bare(sub) {
+        return number_slider(ui, &k, sub);
+    }
+    if sub == "true" || sub == "false" {
+        let mut on = sub == "true";
+        let label = sub.to_string();
+        return ui.checkbox(&mut on, label).changed().then(|| on.to_string());
+    }
+    const SCALES: [&str; 8] =
+        ["major", "minor", "major_pentatonic", "minor_pentatonic", "dorian", "mixolydian", "phrygian", "lydian"];
+    if SCALES.contains(&sub) {
+        let mut chosen = None;
+        egui::ComboBox::from_id_salt("node_choice").selected_text(sub).show_ui(ui, |ui| {
+            for s in SCALES {
+                if ui.selectable_label(s == sub, s).clicked() {
+                    chosen = Some(s.to_string());
+                }
+            }
+        });
+        return chosen.filter(|c| c != sub);
+    }
+    tile_row(ui, sub).or_else(|| roll_row(ui, sub)).or_else(|| curve_row(ui, sub))
+}
+
+fn number_slider(ui: &mut Ui, k: &crate::knob::Knob, text: &str) -> Option<String> {
+    let (lo, hi) = k.bounds();
+    let mut v = k.value;
+    let log = matches!(k.unit.trim(), "Hz" | "kHz");
+    let step = 10f64.powi(-(k.digits() as i32));
+    let resp = ui.add(
+        egui::Slider::new(&mut v, lo.min(k.value)..=hi.max(k.value))
+            .logarithmic(log)
+            .step_by(step)
+            .suffix(k.unit.clone())
+            .clamping(egui::SliderClamping::Never),
+    );
+    resp.changed().then(|| k.set(text, v))
 }
 
 /// Regler für `name = zahl [einheit]`; gibt den neuen Zellentext zurück, wenn er bewegt wurde.

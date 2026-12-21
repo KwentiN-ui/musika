@@ -23,6 +23,8 @@ pub struct Parsed {
     pub headers: Vec<(String, Vec<String>)>,
     /// Alle Namensstellen mit Bindung (für Umbenennen)
     pub occurrences: Vec<resolve::Occ>,
+    /// Alle Ausdrücke des Stücks mit Textbereich (für die Pfad-Leiste)
+    pub nodes: Vec<resolve::NodeSpan>,
 }
 
 pub fn parse_project(src: &str) -> Parsed {
@@ -44,10 +46,10 @@ pub fn parse_with_library(lib: &str, src: &str) -> Parsed {
             defs.push(d);
         }
     }
-    let (project, resolve_errs, occurrences) = resolve::resolve_file(defs);
+    let (project, resolve_errs, occurrences, nodes) = resolve::resolve_file(defs);
     errors.extend(resolve_errs);
     errors.sort_by_key(|e| (e.file, e.line, e.col));
-    Parsed { project, errors, headers: headers(src), occurrences }
+    Parsed { project, errors, headers: headers(src), occurrences, nodes }
 }
 
 fn headers(src: &str) -> Vec<(String, Vec<String>)> {
