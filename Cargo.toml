@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/musika-core", "crates/musika-text", "crates/musika-cli"]
+members = ["crates/musika-core", "crates/musika-text", "crates/musika-eval", "crates/musika-cli"]
 # Bis Stufe 2 bzw. 3 nicht Teil des Aufbaus; der Code bleibt als Vorlage (DSP, Audio, Kachel-Editor).
-exclude = ["crates/musika-eval", "crates/musika-audio", "crates/musika-app"]
+exclude = ["alt/musika-eval", "alt/musika-audio", "alt/musika-app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ num-rational = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 musika-core = { path = "crates/musika-core" }
 musika-text = { path = "crates/musika-text" }
+musika-eval = { path = "crates/musika-eval" }
 
 # Clippy-Warnungen sind Fehler (gilt lokal und in der CI).
 [workspace.lints.clippy]

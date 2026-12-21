@@ -333,36 +333,6 @@ fn op_err(m: impl Into<String>, h: Option<String>) -> OpErr {
     OpErr { message: m.into(), hint: h }
 }
 
-fn plus_minus(a: Dim, b: Dim, add: bool) -> Option<Dim> {
-    Some(match (a, b) {
-        (Dim::Phys { .. }, Dim::Phys { .. }) if a == b => a,
-        (Dim::FREQ, Dim::Interval) => Dim::FREQ,
-        (Dim::Interval, Dim::FREQ) if add => Dim::FREQ,
-        (Dim::Interval, Dim::Interval) => Dim::Interval,
-        (Dim::Level, Dim::Level) => Dim::Level,
-        _ => return None,
-    })
-}
-
-fn mul_dim(a: Dim, b: Dim) -> Option<Dim> {
-    Some(match (a, b) {
-        (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 + s2, t: t1 + t2 },
-        (Dim::Interval, Dim::NONE) | (Dim::NONE, Dim::Interval) => Dim::Interval,
-        // Pegel mal Signal verstärkt: das Ergebnis bleibt ein Signal ohne Einheit
-        (Dim::Level, Dim::NONE) | (Dim::NONE, Dim::Level) => Dim::NONE,
-        _ => return None,
-    })
-}
-
-fn div_dim(a: Dim, b: Dim) -> Option<Dim> {
-    Some(match (a, b) {
-        (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 - s2, t: t1 - t2 },
-        (Dim::Interval, Dim::NONE) => Dim::Interval,
-        (Dim::Level, Dim::NONE) => Dim::Level,
-        _ => return None,
-    })
-}
-
 /// Rechnen auf Blättern; Listen verteilen (Regel 4).
 fn leaf_op(op: Op, a: &Ty, b: &Ty) -> Result<Ty, OpErr> {
     match (a, b) {
@@ -384,7 +354,7 @@ fn leaf_op(op: Op, a: &Ty, b: &Ty) -> Result<Ty, OpErr> {
     let both_int = matches!((a, b), (Ty::Int, Ty::Int));
     let mk = |d: Dim| if d.is_none() && both_int { Ty::Int } else { Ty::Num(d) };
     match op {
-        Op::Add | Op::Sub => match plus_minus(da, db, op == Op::Add) {
+        Op::Add | Op::Sub => match Dim::add(da, db, op == Op::Add) {
             Some(d) => Ok(mk(d)),
             None => {
                 let verb = if op == Op::Add { "plus" } else { "minus" };
@@ -393,10 +363,10 @@ fn leaf_op(op: Op, a: &Ty, b: &Ty) -> Result<Ty, OpErr> {
                 Err(op_err(format!("{} {verb} {} ist nicht definiert", da.name(), db.name()), hint))
             }
         },
-        Op::Mul => mul_dim(da, db)
+        Op::Mul => Dim::mul(da, db)
             .map(mk)
             .ok_or_else(|| op_err(format!("{} mal {} ist nicht definiert", da.name(), db.name()), None)),
-        Op::Div => div_dim(da, db)
+        Op::Div => Dim::div(da, db)
             .map(|d| if both_int { Ty::NUM } else { Ty::Num(d) })
             .ok_or_else(|| op_err(format!("{} durch {} ist nicht definiert", da.name(), db.name()), None)),
         Op::Cmp => {

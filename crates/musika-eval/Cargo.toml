@@ -10,3 +10,6 @@ workspace = true
 [dependencies]
 musika-core.workspace = true
 num-rational.workspace = true
+
+[dev-dependencies]
+musika-text.workspace = true
