@@ -38,8 +38,8 @@ Rückkopplung ist erlaubt, wenn sie durch ein Gedächtnis läuft. Identität hä
 6. Speicherung strukturiert mit IDs (binär, keine Rückwärtskompatibilität bis 1.0). Text ist eine Ansicht zum
    Lesen, Schreiben, Teilen und Testen.
 7. Aufnahmen sind undurchsichtige Importe.
-9. Lange Form ist Pflicht: lineare Quellen, Ablaufleiste, Gesamtansicht und die Regel "nur hier" (`werkbank.md`, Abschnitt 7).
 8. Rust, egui, Windows + Linux, CI für MSI und AppImage.
+9. Lange Form ist Pflicht: lineare Quellen, Ablaufleiste, Gesamtansicht und die Regel "nur hier" (`werkbank.md`, Abschnitt 7).
 
 ## Was sich gegenüber Entwurf 5 ändert
 
