@@ -74,6 +74,9 @@ Das Tonsignal ist ein Signal<Zahl>; Stereo ist eine Liste aus zwei Signalen.
    wandelt `Signal<Liste<T>>` nach Bedarf in eine Liste von Signalen.
 5. **Lokale Zeit.** Namen meinen den Verlauf in Songzeit. In einem Behälter (Kachel, Eintrag einer Folge)
    und in einer Stimme beginnt die Zeit bei null.
+   Der Behälter stellt genau vier Eingänge bereit: `time`, `progress` (0 bis 1), `length`, `instance`
+   (in einer Stimme dazu das Ereignis `e`). Ein Ausdruck, der sie liest, wird dort ausgewertet, wo er
+   eingesetzt ist, wie ein Feld in Geometry Nodes. Anderen versteckten Zusammenhang gibt es nicht.
 6. **Kein Kreis ohne Gedächtnis.** Eine Definition darf auf sich selbst verweisen, wenn der Kreis durch
    `integral` oder `delay` läuft. Sonst ist es ein Fehler.
 7. **Bedeutung je Abtastwert.** Jeder Eingang wird gedanklich zu jedem Zeitpunkt ausgewertet.
@@ -201,7 +204,7 @@ Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschri
 `humanize(time, strength)`, `crossfade(a, b, amount)`, `between(from, to)`, `echo(n, spacing, f)`, `grid(division)`, `tie(field)`°, `choke(group)`°.
 
 **Muster, Werte**: `+ - * /`° (in Ketten auch `plus`, `minus`, `times`, `over`), Vergleiche°, `pick(of)`°, `with(field: ...)`°, `round`, `range(from, to)`,
-`random(seed)`°, `ramp(from, to)`, `fallback(default)`, `if(condition, then, fallback)`°.
+`random(seed)`°, `ramp(from, to)` (Bibliothek: `from + (to - from) * progress`), `fallback(default)`, `if(condition, then, fallback)`°.
 
 **Listen und Bündel**: `sum`, `mean`, `rotate(n)`, `reorder`, `length`, `change(field: ...)`°, `scale(root, kind)`.
 
