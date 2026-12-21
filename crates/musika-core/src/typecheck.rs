@@ -113,7 +113,13 @@ impl Checker<'_> {
         let me = AnyId::Source(id);
         match s {
             Source::Number(_, u) => Some(Type { content: Content::Number(*u), form: TimeForm::Const }),
-            Source::Key(_) => Some(Type { content: Content::Key, form: TimeForm::Const }),
+            Source::List(l) => match l.elem() {
+                Some(e) => Some(Type { content: Content::List(e), form: TimeForm::Const }),
+                None => {
+                    self.err(me, "Liste ist leer oder mischt verschiedene Arten");
+                    None
+                }
+            },
             Source::Tiles(tiles) => {
                 let mut ok = true;
                 if tiles.length <= Time::from_integer(0) {
@@ -122,10 +128,10 @@ impl Checker<'_> {
                 }
                 check_tile_values(&tiles.root, &mut |t| {
                     self.diags
-                        .push(Diagnostic { target: AnyId::Tile(t.id), message: "Kachel braucht eine Stufe".into() });
+                        .push(Diagnostic { target: AnyId::Tile(t.id), message: "Kachel braucht eine Nummer".into() });
                     ok = false;
                 });
-                ok.then_some(Type { content: Content::Degree, form: TimeForm::Events })
+                ok.then_some(Type { content: Content::Index, form: TimeForm::Events })
             }
             Source::Arrangement(arr) => {
                 let mut content: Option<Content> = None;
@@ -149,23 +155,24 @@ impl Checker<'_> {
                         content = Some(t.content);
                     }
                 }
-                ok.then_some(Type { content: content.unwrap_or(Content::Degree), form: TimeForm::Events })
+                ok.then_some(Type { content: content.unwrap_or(Content::Index), form: TimeForm::Events })
             }
         }
     }
 
-    fn call_type(&mut self, id: Id<CallNode>, func: FuncId, inputs: &[(String, Arc<Expr>)]) -> Option<Type> {
+    fn call_type(&mut self, id: Id<CallNode>, func: FuncId, inputs: &[(InputId, Arc<Expr>)]) -> Option<Type> {
         let me = AnyId::Call(id);
         let sig = func.sig();
         let mut ok = true;
+        let mut picked: Option<Elem> = None;
         for (name, _) in inputs {
-            if !sig.inputs.iter().any(|s| s.name == name) {
-                self.err(me, format!("Unbekannter Eingang '{name}'"));
+            if !sig.inputs.iter().any(|s| s.id == *name) {
+                self.err(me, format!("Unbekannter Eingang '{name:?}'"));
                 ok = false;
             }
         }
         for spec in &sig.inputs {
-            let Some((_, expr)) = inputs.iter().find(|(n, _)| n == spec.name) else {
+            let Some((_, expr)) = inputs.iter().find(|(n, _)| *n == spec.id) else {
                 if spec.default.is_none() {
                     self.err(me, format!("Eingang '{}' fehlt", spec.label));
                     ok = false;
@@ -177,15 +184,59 @@ impl Checker<'_> {
                 continue;
             };
             let target = node_id(expr);
-            if t.content != spec.content {
-                self.err(target, format!("Passt nicht zu '{}': falscher Inhalt", spec.label));
+            if func == FuncId::Pick && spec.id == InputId::From {
+                // `pick` liefert den Elementtyp der Liste.
+                match t.content {
+                    Content::List(e) if t.form == TimeForm::Const => picked = Some(e),
+                    Content::List(_) => {
+                        self.err(target, "Passt nicht zu 'Liste': die Liste muss fest sein");
+                        ok = false;
+                    }
+                    other => {
+                        self.err(
+                            target,
+                            format!("Passt nicht zu 'Liste': braucht eine Liste, bekommt {}", content_name(other)),
+                        );
+                        ok = false;
+                    }
+                }
+            } else if t.content != spec.content {
+                self.err(
+                    target,
+                    format!(
+                        "Passt nicht zu '{}': braucht {}, bekommt {}",
+                        spec.label,
+                        content_name(spec.content),
+                        content_name(t.content)
+                    ),
+                );
                 ok = false;
             } else if !form_accepted(t.form, spec.accepts) {
                 self.err(target, format!("Passt nicht zu '{}': falsche Zeitform", spec.label));
                 ok = false;
             }
         }
-        ok.then_some(sig.output)
+        if func == FuncId::Pick && picked.is_none() && ok {
+            self.err(me, "Eingang 'Liste' fehlt");
+            ok = false;
+        }
+        match picked {
+            Some(e) => ok.then_some(Type { content: e.content(), form: TimeForm::Events }),
+            None => ok.then_some(sig.output),
+        }
+    }
+}
+
+pub fn content_name(c: Content) -> &'static str {
+    match c {
+        Content::Number(_) => "eine Zahl",
+        Content::Index => "Nummern",
+        Content::Pitch => "Tonhöhen",
+        Content::Sound => "Klänge",
+        Content::Amplitude => "ein Tonsignal",
+        Content::List(Elem::Pitch) => "eine Tonart",
+        Content::List(Elem::Sound) => "ein Kit",
+        Content::List(_) => "eine Liste",
     }
 }
 
@@ -208,7 +259,7 @@ fn check_tile_values(t: &Tile, bad: &mut dyn FnMut(&Tile)) {
     match &t.kind {
         TileKind::Rest => {}
         TileKind::Value { value, .. } => {
-            if !matches!(value, Value::Degree(_)) {
+            if !matches!(value, Value::Index(_)) {
                 bad(t)
             }
         }
@@ -272,6 +323,112 @@ mod tests {
         replace_track_expr(&mut p, |_| Expr::Ref { id: rid, target: Id::new(9999) });
         let c = check(&Arc::new(p));
         assert!(c.diagnostics_for(AnyId::Ref(rid)).count() == 1);
+    }
+
+    fn replace_list(p: &mut Project, id: Id<Binding>, list: List) {
+        let b = p.bindings.iter_mut().find(|b| b.id == id).unwrap();
+        let Expr::Source { id, .. } = &*b.expr else { panic!() };
+        let id = *id;
+        Arc::make_mut(b).expr = Arc::new(Expr::Source { id, source: Source::List(list) });
+    }
+
+    #[test]
+    fn templates_type_check_and_drum_picks_sounds() {
+        let mut p = Project::startup();
+        p.add_track(TrackTemplate::Drums);
+        p.add_track(TrackTemplate::Melody);
+        let c = check(&Arc::new(p));
+        assert!(c.diagnostics().is_empty(), "{:?}", c.diagnostics());
+        assert_eq!(c.playable_tracks().len(), 3);
+    }
+
+    #[test]
+    fn swapped_chains_report_clear_errors_and_stay_silent() {
+        // Schlagzeug in Synth: `pick` zeigt auf das Kit statt auf die Tonart
+        let p = Project::startup();
+        let kit = p.kit;
+        let call = {
+            let e = &p.binding(p.tracks[0]).unwrap().expr;
+            let synth = e.input(InputId::In).unwrap();
+            match &**synth.input(InputId::In).unwrap() {
+                Expr::Call { id, .. } => *id,
+                _ => panic!(),
+            }
+        };
+        let p = crate::apply(&p, &crate::Command::SetPickSource { call, target: kit }).unwrap();
+        let c = check(&Arc::new(p));
+        assert!(c.playable_tracks().is_empty(), "fehlerhafte Spur schweigt");
+        let msg = &c.diagnostics().iter().find(|d| d.message.contains("braucht")).expect("Typfehler").message;
+        assert!(msg.contains("Tonhöhen") && msg.contains("Klänge"), "{msg}");
+    }
+
+    #[test]
+    fn broken_lists_are_errors() {
+        for list in [List::Values(vec![]), List::Values(vec![Value::Index(1), Value::Number(1.0)])] {
+            let mut p = Project::startup();
+            let key = p.key;
+            replace_list(&mut p, key, list);
+            let c = check(&Arc::new(p));
+            assert!(c.diagnostics().iter().any(|d| d.message.contains("Liste")), "{:?}", c.diagnostics());
+        }
+    }
+
+    /// Aufruf `pick` (aus Kit/Tonart) der letzten Spur und seine Id.
+    fn last_pick(p: &Project) -> Id<CallNode> {
+        let gain = &p.binding(*p.tracks.last().unwrap()).unwrap().expr;
+        match &**gain.input(InputId::In).unwrap().input(InputId::In).unwrap() {
+            Expr::Call { id, func: FuncId::Pick, .. } => *id,
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn values_list_between_pattern_and_kit_checks() {
+        // Abnahme 3: Arrangement -> pick(from: Values [3 1 2]) -> pick(from: kit) -> play
+        let mut p = Project::startup();
+        p.add_track(TrackTemplate::Drums);
+        let values = p.add_list("Reihenfolge", List::Values(vec![Value::Index(3), Value::Index(1), Value::Index(2)]));
+        let call = last_pick(&p);
+        let arr = p
+            .binding(*p.tracks.last().unwrap())
+            .unwrap()
+            .expr
+            .input(InputId::In)
+            .unwrap()
+            .input(InputId::In)
+            .unwrap()
+            .input(InputId::In)
+            .unwrap()
+            .clone();
+        let inner = p.pick_call(arr, values);
+        let p = crate::apply(&p, &crate::Command::SetInput { call, input: InputId::In, expr: inner }).unwrap();
+        let c = check(&Arc::new(p));
+        assert!(c.diagnostics().is_empty(), "{:?}", c.diagnostics());
+        assert_eq!(c.playable_tracks().len(), 2);
+    }
+
+    #[test]
+    fn melody_pick_into_play_is_an_error_and_silent() {
+        let mut p = Project::startup();
+        p.add_track(TrackTemplate::Drums);
+        let (call, key) = (last_pick(&p), p.key);
+        let p = crate::apply(&p, &crate::Command::SetPickSource { call, target: key }).unwrap();
+        let c = check(&Arc::new(p));
+        assert_eq!(c.playable_tracks().len(), 1, "nur die Melodiespur klingt");
+        let msg = &c.diagnostics().iter().find(|d| d.message.contains("braucht")).unwrap().message;
+        assert!(msg.contains("Klänge") && msg.contains("Tonhöhen"), "{msg}");
+    }
+
+    #[test]
+    fn pick_from_without_list_says_list() {
+        let mut p = Project::startup();
+        let tempo = p.tempo;
+        p.add_track(TrackTemplate::Melody);
+        let call = last_pick(&p);
+        let p = crate::apply(&p, &crate::Command::SetPickSource { call, target: tempo }).unwrap();
+        let c = check(&Arc::new(p));
+        let msg = &c.diagnostics().iter().find(|d| d.message.contains("Liste")).unwrap().message;
+        assert!(msg.contains("braucht eine Liste, bekommt eine Zahl"), "{msg}");
     }
 
     #[test]

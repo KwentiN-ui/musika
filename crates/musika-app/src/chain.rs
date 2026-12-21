@@ -2,8 +2,8 @@
 use crate::timeline::{to_time, SNAP};
 use egui::{Color32, Ui};
 use musika_core::{
-    AnyId, Binding, CheckedProject, Command, Content, Entry, Expr, FuncId, Id, Project, Source, SourceNode, Unit, Wave,
-    MAIN_INPUT,
+    AnyId, Binding, CheckedProject, Command, Content, Entry, Expr, FuncId, Id, InputId, Project, Source, SourceNode,
+    Unit, Wave, MAIN_INPUT,
 };
 use num_rational::Ratio;
 
@@ -42,13 +42,13 @@ pub fn show(
             if i > 0 {
                 ui.label(">");
             }
-            card(ui, e, checked, entry, &mut cmds);
+            card(ui, project, e, checked, entry, &mut cmds);
         }
     });
     cmds
 }
 
-fn card(ui: &mut Ui, e: &Expr, checked: &CheckedProject, entry: Option<Id<Entry>>, cmds: &mut Cmds) {
+fn card(ui: &mut Ui, project: &Project, e: &Expr, checked: &CheckedProject, entry: Option<Id<Entry>>, cmds: &mut Cmds) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.vertical(|ui| match e {
             Expr::Source { id, source: Source::Arrangement(a) } => {
@@ -96,13 +96,14 @@ fn card(ui: &mut Ui, e: &Expr, checked: &CheckedProject, entry: Option<Id<Entry>
             Expr::Call { id, func, inputs } => {
                 ui.strong(func.sig().label);
                 for spec in func.sig().inputs.iter().skip(1) {
-                    let Some((_, ex)) = inputs.iter().find(|(n, _)| n == spec.name) else { continue };
+                    let Some((_, ex)) = inputs.iter().find(|(n, _)| *n == spec.id) else { continue };
                     match (&**ex, spec.content) {
                         (Expr::Source { id: sid, source: Source::Number(v, unit) }, Content::Number(_)) => {
-                            number_field(ui, spec.label, spec.name, *func, *sid, *v, *unit, cmds);
+                            number_field(ui, spec.label, spec.id, *func, *sid, *v, *unit, cmds);
                         }
-                        (Expr::Ref { .. }, Content::Key) => {
-                            ui.label(format!("{}: global", spec.label));
+                        (Expr::Ref { target, .. }, Content::List(_)) => {
+                            let name = project.binding(*target).map(|b| b.name.as_str()).unwrap_or("fehlt");
+                            ui.label(format!("{}: {name}", spec.label));
                         }
                         _ => {
                             ui.label(format!("{}: (Ausdruck)", spec.label));
@@ -124,7 +125,7 @@ fn card(ui: &mut Ui, e: &Expr, checked: &CheckedProject, entry: Option<Id<Entry>
 fn number_field(
     ui: &mut Ui,
     label: &str,
-    name: &str,
+    id: InputId,
     func: FuncId,
     sid: Id<SourceNode>,
     v: f64,
@@ -133,7 +134,7 @@ fn number_field(
 ) {
     ui.horizontal(|ui| {
         ui.label(label);
-        if func == FuncId::Synth && name == "wave" {
+        if func == FuncId::Synth && id == InputId::Wave {
             let mut w = Wave::from_index(v);
             let before = w;
             egui::ComboBox::from_id_salt(("wave", sid.raw())).selected_text(w.label()).show_ui(ui, |ui| {
@@ -153,7 +154,7 @@ fn number_field(
             Unit::Fraction => (0.01, 0.0..=1.0, 2),
             Unit::Db => (0.2, -60.0..=12.0, 1),
             Unit::Bpm => (0.5, 20.0..=300.0, 0),
-            Unit::None => (0.1, 0.0..=8.0, 0),
+            Unit::None => (0.1, -8.0..=8.0, 0),
         };
         let suffix = if unit.label().is_empty() { String::new() } else { format!(" {}", unit.label()) };
         if ui.add(egui::DragValue::new(&mut x).speed(speed).range(range).fixed_decimals(dec).suffix(suffix)).changed() {

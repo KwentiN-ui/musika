@@ -1,8 +1,8 @@
 //! Träge Ereignisabfrage mit exakter Zeit. Reine Funktion; `query_into` legt nichts an,
 //! solange der Ausgabepuffer genug Platz hat (Echtzeit-tauglich).
-use crate::consts::{const_key, number_input};
+use crate::consts::{const_list, number_input};
 use musika_core::time::Time;
-use musika_core::{Expr, FuncId, Id, Project, Source, Span, Tile, TileKind, Tiles, Value, MAIN_INPUT};
+use musika_core::{Expr, FuncId, Id, InputId, Project, Source, Span, Tile, TileKind, Tiles, Value, MAIN_INPUT};
 use num_rational::Ratio;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,17 +60,24 @@ fn q_expr(p: &Project, e: &Expr, span: Span, out: &mut Vec<Event>, depth: u32, l
                 q_expr(p, &b.expr, span, out, depth + 1, limit)
             }
         }
-        Expr::Call { func: FuncId::InKey, .. } => {
+        Expr::Call { func: FuncId::Pick, .. } => {
             let Some(input) = e.input(MAIN_INPUT) else { return };
-            let Some(key) = e.input("key").and_then(|k| const_key(p, k)) else { return };
-            let octave = number_input(p, e, "octave").round() as i32;
+            let Some(list) = e.input(InputId::From).and_then(|f| const_list(p, f)) else { return };
+            let shift = number_input(p, e, InputId::Shift).round() as i32;
+            let step = list.cycle_len() as i64 * shift as i64;
             let first = out.len();
             q_expr(p, input, span, out, depth + 1, limit);
-            for ev in &mut out[first..] {
-                if let Value::Degree(d) = ev.value {
-                    ev.value = Value::Pitch(key.pitch_of(d, octave));
+            // Nummern auf Listenelemente abbilden; Ereignisse ohne Ergebnis (leere Liste) fallen weg.
+            let mut w = first;
+            for r in first..out.len() {
+                let ev = out[r];
+                let Value::Index(n) = ev.value else { continue };
+                if let Some(v) = list.get(n as i64 + step) {
+                    out[w] = Event { value: v, ..ev };
+                    w += 1;
                 }
             }
+            out.truncate(w);
         }
         _ => {}
     }
@@ -135,14 +142,14 @@ mod tests {
     fn track_expr(p: &Project) -> std::sync::Arc<Expr> {
         p.binding(p.tracks[0]).unwrap().expr.clone()
     }
-    /// Die Eingangskette `in_key(...)` der Startspur.
-    fn in_key(p: &Project) -> std::sync::Arc<Expr> {
+    /// Die Eingangskette `pick(...)` der Startspur.
+    fn pick_chain(p: &Project) -> std::sync::Arc<Expr> {
         let gain = track_expr(p);
-        let synth = gain.input("in").unwrap().clone();
-        synth.input("in").unwrap().clone()
+        let synth = gain.input(InputId::In).unwrap().clone();
+        synth.input(InputId::In).unwrap().clone()
     }
     fn arrangement(p: &Project) -> std::sync::Arc<Expr> {
-        in_key(p).input("in").unwrap().clone()
+        pick_chain(p).input(InputId::In).unwrap().clone()
     }
     fn tiles_root(p: &Project) -> Tile {
         let arr = arrangement(p);
@@ -162,7 +169,7 @@ mod tests {
         v
     }
     fn deg(d: i32) -> Value {
-        Value::Degree(d)
+        Value::Index(d)
     }
 
     #[test]
@@ -184,7 +191,7 @@ mod tests {
         let k = kids(&tiles_root(&p)).clone();
         // Erste Kachel in 3 Teile teilen -> Drittel von 1/4 = 1/12
         let p2 = apply(&p, &Command::SplitTile { tile: k[0].id, parts: 3 }).unwrap();
-        let p2 = apply(&p2, &Command::SetTileValue { tile: kids(&kids(&tiles_root(&p2))[0])[2].id, degree: Some(7) })
+        let p2 = apply(&p2, &Command::SetTileValue { tile: kids(&kids(&tiles_root(&p2))[0])[2].id, index: Some(7) })
             .unwrap();
         let o = onsets(&query(&p2, &arrangement(&p2), Span::new(t(0, 1), t(1, 1))));
         assert_eq!(o[0], (t(0, 1), deg(1)));
@@ -200,7 +207,7 @@ mod tests {
         let p = Project::startup();
         let k = kids(&tiles_root(&p)).clone();
         let p2 = apply(&p, &Command::WrapTile { tile: k[0].id, container: Container::Alt }).unwrap();
-        let p2 = apply(&p2, &Command::SetTileValue { tile: kids(&kids(&tiles_root(&p2))[0])[1].id, degree: Some(6) })
+        let p2 = apply(&p2, &Command::SetTileValue { tile: kids(&kids(&tiles_root(&p2))[0])[1].id, index: Some(6) })
             .unwrap();
         let first = |c: i64| {
             let o = onsets(&query(&p2, &arrangement(&p2), Span::new(t(c, 1), t(c + 1, 1))));
@@ -211,7 +218,7 @@ mod tests {
         assert_eq!(first(2), (t(2, 1), deg(1)));
 
         let p3 = apply(&p, &Command::WrapTile { tile: k[1].id, container: Container::Stack }).unwrap();
-        let p3 = apply(&p3, &Command::SetTileValue { tile: kids(&kids(&tiles_root(&p3))[1])[1].id, degree: Some(8) })
+        let p3 = apply(&p3, &Command::SetTileValue { tile: kids(&kids(&tiles_root(&p3))[1])[1].id, index: Some(8) })
             .unwrap();
         let ev = query(&p3, &arrangement(&p3), Span::new(t(1, 4), t(1, 2)));
         assert_eq!(ev.len(), 2);
@@ -239,10 +246,62 @@ mod tests {
     }
 
     #[test]
-    fn in_key_maps_degrees_to_pitches() {
+    fn pick_maps_indices_to_scale_pitches() {
         let p = Project::startup();
-        let o = onsets(&query(&p, &in_key(&p), Span::new(t(0, 1), t(1, 1))));
+        let o = onsets(&query(&p, &pick_chain(&p), Span::new(t(0, 1), t(1, 1))));
         let pitches: Vec<_> = o.iter().map(|x| x.1).collect();
         assert_eq!(pitches, vec![Value::Pitch(60.0), Value::Pitch(64.0), Value::Pitch(67.0), Value::Pitch(64.0)]);
+    }
+
+    use musika_core::{List, SoundKind, TrackTemplate};
+    use std::sync::Arc;
+
+    fn drum_pick(p: &Project) -> std::sync::Arc<Expr> {
+        let gain = &p.binding(*p.tracks.last().unwrap()).unwrap().expr;
+        gain.input(InputId::In).unwrap().input(InputId::In).unwrap().clone()
+    }
+
+    #[test]
+    fn pick_from_kit_gives_sounds() {
+        let mut p = Project::startup();
+        p.add_track(TrackTemplate::Drums);
+        let ev = query(&p, &drum_pick(&p), Span::new(t(0, 1), t(1, 1)));
+        let kinds: Vec<_> = onsets(&ev)
+            .iter()
+            .map(|(_, v)| match v {
+                Value::Sound(s) => s.kind,
+                _ => panic!("{v:?}"),
+            })
+            .collect();
+        assert_eq!(kinds, vec![SoundKind::Kick, SoundKind::Hat, SoundKind::Snare, SoundKind::Hat]);
+    }
+
+    #[test]
+    fn pick_from_values_list_swaps_and_shift_moves_octave() {
+        // `Values [3 1 2]` zwischen Muster und Ergebnis
+        let mut p = Project::startup();
+        let key = p.key;
+        let b = p.bindings.iter_mut().find(|b| b.id == key).unwrap();
+        let Expr::Source { id, .. } = &*b.expr else { panic!() };
+        let id = *id;
+        Arc::make_mut(b).expr = Arc::new(Expr::Source {
+            id,
+            source: Source::List(List::Values(vec![Value::Index(3), Value::Index(1), Value::Index(2)])),
+        });
+        let vals: Vec<_> =
+            onsets(&query(&p, &pick_chain(&p), Span::new(t(0, 1), t(1, 1)))).into_iter().map(|x| x.1).collect();
+        // Muster 1 3 5 3 -> Nummern 1,3,5,3 -> Liste 3,1,2 wiederholt: 3, 2, 1, 2
+        assert_eq!(vals, vec![Value::Index(3), Value::Index(2), Value::Index(1), Value::Index(2)]);
+
+        // Umlauf verschieben: shift 1 hebt die Tonart um eine Oktave
+        let mut q = Project::startup();
+        let call = pick_chain(&q);
+        let shift_src = match &**call.input(InputId::Shift).unwrap() {
+            Expr::Source { id, .. } => *id,
+            _ => panic!(),
+        };
+        q = musika_core::apply(&q, &musika_core::Command::SetNumber { source: shift_src, value: 1.0 }).unwrap();
+        let o = onsets(&query(&q, &pick_chain(&q), Span::new(t(0, 1), t(1, 1))));
+        assert_eq!(o[0].1, Value::Pitch(72.0));
     }
 }

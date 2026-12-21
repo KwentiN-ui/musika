@@ -62,7 +62,7 @@ fn number_of(p: &Project, id: Id<Binding>) -> (Option<musika_core::Id<musika_cor
 
 fn key_of(p: &Project) -> (Option<musika_core::Id<musika_core::SourceNode>>, MKey) {
     match p.binding(p.key).map(|b| &*b.expr) {
-        Some(Expr::Source { id, source: Source::Key(k) }) => (Some(*id), *k),
+        Some(Expr::Source { id, source: Source::List(musika_core::List::Scale(k)) }) => (Some(*id), *k),
         _ => (None, MKey { root: 0, scale: Scale::Major }),
     }
 }
@@ -249,7 +249,7 @@ impl App {
                             ui.selectable_value(&mut key.scale, Scale::Minor, "Moll");
                         });
                     if key != before {
-                        cmds.push((Command::SetKey { source: src, key }, None));
+                        cmds.push((Command::SetScale { source: src, key }, None));
                     }
                 }
                 ui.separator();
@@ -401,7 +401,7 @@ impl App {
                 .into_iter()
                 .find(|(k, _)| ui.input(|i| i.key_pressed(*k)));
                 if let Some((_, d)) = digit {
-                    cmds.push((Command::SetTileValue { tile: t, degree: d }, None));
+                    cmds.push((Command::SetTileValue { tile: t, index: d }, None));
                 }
                 let pressed = |k: Key| ui.input(|i| i.key_pressed(k));
                 if pressed(Key::S) {
@@ -422,10 +422,10 @@ impl App {
                 let cur = boxes.iter().find(|b| b.id == t).map(|b| b.kind);
                 if let Some(BoxKind::Leaf(d)) = cur {
                     if pressed(Key::ArrowUp) {
-                        cmds.push((Command::SetTileValue { tile: t, degree: Some(d + 1) }, None));
+                        cmds.push((Command::SetTileValue { tile: t, index: Some(d + 1) }, None));
                     }
                     if pressed(Key::ArrowDown) && d > -14 {
-                        cmds.push((Command::SetTileValue { tile: t, degree: Some(d - 1) }, None));
+                        cmds.push((Command::SetTileValue { tile: t, index: Some(d - 1) }, None));
                     }
                 }
             }

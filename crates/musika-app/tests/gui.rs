@@ -24,7 +24,7 @@ fn tile_values(app: &App) -> Vec<Option<i32>> {
     fn leaves(t: &Tile, out: &mut Vec<Option<i32>>) {
         match &t.kind {
             TileKind::Rest => out.push(None),
-            TileKind::Value { value: Value::Degree(d), .. } => out.push(Some(*d)),
+            TileKind::Value { value: Value::Index(d), .. } => out.push(Some(*d)),
             TileKind::Seq(k) | TileKind::Alt(k) | TileKind::Stack(k) => k.iter().for_each(|c| leaves(c, out)),
             _ => {}
         }

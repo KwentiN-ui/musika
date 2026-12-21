@@ -17,9 +17,16 @@ pub struct Project {
     pub bindings: Vec<Arc<Binding>>,
     pub tracks: Vec<Id<Binding>>,
     pub next_id: u64,
-    /// Globale Bindings `tempo` und `key`.
+    /// Globale Bindings `tempo`, `key` (Tonart-Liste) und `kit` (Klangliste).
     pub tempo: Id<Binding>,
     pub key: Id<Binding>,
+    pub kit: Id<Binding>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackTemplate {
+    Melody,
+    Drums,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -32,16 +39,16 @@ pub struct Binding {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Expr {
     Source { id: Id<SourceNode>, source: Source },
-    Call { id: Id<CallNode>, func: FuncId, inputs: Vec<(String, Arc<Expr>)> },
+    Call { id: Id<CallNode>, func: FuncId, inputs: Vec<(InputId, Arc<Expr>)> },
     Ref { id: Id<RefNode>, target: Id<Binding> },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Source {
     Number(f64, Unit),
-    Key(Key),
     Tiles(Tiles),
     Arrangement(Arrangement),
+    List(List),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -93,19 +100,157 @@ pub struct Key {
 impl Key {
     /// Stufe (1 = Grundton, durchlaufend über Oktaven, 0 = Septime darunter)
     /// in Halbtonzahl (MIDI) bei gegebener Oktave (4 = Oktave ab C4 = 60).
-    pub fn pitch_of(self, degree: i32, octave: i32) -> f64 {
+    pub fn pitch_of(self, degree: i64, octave: i32) -> f64 {
+        let intervals = self.scale.intervals();
+        let n = intervals.len() as i64;
         let idx = degree - 1;
-        let oct = idx.div_euclid(7);
-        let step = idx.rem_euclid(7) as usize;
-        (12 * (octave + 1) + self.root as i32 + self.scale.intervals()[step] + 12 * oct) as f64
+        let oct = idx.div_euclid(n);
+        let step = idx.rem_euclid(n) as usize;
+        (12 * (octave as i64 + 1 + oct) + self.root as i64 + intervals[step] as i64) as f64
     }
 }
 
-/// Funktionsregister (Stufe 1).
+/// Grundoktave von `List::Scale`: Nummer 1 ist der Grundton in dieser Oktave (4 = C4 = 60).
+pub const BASE_OCTAVE: i32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SoundKind {
+    Kick,
+    Snare,
+    Hat,
+    HatOpen,
+    Clap,
+    Tom,
+    Rim,
+}
+
+impl SoundKind {
+    pub const ALL: [SoundKind; 7] = [
+        SoundKind::Kick,
+        SoundKind::Snare,
+        SoundKind::Hat,
+        SoundKind::HatOpen,
+        SoundKind::Clap,
+        SoundKind::Tom,
+        SoundKind::Rim,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            SoundKind::Kick => "Bassdrum",
+            SoundKind::Snare => "Snare",
+            SoundKind::Hat => "Hi-Hat",
+            SoundKind::HatOpen => "Hi-Hat offen",
+            SoundKind::Clap => "Klatschen",
+            SoundKind::Tom => "Tom",
+            SoundKind::Rim => "Rimshot",
+        }
+    }
+}
+
+/// Berechneter Schlagzeugklang mit seinen Reglern.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sound {
+    pub kind: SoundKind,
+    pub level_db: f32,
+    pub tune_semitones: f32,
+    /// Faktor auf den Ausklang (1 = Vorgabe).
+    pub decay: f32,
+}
+
+impl Sound {
+    pub fn new(kind: SoundKind) -> Sound {
+        Sound { kind, level_db: 0.0, tune_semitones: 0.0, decay: 1.0 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Kit {
+    pub sounds: Vec<Sound>,
+}
+
+impl Kit {
+    /// Mitgeliefertes Standardkit; die Reihenfolge entspricht `SoundKind::ALL`.
+    pub fn standard() -> Kit {
+        Kit { sounds: SoundKind::ALL.iter().map(|k| Sound::new(*k)).collect() }
+    }
+}
+
+/// Art der Elemente einer Liste.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Elem {
+    Number,
+    Index,
+    Pitch,
+    Sound,
+}
+
+impl Elem {
+    pub fn content(self) -> Content {
+        match self {
+            Elem::Number => Content::Number(Unit::None),
+            Elem::Index => Content::Index,
+            Elem::Pitch => Content::Pitch,
+            Elem::Sound => Content::Sound,
+        }
+    }
+}
+
+/// Liste: Elemente werden ab 1 gezählt und setzen sich nach beiden Seiten fort.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum List {
+    /// `List<Pitch>`; Fortsetzung: versetzt wiederholen (+12 Halbtöne je Umlauf).
+    Scale(Key),
+    /// `List<Sound>`; Fortsetzung: wiederholen.
+    Kit(Kit),
+    /// Gleichartige Werte; Fortsetzung: wiederholen.
+    Values(Vec<Value>),
+}
+
+impl List {
+    /// Elementart, `None` bei leerer oder gemischter `Values`-Liste.
+    pub fn elem(&self) -> Option<Elem> {
+        match self {
+            List::Scale(_) => Some(Elem::Pitch),
+            List::Kit(_) => Some(Elem::Sound),
+            List::Values(v) => {
+                let kind = |x: &Value| match x {
+                    Value::Number(_) => Elem::Number,
+                    Value::Index(_) => Elem::Index,
+                    Value::Pitch(_) => Elem::Pitch,
+                    Value::Sound(_) => Elem::Sound,
+                };
+                let first = kind(v.first()?);
+                v.iter().all(|x| kind(x) == first).then_some(first)
+            }
+        }
+    }
+
+    /// Länge eines Umlaufs (Skala: 7 Stufen).
+    pub fn cycle_len(&self) -> usize {
+        match self {
+            List::Scale(k) => k.scale.intervals().len(),
+            List::Kit(k) => k.sounds.len(),
+            List::Values(v) => v.len(),
+        }
+    }
+
+    /// Element Nummer `n` (1-basiert, beliebige ganze Zahl), `None` bei leerer Liste.
+    pub fn get(&self, n: i64) -> Option<Value> {
+        let i = n - 1;
+        match self {
+            List::Scale(k) => Some(Value::Pitch(k.pitch_of(n, BASE_OCTAVE))),
+            List::Kit(k) => k.sounds.get(i.rem_euclid(k.sounds.len().max(1) as i64) as usize).map(|s| Value::Sound(*s)),
+            List::Values(v) => v.get(i.rem_euclid(v.len().max(1) as i64) as usize).copied(),
+        }
+    }
+}
+
+/// Funktionsregister.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FuncId {
-    InKey,
+    Pick,
     Synth,
+    Play,
     Gain,
 }
 
@@ -167,8 +312,10 @@ pub enum TileKind {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Number(f64),
-    Degree(i32),
+    /// Nummer in einer Liste (1-basiert).
+    Index(i32),
     Pitch(f64),
+    Sound(Sound),
 }
 
 // ---- Anordnung ----
@@ -191,10 +338,11 @@ pub struct Entry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Content {
     Number(Unit),
-    Degree,
+    Index,
     Pitch,
-    Key,
+    Sound,
     Amplitude,
+    List(Elem),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -212,7 +360,7 @@ pub struct Type {
 
 #[derive(Clone, Debug)]
 pub struct InputSpec {
-    pub name: &'static str,
+    pub id: InputId,
     pub content: Content,
     pub accepts: &'static [TimeForm],
     /// Vorgabe als Zahl (Zahlen-Eingänge), sonst `None`.
@@ -227,14 +375,29 @@ pub struct FuncSig {
     pub output: Type,
 }
 
-pub const MAIN_INPUT: &str = "in";
+/// Eingang einer Funktion. Eingänge werden immer über diese Kennung gefunden, nie über Text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InputId {
+    In,
+    From,
+    Shift,
+    Wave,
+    Cutoff,
+    Attack,
+    Decay,
+    Sustain,
+    Release,
+    Level,
+}
+
+pub const MAIN_INPUT: InputId = InputId::In;
 
 const EV: &[TimeForm] = &[TimeForm::Events];
 const CT: &[TimeForm] = &[TimeForm::Continuous];
 const KONST: &[TimeForm] = &[TimeForm::Const];
 
-fn num(name: &'static str, label: &'static str, u: Unit, default: f64) -> InputSpec {
-    InputSpec { name, content: Content::Number(u), accepts: KONST, default: Some(default), label }
+fn num(id: InputId, label: &'static str, u: Unit, default: f64) -> InputSpec {
+    InputSpec { id, content: Content::Number(u), accepts: KONST, default: Some(default), label }
 }
 
 impl FuncId {
@@ -242,33 +405,48 @@ impl FuncId {
         use Content::*;
         let n = Number(Unit::None);
         match self {
-            FuncId::InKey => FuncSig {
-                label: "Tonart",
+            // Ausgang hängt vom Elementtyp von `from` ab; der Typprüfer setzt ihn ein.
+            FuncId::Pick => FuncSig {
+                label: "Wählen",
                 inputs: vec![
-                    InputSpec { name: "in", content: Degree, accepts: EV, default: None, label: "Stufen" },
-                    InputSpec { name: "key", content: Key, accepts: KONST, default: None, label: "Tonart" },
-                    InputSpec { name: "octave", content: n, accepts: KONST, default: Some(4.0), label: "Oktave" },
+                    InputSpec { id: InputId::In, content: Index, accepts: EV, default: None, label: "Nummern" },
+                    InputSpec {
+                        id: InputId::From,
+                        content: List(Elem::Pitch),
+                        accepts: KONST,
+                        default: None,
+                        label: "Liste",
+                    },
+                    InputSpec { id: InputId::Shift, content: n, accepts: KONST, default: Some(0.0), label: "Umläufe" },
                 ],
                 output: Type { content: Pitch, form: TimeForm::Events },
             },
             FuncId::Synth => FuncSig {
                 label: "Synth",
                 inputs: vec![
-                    InputSpec { name: "in", content: Pitch, accepts: EV, default: None, label: "Töne" },
-                    num("wave", "Welle", Unit::None, 1.0),
-                    num("cutoff", "Grenzfrequenz", Unit::Hz, 2000.0),
-                    num("attack", "Attack", Unit::Seconds, 0.01),
-                    num("decay", "Decay", Unit::Seconds, 0.15),
-                    num("sustain", "Sustain", Unit::Fraction, 0.6),
-                    num("release", "Release", Unit::Seconds, 0.2),
+                    InputSpec { id: InputId::In, content: Pitch, accepts: EV, default: None, label: "Töne" },
+                    num(InputId::Wave, "Welle", Unit::None, 1.0),
+                    num(InputId::Cutoff, "Grenzfrequenz", Unit::Hz, 2000.0),
+                    num(InputId::Attack, "Attack", Unit::Seconds, 0.01),
+                    num(InputId::Decay, "Decay", Unit::Seconds, 0.15),
+                    num(InputId::Sustain, "Sustain", Unit::Fraction, 0.6),
+                    num(InputId::Release, "Release", Unit::Seconds, 0.2),
+                ],
+                output: Type { content: Amplitude, form: TimeForm::Continuous },
+            },
+            FuncId::Play => FuncSig {
+                label: "Schlagzeug",
+                inputs: vec![
+                    InputSpec { id: InputId::In, content: Sound, accepts: EV, default: None, label: "Klänge" },
+                    num(InputId::Level, "Pegel", Unit::Db, 0.0),
                 ],
                 output: Type { content: Amplitude, form: TimeForm::Continuous },
             },
             FuncId::Gain => FuncSig {
                 label: "Lautstärke",
                 inputs: vec![
-                    InputSpec { name: "in", content: Amplitude, accepts: CT, default: None, label: "Signal" },
-                    num("level", "Pegel", Unit::Db, 0.0),
+                    InputSpec { id: InputId::In, content: Amplitude, accepts: CT, default: None, label: "Signal" },
+                    num(InputId::Level, "Pegel", Unit::Db, 0.0),
                 ],
                 output: Type { content: Amplitude, form: TimeForm::Continuous },
             },
@@ -277,9 +455,9 @@ impl FuncId {
 }
 
 impl Expr {
-    pub fn input(&self, name: &str) -> Option<&Arc<Expr>> {
+    pub fn input(&self, id: InputId) -> Option<&Arc<Expr>> {
         match self {
-            Expr::Call { inputs, .. } => inputs.iter().find(|(n, _)| n == name).map(|(_, e)| e),
+            Expr::Call { inputs, .. } => inputs.iter().find(|(n, _)| *n == id).map(|(_, e)| e),
             _ => None,
         }
     }
@@ -296,14 +474,14 @@ impl Project {
         id
     }
 
-    fn call(&mut self, func: FuncId, input: Arc<Expr>, nums: &[(&str, f64)]) -> Arc<Expr> {
+    fn call(&mut self, func: FuncId, input: Arc<Expr>, nums: &[(InputId, f64)]) -> Arc<Expr> {
         let sig = func.sig();
-        let mut inputs = vec![(MAIN_INPUT.to_string(), input)];
+        let mut inputs = vec![(MAIN_INPUT, input)];
         for spec in sig.inputs.iter().skip(1) {
             let Content::Number(u) = spec.content else { continue };
-            let v = nums.iter().find(|(n, _)| *n == spec.name).map(|x| x.1).or(spec.default).unwrap_or(0.0);
+            let v = nums.iter().find(|(n, _)| *n == spec.id).map(|x| x.1).or(spec.default).unwrap_or(0.0);
             let id = self.fresh();
-            inputs.push((spec.name.to_string(), Arc::new(Expr::Source { id, source: Source::Number(v, u) })));
+            inputs.push((spec.id, Arc::new(Expr::Source { id, source: Source::Number(v, u) })));
         }
         let id = self.fresh();
         Arc::new(Expr::Call { id, func, inputs })
@@ -313,15 +491,15 @@ impl Project {
         Tile { id: self.fresh(), weight: 1, kind }
     }
 
-    pub fn degree_tile(&mut self, degree: i32) -> Tile {
-        self.new_tile(TileKind::Value { value: Value::Degree(degree), strength: 1.0 })
+    pub fn index_tile(&mut self, index: i32) -> Tile {
+        self.new_tile(TileKind::Value { value: Value::Index(index), strength: 1.0 })
     }
 
-    pub fn new_tiles_expr(&mut self, degrees: &[Option<i32>], length: Time) -> Arc<Expr> {
-        let kids = degrees
+    pub fn new_tiles_expr(&mut self, indices: &[Option<i32>], length: Time) -> Arc<Expr> {
+        let kids = indices
             .iter()
             .map(|d| match d {
-                Some(d) => self.degree_tile(*d),
+                Some(d) => self.index_tile(*d),
                 None => self.new_tile(TileKind::Rest),
             })
             .collect();
@@ -330,58 +508,134 @@ impl Project {
         Arc::new(Expr::Source { id, source: Source::Tiles(Tiles { root, length }) })
     }
 
-    /// Startprojekt: eine Spur, zwei Einträge à 4 Takte (Kacheln `1 3 5 3` und `6 5 3 _ 4 3 2 1`).
-    pub fn startup() -> Project {
-        let mut p = Project { bindings: vec![], tracks: vec![], next_id: 1, tempo: Id::new(0), key: Id::new(0) };
-        // Globale Bindings
-        let tempo_id = p.fresh();
-        let sid = p.fresh();
-        p.bindings.push(Arc::new(Binding {
-            id: tempo_id,
-            name: "tempo".into(),
-            expr: Arc::new(Expr::Source { id: sid, source: Source::Number(120.0, Unit::Bpm) }),
+    fn global(&mut self, name: &str, source: Source) -> Id<Binding> {
+        let id = self.fresh();
+        let sid = self.fresh();
+        self.bindings.push(Arc::new(Binding {
+            id,
+            name: name.into(),
+            expr: Arc::new(Expr::Source { id: sid, source }),
         }));
-        let key_id = p.fresh();
-        let sid = p.fresh();
-        p.bindings.push(Arc::new(Binding {
-            id: key_id,
-            name: "key".into(),
-            expr: Arc::new(Expr::Source { id: sid, source: Source::Key(Key { root: 0, scale: Scale::Major }) }),
-        }));
-        p.tempo = tempo_id;
-        p.key = key_id;
+        id
+    }
 
-        // Spur 1: Anordnung -> Tonart -> Synth -> Lautstärke
-        let tiles = p.new_tiles_expr(&[Some(1), Some(3), Some(5), Some(3)], Ratio::from_integer(1));
-        let entry =
-            Entry { id: p.fresh(), start: Time::from_integer(0), length: Time::from_integer(4), content: tiles };
-        // Zweiter Eintrag mit anderem Muster (acht Kacheln, eine Pause), damit Kachel- und Eintragsgrenzen sichtbar sind.
-        let tiles2 = p.new_tiles_expr(
-            &[Some(6), Some(5), Some(3), None, Some(4), Some(3), Some(2), Some(1)],
-            Ratio::from_integer(1),
-        );
-        let entry2 =
-            Entry { id: p.fresh(), start: Time::from_integer(4), length: Time::from_integer(4), content: tiles2 };
-        let aid = p.fresh();
-        let arr = Arc::new(Expr::Source {
-            id: aid,
-            source: Source::Arrangement(Arrangement { entries: vec![entry, entry2] }),
-        });
-        let rid = p.fresh();
-        let key_ref = Arc::new(Expr::Ref { id: rid, target: key_id });
-        let in_key = {
-            let c = p.call(FuncId::InKey, arr, &[("octave", 4.0)]);
-            let Expr::Call { id, func, mut inputs } = (*c).clone() else { unreachable!() };
-            // `key` ist eine Referenz auf das globale Binding.
-            inputs.retain(|(n, _)| n != "key");
-            inputs.insert(1, ("key".into(), key_ref));
-            Arc::new(Expr::Call { id, func, inputs })
+    /// Neue benannte Liste (globales Binding).
+    pub fn add_list(&mut self, name: &str, list: List) -> Id<Binding> {
+        self.global(name, Source::List(list))
+    }
+
+    /// `pick(in, from: <Ref auf Liste>)`.
+    pub fn pick_call(&mut self, input: Arc<Expr>, from: Id<Binding>) -> Arc<Expr> {
+        let c = self.call(FuncId::Pick, input, &[]);
+        let Expr::Call { id, func, mut inputs } = (*c).clone() else { unreachable!() };
+        let rid = self.fresh();
+        inputs.insert(1, (InputId::From, Arc::new(Expr::Ref { id: rid, target: from })));
+        Arc::new(Expr::Call { id, func, inputs })
+    }
+
+    fn arrangement(&mut self, entries: Vec<(Time, Arc<Expr>)>) -> Arc<Expr> {
+        let entries = entries
+            .into_iter()
+            .map(|(start, content)| Entry { id: self.fresh(), start, length: Time::from_integer(4), content })
+            .collect();
+        let id = self.fresh();
+        Arc::new(Expr::Source { id, source: Source::Arrangement(Arrangement { entries }) })
+    }
+
+    /// Neue Spur aus Vorlage; liefert den Namen der Spur.
+    pub fn add_track(&mut self, template: TrackTemplate) -> Id<Binding> {
+        let one = Ratio::from_integer(1);
+        let arr = match template {
+            TrackTemplate::Melody => {
+                let tiles = self.new_tiles_expr(&[Some(1), Some(3), Some(5), Some(3)], one);
+                let arr = self.arrangement(vec![(Time::from_integer(0), tiles)]);
+                let picked = self.pick_call(arr, self.key);
+                self.call(FuncId::Synth, picked, &[])
+            }
+            TrackTemplate::Drums => {
+                // Bassdrum, Hi-Hat, Snare, Hi-Hat (Nummern im Standardkit)
+                let tiles = self.new_tiles_expr(&[Some(1), Some(3), Some(2), Some(3)], one);
+                let arr = self.arrangement(vec![(Time::from_integer(0), tiles)]);
+                let picked = self.pick_call(arr, self.kit);
+                self.call(FuncId::Play, picked, &[])
+            }
         };
-        let synth = p.call(FuncId::Synth, in_key, &[]);
-        let gain = p.call(FuncId::Gain, synth, &[("level", -6.0)]);
+        let gain = self.call(FuncId::Gain, arr, &[(InputId::Level, -6.0)]);
+        let id = self.fresh();
+        let name = format!("Spur {}", self.tracks.len() + 1);
+        self.bindings.push(Arc::new(Binding { id, name, expr: gain }));
+        self.tracks.push(id);
+        id
+    }
+
+    /// Startprojekt: eine Melodiespur, zwei Einträge à 4 Takte (Kacheln `1 3 5 3` und `6 5 3 _ 4 3 2 1`).
+    pub fn startup() -> Project {
+        let mut p = Project {
+            bindings: vec![],
+            tracks: vec![],
+            next_id: 1,
+            tempo: Id::new(0),
+            key: Id::new(0),
+            kit: Id::new(0),
+        };
+        p.tempo = p.global("tempo", Source::Number(120.0, Unit::Bpm));
+        p.key = p.global("key", Source::List(List::Scale(Key { root: 0, scale: Scale::Major })));
+        p.kit = p.global("kit", Source::List(List::Kit(Kit::standard())));
+
+        let one = Ratio::from_integer(1);
+        let tiles = p.new_tiles_expr(&[Some(1), Some(3), Some(5), Some(3)], one);
+        // Zweiter Eintrag mit anderem Muster (acht Kacheln, eine Pause), damit Kachel- und Eintragsgrenzen sichtbar sind.
+        let tiles2 = p.new_tiles_expr(&[Some(6), Some(5), Some(3), None, Some(4), Some(3), Some(2), Some(1)], one);
+        let arr = p.arrangement(vec![(Time::from_integer(0), tiles), (Time::from_integer(4), tiles2)]);
+        let picked = p.pick_call(arr, p.key);
+        let synth = p.call(FuncId::Synth, picked, &[]);
+        let gain = p.call(FuncId::Gain, synth, &[(InputId::Level, -6.0)]);
         let bid = p.fresh();
         p.bindings.push(Arc::new(Binding { id: bid, name: "Spur 1".into(), expr: gain }));
         p.tracks.push(bid);
         p
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c_major() -> List {
+        List::Scale(Key { root: 0, scale: Scale::Major })
+    }
+
+    #[test]
+    fn scale_continues_by_octaves_in_both_directions() {
+        let s = c_major();
+        assert_eq!(s.get(1), Some(Value::Pitch(60.0)));
+        assert_eq!(s.get(3), Some(Value::Pitch(64.0)));
+        assert_eq!(s.get(8), Some(Value::Pitch(72.0)), "8 = Grundton eine Oktave höher");
+        assert_eq!(s.get(0), Some(Value::Pitch(59.0)), "0 = Septime darunter");
+        assert_eq!(s.get(-6), Some(Value::Pitch(48.0)), "-6 = Grundton eine Oktave darunter");
+        let minor = List::Scale(Key { root: 9, scale: Scale::Minor });
+        assert_eq!(minor.get(1), Some(Value::Pitch(69.0)));
+        assert_eq!(minor.get(3), Some(Value::Pitch(72.0)));
+    }
+
+    #[test]
+    fn kit_and_values_repeat() {
+        let kit = List::Kit(Kit::standard());
+        let Some(Value::Sound(a)) = kit.get(1) else { panic!() };
+        assert_eq!(a.kind, SoundKind::Kick);
+        assert_eq!(kit.get(8), kit.get(1));
+        assert_eq!(kit.get(0), kit.get(7));
+        let v = List::Values(vec![Value::Index(3), Value::Index(1), Value::Index(2)]);
+        assert_eq!(v.get(4), Some(Value::Index(3)));
+        assert_eq!(v.get(-1), Some(Value::Index(1)));
+        assert_eq!(List::Values(vec![]).get(1), None);
+    }
+
+    #[test]
+    fn list_element_kinds() {
+        assert_eq!(c_major().elem(), Some(Elem::Pitch));
+        assert_eq!(List::Kit(Kit::standard()).elem(), Some(Elem::Sound));
+        assert_eq!(List::Values(vec![Value::Index(1), Value::Number(2.0)]).elem(), None, "gemischt");
+        assert_eq!(List::Values(vec![]).elem(), None, "leer");
     }
 }

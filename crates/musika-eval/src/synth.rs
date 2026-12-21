@@ -3,7 +3,7 @@
 use crate::consts::number_input;
 use crate::plan::{AudioNode, BlockCtx};
 use crate::query::{query_bounded, Event};
-use musika_core::{CallNode, Expr, Id, Project, Value, Wave};
+use musika_core::{CallNode, Expr, Id, InputId, Project, Value, Wave};
 use std::any::Any;
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -23,12 +23,12 @@ pub struct SynthParams {
 
 pub fn params_from(p: &Project, call: &Expr) -> SynthParams {
     SynthParams {
-        wave: Wave::from_index(number_input(p, call, "wave")),
-        cutoff: number_input(p, call, "cutoff"),
-        attack: number_input(p, call, "attack").max(0.0),
-        decay: number_input(p, call, "decay").max(0.0),
-        sustain: number_input(p, call, "sustain").clamp(0.0, 1.0),
-        release: number_input(p, call, "release").max(0.0),
+        wave: Wave::from_index(number_input(p, call, InputId::Wave)),
+        cutoff: number_input(p, call, InputId::Cutoff),
+        attack: number_input(p, call, InputId::Attack).max(0.0),
+        decay: number_input(p, call, InputId::Decay).max(0.0),
+        sustain: number_input(p, call, InputId::Sustain).clamp(0.0, 1.0),
+        release: number_input(p, call, InputId::Release).max(0.0),
     }
 }
 

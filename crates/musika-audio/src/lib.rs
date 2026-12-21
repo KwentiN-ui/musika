@@ -358,7 +358,7 @@ mod tests {
         fn level_src(e: &Expr) -> Option<Id<SourceNode>> {
             match e {
                 Expr::Call { func: FuncId::Gain, inputs, .. } => {
-                    inputs.iter().find(|(n, _)| n == "level").and_then(|(_, x)| match &**x {
+                    inputs.iter().find(|(n, _)| *n == InputId::Level).and_then(|(_, x)| match &**x {
                         Expr::Source { id, .. } => Some(*id),
                         _ => None,
                     })
