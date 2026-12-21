@@ -168,3 +168,8 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 
 ## each vor sequence (Nachzug)
 - `[intro, s1: verse, ...] | each(f) | sequence` geht: Prüfer und Auswerter lesen die Abschnittsnamen aus der Listenquelle (`check::flow_source`). Ein Element, das nur auf eine Definition verweist, trägt deren Namen, sofern dieser Name als Feld vorkommt (`implicit_label`; Suche über den Namen in der Feldtabelle, kippbar). Stück 13 nutzt es.
+
+## Rechenzeit (Bauplan 4d, Messung)
+- Profil (callgrind, Stück 13, Release): 78 % der Zeit in `Pat::held_at` — jedes Halten eines Ereignismusters als Signal fragte je Abtastwert (44100/s) das Muster neu ab (bei `flow.feld` über alle Abschnitte). Darin dominierte Bruchrechnung (`Ratio`-Vergleiche, `reduce`).
+- Maßnahme: `held_at` merkt sich je Muster ein Fenster (Ereignis zu Beginn plus Ereignisse der nächsten 2 Takte). Ergebnis bit-identisch (Wellenvergleich), Stück 13 ganz: 205 s in 20 s (vorher 9,5 min), also etwa 10× Echtzeit auf einem Kern. Ziel „mindestens 2×“ damit erfüllt; Stimmenvorrat/Koeffizienten/blockweise Steuersignale sind vorerst nicht nötig, die Messung bleibt Maßstab (`musika render` mit Stück 13).
+- Fenster teilen sich alle Klone eines Musters (Rc); rückwärts springende Abfragen laden das Fenster neu (nur Zeit, kein Fehler).

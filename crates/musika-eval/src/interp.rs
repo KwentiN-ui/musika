@@ -1405,10 +1405,28 @@ fn flow_field(fl: &Rc<FlowV>, k: FieldKey) -> R {
             }
         })));
     }
+    // Abschnittsgrenzen und Feldwerte einmal vorbereiten; der zuletzt getroffene Abschnitt wird zuerst geprüft
+    // (aufeinanderfolgende Abtastwerte liegen fast immer im selben Abschnitt).
+    let secs: Vec<(Time, Time, Option<Value>)> = fl
+        .sections
+        .iter()
+        .map(|s| (s.start, s.start + s.len, s.fields.iter().find(|(x, _)| *x == k).map(|(_, v)| v.clone())))
+        .collect();
+    let last = std::cell::Cell::new(0usize);
     Ok(Value::Sig(SigV::new(move |t| {
-        let s = fl.sections.iter().find(|s| t >= s.start && t < s.start + s.len)?;
-        match &s.fields.iter().find(|(x, _)| *x == k)?.1 {
-            Value::Sig(g) => g.at(t - s.start),
+        let i = last.get();
+        let i = if i < secs.len() && t >= secs[i].0 && t < secs[i].1 {
+            i
+        } else {
+            let j = secs.partition_point(|s| s.1 <= t);
+            if j >= secs.len() || t < secs[j].0 {
+                return None;
+            }
+            last.set(j);
+            j
+        };
+        match secs[i].2.as_ref()? {
+            Value::Sig(g) => g.at(t - secs[i].0),
             v => Some(v.clone()),
         }
     })))
