@@ -22,6 +22,7 @@ musika-audio.workspace = true
 num-rational.workspace = true
 eframe = "0.38"
 egui = "0.38"
+rfd = "0.18"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }

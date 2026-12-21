@@ -21,10 +21,7 @@ fn main() -> eframe::Result {
             let _ = cc;
             let mut app = App::new(true);
             if let Some(p) = std::env::args().nth(1) {
-                if let Ok(s) = std::fs::read_to_string(&p) {
-                    app.load_source(&s);
-                    app.path = p;
-                }
+                app.open_file(std::path::Path::new(&p));
             }
             Ok(Box::new(Shell(app)))
         }),
