@@ -15,8 +15,31 @@ pub struct Ev {
     pub strength: f64,
 }
 
+/// Ansicht eines Ablaufs: Abschnitte hintereinander, darunter je Feld eine Spur.
+#[derive(Clone, Debug)]
+pub struct FlowView {
+    pub total: f64,
+    pub sections: Vec<SectionView>,
+    pub lanes: Vec<Lane>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SectionView {
+    pub name: String,
+    pub start: f64,
+    pub len: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Lane {
+    pub name: String,
+    /// (Beginn, Länge, Dichte 0..1) je Abschnitt, in dem das Feld vorkommt
+    pub spans: Vec<(f64, f64, f32)>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Probe {
+    Flow(FlowView),
     None,
     Text(String),
     Events(Vec<Ev>),
@@ -39,6 +62,8 @@ pub struct Analysis {
     pub infos: Vec<CellInfo>,
     pub has_output: bool,
     pub probe_bars: i64,
+    /// erster angezeigter Takt (0-basiert), Beginn des Schleifenfensters
+    pub probe_from: i64,
     pub has_errors: bool,
 }
 
@@ -52,15 +77,48 @@ fn number_of(v: &Value) -> f64 {
     }
 }
 
-fn probe_of(v: &Value, bars: i64) -> Probe {
+fn field_label(p: &musika_core::Project, k: musika_core::FieldKey) -> String {
+    match k {
+        musika_core::FieldKey::Builtin(b) => b.label().to_string(),
+        musika_core::FieldKey::User(id) => p.field(id).map_or_else(|| "?".into(), |f| f.name.clone()),
+    }
+}
+
+fn flow_view(p: &musika_core::Project, fl: &musika_eval::value::FlowV) -> FlowView {
+    let mut sections = vec![];
+    let mut lanes: Vec<Lane> = vec![];
+    for (i, s) in fl.sections.iter().enumerate() {
+        let (start, len) = (ratio_f(s.start), ratio_f(s.len));
+        let name = s.label.map_or_else(|| format!("#{}", i + 1), |l| field_label(p, l));
+        sections.push(SectionView { name, start, len });
+        for (k, v) in &s.fields {
+            let density = match v {
+                Value::Events(pat) => {
+                    let n = pat.query(musika_core::Span::new(Ratio::from_integer(0), s.len)).len() as f64;
+                    (0.3 + n / len.max(1.0) / 8.0).min(1.0) as f32
+                }
+                _ => 0.5,
+            };
+            let name = field_label(p, *k);
+            match lanes.iter_mut().find(|l| l.name == name) {
+                Some(l) => l.spans.push((start, len, density)),
+                None => lanes.push(Lane { name, spans: vec![(start, len, density)] }),
+            }
+        }
+    }
+    FlowView { total: ratio_f(fl.total()), sections, lanes }
+}
+
+fn probe_of(p: &musika_core::Project, v: &Value, bars: i64, from: i64) -> Probe {
     match v {
+        Value::Flow(fl) => Probe::Flow(flow_view(p, fl)),
         Value::Events(p) => {
-            let evs = p.query(musika_core::Span::new(Ratio::from_integer(0), Ratio::from_integer(bars)));
+            let evs = p.query(musika_core::Span::new(Ratio::from_integer(from), Ratio::from_integer(from + bars)));
             Probe::Events(
                 evs.iter()
                     .take(600)
                     .map(|e| Ev {
-                        start: ratio_f(e.start),
+                        start: ratio_f(e.start) - from as f64,
                         dur: ratio_f(e.dur),
                         y: number_of(&e.value),
                         label: e.value.to_string(),
@@ -74,7 +132,7 @@ fn probe_of(v: &Value, bars: i64) -> Probe {
             Probe::Curve(
                 (0..n)
                     .map(|i| {
-                        let t: Time = Ratio::new(i as i64 * bars * 1024 / n as i64, 1024);
+                        let t: Time = Ratio::new(from * 1024 + i as i64 * bars * 1024 / n as i64, 1024);
                         s.at(t).map_or(f64::NAN, |v| number_of(&v))
                     })
                     .collect(),
@@ -90,7 +148,7 @@ fn ratio_f(t: Time) -> f64 {
     *t.numer() as f64 / *t.denom() as f64
 }
 
-pub fn analyze(lib: &str, cells: &[String], probe_bars: i64) -> Analysis {
+pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) -> Analysis {
     let src = join_cells(cells);
     // Zeilenbeginn je Zelle (1-basiert) für Lesefehler
     let mut first_line = vec![];
@@ -157,7 +215,7 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64) -> Analysis {
                 match it.def_value(id) {
                     Ok(v) => {
                         infos[k].sound = matches!(v, Value::Track(_));
-                        infos[k].probe = probe_of(&v, probe_bars);
+                        infos[k].probe = probe_of(it.project(), &v, probe_bars, probe_from);
                     }
                     Err(m) => infos[k].messages.push(format!("Runtime: {m}")),
                 }
@@ -165,7 +223,7 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64) -> Analysis {
             _ => infos[k].ty = None,
         }
     }
-    Analysis { infos, has_output, probe_bars, has_errors }
+    Analysis { infos, has_output, probe_bars, probe_from, has_errors }
 }
 
 /// Schnelle Prüfung beim Tippen: nur Lesen und Typprüfung, ohne Auswerten. Meldungen je Zelle.

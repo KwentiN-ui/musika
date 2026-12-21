@@ -393,11 +393,33 @@ fn leaf_op(op: Op, a: &Ty, b: &Ty) -> Result<Ty, OpErr> {
     }
 }
 
+/// Typ eines eingebauten Feldes in einem Bündeltyp.
+fn bundle_field(fs: &[(FieldKey, Ty)], f: crate::builtins::BuiltinField) -> Option<&Ty> {
+    fs.iter().find(|(k, _)| *k == FieldKey::Builtin(f)).map(|(_, t)| t)
+}
+
+/// Musikzeit in Takten: `8 bar` oder eine bloße Zahl.
+fn is_bars(t: &Ty) -> bool {
+    matches!(dim_of(t), Some(Dim::BARS | Dim::NONE))
+}
+
+/// Skalenarten (Konstanten vom Typ `ScaleKind`); Meldungen lesen die Namen aus der Builtin-Tabelle.
+const SCALE_KINDS: &[BuiltinId] = &[
+    BuiltinId::Dur,
+    BuiltinId::Moll,
+    BuiltinId::PentatonikDur,
+    BuiltinId::PentatonikMoll,
+    BuiltinId::Dorisch,
+    BuiltinId::Mixolydisch,
+    BuiltinId::Phrygisch,
+    BuiltinId::Lydisch,
+];
+
 fn is_mixable(elem: &Ty) -> bool {
     match elem {
         Ty::Num(_) => true,
         // Formen sind mischbar (Wavetable), Klänge nicht
-        Ty::Func(f) => f.iter().all(|r| matches!(r, FuncRef::Builtin(_))),
+        Ty::Func(f) => f.iter().all(|r| matches!(r, FuncRef::Builtin(_) | FuncRef::Shape)),
         _ => false,
     }
 }
@@ -775,6 +797,12 @@ impl Cx<'_> {
                 let Expr::Lambda { params, body } = &def.body.expr else { return Err(Fail::Silent) };
                 self.user_call(call, params, body, args, &Env::default())
             }
+            FuncRef::Shape => Err(self.report(
+                call,
+                "A shape cannot be called; give it a frequency with `oscillator(freq, shape)`",
+                None,
+                vec![],
+            )),
             FuncRef::Closure(id) => {
                 let Some((node, cenv)) = self.closures.get(id).cloned() else { return Err(Fail::Silent) };
                 let Expr::Lambda { params, body } = &node.expr else { return Err(Fail::Silent) };
@@ -928,14 +956,7 @@ impl Cx<'_> {
                     Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: leaf, fields })),
                 })
             }
-            B::Dur
-            | B::Moll
-            | B::PentatonikDur
-            | B::PentatonikMoll
-            | B::Dorisch
-            | B::Mixolydisch
-            | B::Phrygisch
-            | B::Lydisch => Ok(Ty::ScaleKind),
+            b if SCALE_KINDS.contains(&b) => Ok(Ty::ScaleKind),
             B::Pi => Ok(Ty::NUM),
             B::Skala => {
                 let g = self.need(call, b, tys, P::Grundton)?;
@@ -945,7 +966,14 @@ impl Cx<'_> {
                     return Err(self.report(
                         &a.node,
                         format!("`scale` expects a scale kind for `kind`, found: {}", a.ty.name()),
-                        Some("Available: `major`, `minor`, `pentatonic_major`, `pentatonic_minor`, `dorian`, `mixolydian`, `phrygian`, `lydian`".into()),
+                        Some(format!(
+                            "Available: {}",
+                            SCALE_KINDS
+                                .iter()
+                                .map(|k| format!("`{}`", builtins::info(*k).name))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )),
                         vec![],
                     ));
                 }
@@ -1265,14 +1293,14 @@ impl Cx<'_> {
                 }
                 let r = self.need(call, b, tys, P::Durch)?;
                 let rev = self.events_of(b, r)?.clone();
-                self.join_events(&r.node, ev, rev, "replace")
+                self.join_events(&r.node, ev, rev, name)
             }
             B::Überlagern => {
                 let a = self.need(call, b, tys, P::In)?;
                 let ev = self.events_of(b, a)?.clone();
                 let o = self.need(call, b, tys, P::B)?;
                 let oev = self.events_of(b, o)?.clone();
-                self.join_events(&o.node, ev, oev, "overlay")
+                self.join_events(&o.node, ev, oev, name)
             }
             B::Bei => {
                 let t = self.need(call, b, tys, P::Zeit)?;
@@ -1386,17 +1414,25 @@ impl Cx<'_> {
             B::Kurve => {
                 let l = self.need(call, b, tys, P::Punkte)?;
                 use crate::builtins::BuiltinField as F;
-                let ok = matches!(&l.ty, Ty::List(e) if matches!(&**e, Ty::Bundle(fs)
-                    if fs.iter().any(|(k, t)| *k == FieldKey::Builtin(F::Wert) && matches!(t, Ty::Int | Ty::Num(Dim::NONE)))));
-                if !ok {
+                let point = match &l.ty {
+                    Ty::List(e) => match &**e {
+                        Ty::Bundle(fs) => match (bundle_field(fs, F::Beginn), bundle_field(fs, F::Wert)) {
+                            (Some(t), Some(v)) if is_bars(t) && dim_of(v).is_some() => Some(v.clone()),
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(v) = point else {
                     return Err(self.report(
                         &l.node,
-                        format!("`curve` expects a list of `at(time, number)`, found: {}", l.ty.name()),
-                        Some("Write the points as `curve([at(0 bar, 0), at(8 bar, 1)])`.".into()),
+                        format!("`{name}` expects a list of `at(time, number)`, found: {}", l.ty.name()),
+                        Some(format!("Write the points as `{name}([at(0 bar, 0), at(8 bar, 1)])`.")),
                         vec![],
                     ));
-                }
-                Ok(Ty::sig(Ty::NUM))
+                };
+                Ok(Ty::sig(if matches!(v, Ty::Int) { Ty::NUM } else { v }))
             }
             B::Zwischen => {
                 let a = self.need(call, b, tys, P::In)?;
@@ -1414,15 +1450,17 @@ impl Cx<'_> {
                     let Ty::Bundle(fs) = &t.ty else {
                         return Err(self.report(
                             &t.node,
-                            format!("`notes` expects bundles `{{ start, duration, value }}`, found: {}", t.ty.name()),
+                            format!("`{name}` expects bundles `{{ start, duration, value }}`, found: {}", t.ty.name()),
                             None,
                             vec![],
                         ));
                     };
-                    let get = |f: F| fs.iter().find(|(k, _)| *k == FieldKey::Builtin(f)).map(|(_, t)| t.clone());
-                    let (Some(Ty::Num(Dim::BARS)), Some(Ty::Num(Dim::BARS)), Some(v)) =
-                        (get(F::Beginn), get(F::Dauer), get(F::Wert))
-                    else {
+                    let (Some(v), true) = (
+                        bundle_field(fs, F::Wert),
+                        bundle_field(fs, F::Beginn)
+                            .zip(bundle_field(fs, F::Dauer))
+                            .is_some_and(|(a, b)| is_bars(a) && is_bars(b)),
+                    ) else {
                         return Err(self.report(
                             &t.node,
                             "A note needs `start` and `duration` (musical times) and a `value`",
@@ -1431,9 +1469,9 @@ impl Cx<'_> {
                         ));
                     };
                     acc = Some(match acc {
-                        None => v,
-                        Some(a) => unify(&a, &v).ok_or_else(|| {
-                            self.report(&t.node, format!("`notes` mixes {} and {}", a.name(), v.name()), None, vec![])
+                        None => v.clone(),
+                        Some(a) => unify(&a, v).ok_or_else(|| {
+                            self.report(&t.node, format!("`{name}` mixes {} and {}", a.name(), v.name()), None, vec![])
                         })?,
                     });
                 }
@@ -1443,6 +1481,12 @@ impl Cx<'_> {
                 for p in [P::K, P::N] {
                     let t = self.need(call, b, tys, p)?;
                     self.expect(name, t, p, Expect::NumNone)?;
+                }
+                // `n` gilt von 1 bis 64, `k` von 0 bis `n` (die Auswertung begrenzt still)
+                if let Some(Expr::Lit(Lit::Num(n, _))) = Self::get(tys, P::N).map(|t| &t.node.expr) {
+                    if *n > 64.0 {
+                        return Err(self.report(call, format!("`{name}` supports at most 64 steps"), None, vec![]));
+                    }
                 }
                 Ok(Ty::events(Ty::Int))
             }
@@ -1462,7 +1506,7 @@ impl Cx<'_> {
                 if let Some(s) = Self::get(tys, P::Saat) {
                     self.expect(name, s, P::Saat, Expect::NumNone)?;
                 }
-                self.join_events(&y.node, ex, ey, "crossfade")
+                self.join_events(&y.node, ex, ey, name)
             }
             B::Nur | B::Ohne => {
                 let a = self.need(call, b, tys, P::In)?;
@@ -1516,7 +1560,7 @@ impl Cx<'_> {
                 }
                 // `square(0.3)` ohne Frequenz ist eine Schwingungsform (Funktion), kein Signal
                 if b == B::Rechteck && Self::get(tys, P::Frequenz).is_none() {
-                    return Ok(Ty::func(FuncRef::Builtin(B::Rechteck)));
+                    return Ok(Ty::func(FuncRef::Shape));
                 }
                 // Glätten ändert die Größe nicht: eine geglättete Frequenz bleibt eine Frequenz
                 let base = match (b, Self::get(tys, P::In).and_then(|a| dim_of(leaf_of(&a.ty)))) {

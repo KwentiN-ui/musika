@@ -14,6 +14,8 @@ pub struct Job {
     /// Definition, die gehört werden soll; sonst `ausgang`
     pub def: Option<String>,
     pub bars: i64,
+    /// erster Takt der Schleife (0-basiert, Songzeit)
+    pub from: i64,
 }
 
 pub struct Done {
@@ -35,7 +37,7 @@ pub fn render_job(job: &Job) -> Result<(Samples, f64), String> {
             .iter()
             .find(|d| &d.name == n && !d.library)
             .map(|d| d.id)
-            .ok_or(format!("Keine Definition `{n}`"))?,
+            .ok_or(format!("No definition `{n}`"))?,
         None => parsed.project.output.ok_or("The piece has no `output`")?,
     };
     if checked.silent.contains(&target) {
@@ -51,7 +53,7 @@ pub fn render_job(job: &Job) -> Result<(Samples, f64), String> {
     let secs = job.bars as f64 * bar;
     let tail = 2.0 * bar;
     // Nur Ereignisse der Schleife spielen; ihr Ausklang (`tail`) wird auf den Anfang gefaltet.
-    let buf = it.render_def_limited(target, secs + tail, secs)?;
+    let buf = it.render_def_limited(target, secs + tail, secs, job.from as f64)?;
     let n = (secs * SR) as usize;
     let mut out: Vec<[f32; 2]> = buf.iter().take(n).map(|s| [s[0] as f32, s[1] as f32]).collect();
     // Ausklang auf den Anfang falten, damit die Schleife nahtlos klingt
@@ -91,10 +93,10 @@ impl Worker {
         Worker { tx, rx, next: 1 }
     }
 
-    pub fn submit(&mut self, lib: &str, src: &str, def: Option<String>, bars: i64) -> u64 {
+    pub fn submit(&mut self, lib: &str, src: &str, def: Option<String>, bars: i64, from: i64) -> u64 {
         let id = self.next;
         self.next += 1;
-        let _ = self.tx.send(Job { id, lib: lib.into(), src: src.into(), def, bars });
+        let _ = self.tx.send(Job { id, lib: lib.into(), src: src.into(), def, bars, from });
         id
     }
 

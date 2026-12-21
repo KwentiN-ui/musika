@@ -148,3 +148,33 @@ fn more_scales() {
     let hz: Vec<i64> = l.items.iter().map(|v| v.as_f64().unwrap().round() as i64).collect();
     assert_eq!(hz, [147, 165, 175, 196, 220, 247, 262]);
 }
+
+#[test]
+fn curve_keeps_its_unit() {
+    let src = "c = curve([at(0 bar, 100 Hz), at(2 bar, 200 Hz)])";
+    assert_eq!(at(src, "c", Ratio::from_integer(1)).as_deref(), Some("150 Hz"));
+}
+
+#[test]
+fn shapes_and_plain_notes_are_checked() {
+    let lib =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bibliothek/standard.mus"))
+            .unwrap();
+    for (src, what) in [
+        ("x = [1, 2] | each(square(0.3))", "shape"),
+        ("n = notes({ start: 100 Hz, duration: 1 bar, value: 5 })", "a frequency as a time"),
+    ] {
+        let p = parse_with_library(&lib, src);
+        let bad = !p.errors.is_empty() || {
+            let c = musika_core::check::check(&p.project);
+            c.diagnostics.iter().any(|d| d.class == musika_core::check::Class::Fehler)
+        };
+        assert!(bad, "{what} should be rejected");
+    }
+}
+
+#[test]
+fn drop_sometimes_and_echo_accept_signals() {
+    let src = "p = curve([at(0 bar, 0), at(2 bar, 1)])\nd = \"1*8\" | drop_sometimes(p)";
+    assert!(events(src, "d", 0, 1).len() >= 6, "p is about 0 in bar 0");
+}

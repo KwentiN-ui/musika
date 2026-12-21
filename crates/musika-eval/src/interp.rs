@@ -219,13 +219,19 @@ impl Interp {
         n: usize,
         limit: f64,
         bar_s: f64,
+        from: f64,
     ) -> Result<Buf, String> {
         use BuiltinField as F;
         let mut mix: Buf = vec![[0.0; 2]; n];
         let total_bars = limit.min(n as f64 / SR) / bar_s;
-        let evs = events.query(Span::new(Ratio::from_integer(0), Ratio::from_integer(total_bars.ceil() as i64 + 1)));
+        let from_i = from.floor() as i64;
+        let evs = events
+            .query(Span::new(Ratio::from_integer(from_i), Ratio::from_integer(from_i + total_bars.ceil() as i64 + 1)));
         for e in evs {
-            let start_s = e.start.to_f() * bar_s;
+            let start_s = (e.start.to_f() - from) * bar_s;
+            if start_s < 0.0 {
+                continue;
+            }
             let start_i = (start_s * SR) as usize;
             if start_i >= n || start_s >= limit {
                 continue;
@@ -287,16 +293,22 @@ impl Interp {
 
     /// Eine beliebige Definition als Ausgang rendern (Spur oder Liste von Spuren).
     pub fn render_def(self: &Rc<Self>, id: Id<musika_core::Def>, secs: f64) -> Result<Buf, String> {
-        self.render_def_limited(id, secs, secs)
+        self.render_def_limited(id, secs, secs, 0.0)
     }
 
     /// Wie `render_def`, aber Ereignisse ab `limit` Sekunden beginnen nicht mehr (Ausklang läuft bis `secs`).
-    pub fn render_def_limited(self: &Rc<Self>, id: Id<musika_core::Def>, secs: f64, limit: f64) -> Result<Buf, String> {
+    pub fn render_def_limited(
+        self: &Rc<Self>,
+        id: Id<musika_core::Def>,
+        secs: f64,
+        limit: f64,
+        from: f64,
+    ) -> Result<Buf, String> {
         let bar = self.bar_secs()?;
         let n = (secs * SR) as usize;
         let one = |v: &Value| -> R<Buf> {
             match v {
-                Value::Track(t) => t.render(secs, limit, bar),
+                Value::Track(t) => t.render(secs, limit, bar, from),
                 v => Err(format!("`output` holds {}, a track was expected", v.kind())),
             }
         };
@@ -822,12 +834,16 @@ impl Interp {
             B::Kurve => {
                 let Value::List(l) = self.need(&args, P::Punkte)? else { return Err("curve needs a list".into()) };
                 let mut pts: Vec<(Time, f64)> = vec![];
+                let mut dim = None;
                 for item in &l.items {
                     let Value::Bundle(b) = item else { return Err("curve needs `at(time, number)` points".into()) };
                     let get = |k| b.iter().find(|(x, _)| *x == FieldKey::Builtin(k)).map(|(_, v)| v.clone());
                     let (Some(Value::Takt(t)), Some(v)) = (get(BuiltinField::Beginn), get(BuiltinField::Wert)) else {
                         return Err("curve needs `at(time, number)` points".into());
                     };
+                    if let Value::Num(_, d) = &v {
+                        dim = Some(*d);
+                    }
                     pts.push((t, v.as_f64().ok_or("curve values must be numbers")?));
                 }
                 if pts.is_empty() {
@@ -844,7 +860,10 @@ impl Interp {
                         let ((t0, v0), (t1, v1)) = (pts[i - 1], pts[i]);
                         v0 + (v1 - v0) * ((t - t0).to_f() / (t1 - t0).to_f())
                     };
-                    Some(plain(v))
+                    Some(match dim {
+                        Some(d) => Value::Num(v, d),
+                        None => plain(v),
+                    })
                 })))
             }
             B::Zwischen => {
@@ -902,7 +921,8 @@ impl Interp {
                 if d <= Ratio::from_integer(0) {
                     return Err("step: duration must be greater than zero".into());
                 }
-                // die Elemente eines Durchlaufs liegen im festen Abstand `d`; der Durchlauf ist so lang wie die Zahl der Elemente
+                // Bewusst eine Momentaufnahme von Takt 0: die Länge eines Durchlaufs hängt von der Zahl der
+                // Elemente ab, ein Muster mit wechselnder Elementzahl hätte keinen festen Takt (siehe befunde.md 4c).
                 let one_cycle = p.query(Span::new(Ratio::from_integer(0), one()));
                 let count = one_cycle.len() as i64;
                 if count == 0 {
@@ -930,7 +950,7 @@ impl Interp {
                 let am = self.need(&args, P::Anteil)?;
                 let seed = self.arg(&args, P::Saat)?.and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
                 // jedes Ereignis gehört mit der Wahrscheinlichkeit des Anteils zu `b`, sonst zu `a`
-                let (am2,) = (am.clone(),);
+                let am2 = am.clone();
                 let xa = x.map_events(move |e| {
                     let q = sample(&am, e.start)?.as_f64()?;
                     (hash01(seed, e.start, 11) >= q).then_some(e)

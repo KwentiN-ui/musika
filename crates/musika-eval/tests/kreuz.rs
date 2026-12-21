@@ -35,7 +35,7 @@ fn checked_type_matches_evaluated_kind() {
                 Value::Events(_) => ty.starts_with("events"),
                 Value::Sig(_) => ty.starts_with("signal"),
                 Value::List(_) => ty.starts_with("list"),
-                Value::Func(_) => ty == "function",
+                Value::Func(_) | Value::Form(_) => ty == "function",
                 // Klang (Spuren und Signale mit Ton) wird als Signal oder Liste von Signalen geprüft
                 Value::Track(_) | Value::Audio(_) => ty.starts_with("signal") || ty.starts_with("list"),
                 _ => !ty.starts_with("events") && !ty.starts_with("signal") && !ty.starts_with("list"),
