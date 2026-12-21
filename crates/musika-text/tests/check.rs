@@ -152,3 +152,50 @@ fn rename_does_not_change_checking() {
     assert_eq!(c1.def_types[&id], c2.def_types[&id]);
     assert_eq!(c1.def_types.len(), c2.def_types.len());
 }
+
+#[test]
+fn bundles_are_strict_outside_flows() {
+    // Felder, die nicht in beiden Zweigen stehen, sind nicht sicher da
+    let r = report("x = if(true, { a: 1 }, { b: 2 })\ny = x.a");
+    assert!(r.contains("Field `a` is missing"), "{r}");
+    assert_eq!(ty("x = if(true, { a: 1, c: 2 }, { a: 2 })\ny = x.a", "y"), "integer");
+}
+
+#[test]
+fn flow_checks_its_sections() {
+    let r = report("a = { length: 1 bar, m: 1 }\nflow = sequence([m: a])");
+    assert!(r.contains("already taken"), "{r}");
+    let r = report("a = { length: 1 bar }\nflow = sequence([s: a, s: a])");
+    assert!(r.contains("already taken"), "{r}");
+    let r = report("a = { x: 1 }\nflow = sequence([a])");
+    assert!(r.contains("needs a `length`"), "{r}");
+    let r = report("a = { length: 2 s }\nflow = sequence([a])");
+    assert!(r.contains("musical time"), "{r}");
+    let r = report("a = { length: 1 bar, x: \"1 2\" }\nb = { length: 1 bar, x: 3 }\nflow = sequence([a, b])");
+    assert!(r.contains("in one section and"), "{r}");
+    let r = report("a = { length: 1 bar, v: sine }\nflow = sequence([a])");
+    assert!(r.contains("cannot carry"), "{r}");
+    let r = report("a = { length: 1 bar }\nl = [a]\nflow = sequence(l)");
+    assert!(r.contains("written out as a list"), "{r}");
+    // gute Fälle: Felder dürfen fehlen
+    let src = "a = { length: 1 bar, x: 1 }\nb = { length: 1 bar, y: \"1 2\" }\nflow = sequence([s1: a, b])\nq = flow.y\nr = flow.x\nw = flow.s1.start";
+    assert_eq!(ty(src, "q"), "events (integer)");
+    assert_eq!(ty(src, "r"), "signal (integer)");
+}
+
+#[test]
+fn pick_from_a_changing_list_is_a_signal() {
+    let src = "k = scale(a3, minor)\na = { length: 2 bar, key: k }\nflow = sequence([a])\nx = pick(1, of: flow.key)\nz = flow.key | fallback(scale(d3, minor))";
+    assert_eq!(ty(src, "x"), "signal (frequency)");
+    assert_eq!(ty(src, "z"), "signal (list of frequencies)");
+}
+
+#[test]
+fn bundle_functions_check_their_arguments() {
+    let p = musika_text::parse_project("a = { x: 1 }\nb = a | only(3)");
+    assert!(p.errors[0].message.contains("field name"), "{:?}", p.errors);
+    let r = report("a = { x: 1 }\nb = a | only(y)");
+    assert!(r.contains("no field `y`"), "{r}");
+    let r = report("a = { length: 1 bar }\nb = a | change(length: 2 s)");
+    assert!(r.contains("`length` is a musical time"), "{r}");
+}

@@ -110,7 +110,7 @@ pub fn arith(op: Op, a: &Value, b: &Value) -> R {
             match op {
                 Eq | Ne | Lt | Gt | Le | Ge => {
                     if dx != dy {
-                        return Err(format!("Vergleich von {} und {}", dx.name(), dy.name()));
+                        return Err(format!("Comparison of {} and {}", dx.name(), dy.name()));
                     }
                     Ok(Value::Bool(match op {
                         Eq => x == y,

@@ -91,3 +91,10 @@ fn song_with_sections_changes_key_and_chords() {
     let (before, after) = (k(3).unwrap(), k(41).unwrap());
     assert_ne!(before, after, "key changes in the ending: {before} / {after}");
 }
+
+#[test]
+fn pick_follows_a_list_that_changes_with_the_song() {
+    let src = "a = { length: 2 bar, k: [10, 20] }\nb = { length: 2 bar, k: [30, 40] }\nflow = sequence([a, b])\nx = pick(2, of: flow.k)";
+    assert_eq!(at(src, "x", Ratio::new(1, 2)).as_deref(), Some("20"));
+    assert_eq!(at(src, "x", Ratio::new(5, 2)).as_deref(), Some("40"));
+}

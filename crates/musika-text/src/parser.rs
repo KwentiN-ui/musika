@@ -223,7 +223,7 @@ impl Parser {
                 self.skip_newlines();
                 if self.cur().col >= col && *self.peek() != Tok::Eof && self.cur().col > outer_col {
                     return self
-                        .err("Nach dem Ergebnis steht noch etwas im Block")
+                        .err("Something follows the result in the block")
                         .map_err(|e: ParseError| e.hint("the last line is the result"));
                 }
                 // Der Newline wurde verbraucht; der Aufrufer erwartet ihn, also zurückstellen.
