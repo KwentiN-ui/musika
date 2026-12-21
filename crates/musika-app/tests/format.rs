@@ -11,7 +11,7 @@ fn format_all(lib: &str, src: &str) -> (Vec<String>, usize) {
     let mut cells = split_cells(src);
     let mut done = 0;
     for k in 0..cells.len() {
-        let first = 1 + cells.iter().take(k).map(|c| c.trim_end().split('\n').count() + 1).sum::<usize>();
+        let first = musika_app::doc::first_line(&cells, k);
         if let Ok(new) = format_cell(lib, &join_cells(&cells), first, &cells[k]) {
             cells[k] = new;
             done += 1;
@@ -32,6 +32,7 @@ fn pieces_format_stably_and_keep_comments() {
         }
         let (once, done) = format_all(&lib, &src);
         assert!(done > 0, "{name}: nothing formatted");
+        let _ = name.len();
         let text = join_cells(&once);
         let (twice, _) = format_all(&lib, &text);
         assert_eq!(text, join_cells(&twice), "{name}: formatting is not stable");
@@ -55,4 +56,12 @@ fn long_chain_breaks_before_each_bar_and_blocks_keep_inner_comments() {
     let (cells, _) = format_all("", src);
     assert!(cells[0].contains("\n    | every(2"), "{}", cells[0]);
     assert_eq!(cells[1], "f(x) =\n    # first\n    y = x  # why\n    y");
+}
+
+#[test]
+fn comment_inside_a_multi_line_statement_blocks_formatting() {
+    let src = "a = f([\n    1,   # one\n    2,\n])\n\nf(x) = x\n";
+    let cells = split_cells(src);
+    let r = format_cell("", &join_cells(&cells), 1, &cells[0]);
+    assert!(r.is_err(), "{r:?}");
 }

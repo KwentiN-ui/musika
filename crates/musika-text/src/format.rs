@@ -63,7 +63,8 @@ struct Notes {
     trailing: Option<String>,
 }
 
-fn collect_notes(lines: &[&str], stmts: &[Stmt]) -> (Vec<Notes>, Vec<String>) {
+/// `Err`, wenn ein Kommentar in einer Folgezeile einer Anweisung steht: sein Bezug zum Element ginge verloren.
+fn collect_notes(lines: &[&str], stmts: &[Stmt]) -> Result<(Vec<Notes>, Vec<String>), String> {
     let mut notes = vec![Notes::default(); stmts.len()];
     let mut pending: Vec<String> = vec![];
     let mut cur = 0usize;
@@ -76,19 +77,17 @@ fn collect_notes(lines: &[&str], stmts: &[Stmt]) -> (Vec<Notes>, Vec<String>) {
             continue;
         }
         let k = stmts.iter().position(|s| s.first <= i && i <= s.last).unwrap_or(cur);
-        // Kommentarzeilen vor einer Anweisung gehören zu ihr; mitten in einer Anweisung wandern sie nach oben.
+        // Kommentare mitten in einer Anweisung (Folgezeilen) gehören zu einem Element: nicht formatieren.
+        if stmts[k].first != i && (comment.is_some() || !pending.is_empty()) {
+            return Err("comment inside a multi-line statement, formatting would lose its place".into());
+        }
         notes[k].above.append(&mut pending);
         if let Some(c) = comment {
-            // Am Zeilenende bleibt nur der Kommentar der ersten Zeile; andere wandern über die Anweisung.
-            if stmts[k].first == i {
-                notes[k].trailing = Some(c.to_string());
-            } else {
-                notes[k].above.push(c.to_string());
-            }
+            notes[k].trailing = Some(c.to_string());
         }
         cur = k;
     }
-    (notes, pending)
+    Ok((notes, pending))
 }
 
 fn indent_of(l: &str) -> String {
@@ -96,10 +95,14 @@ fn indent_of(l: &str) -> String {
 }
 
 /// Beginn einer Definition: Spalte 1, kein Kommentar, keine Fortsetzung.
-fn starts_def(line: &str) -> bool {
+pub fn starts_def(line: &str) -> bool {
     line.chars().next().is_some_and(|c| !c.is_whitespace() && !matches!(c, '#' | '|' | ')' | ']' | '}'))
 }
 
+/// Kommentare bleiben bei ihrer Anweisung: Zeilen darüber bleiben darüber, ein Kommentar am Ende der ersten Zeile
+/// bleibt dort. Steht ein Kommentar in einer Folgezeile einer mehrzeiligen Anweisung (etwa hinter einem
+/// Listenelement), wird nicht formatiert, damit seine Stelle nicht verloren geht.
+///
 /// Formatiert die Zelle `cell` (eine Definition mit Kommentaren). `src` ist der ganze Quelltext, in dem die Zelle
 /// ab Zeile `first_line` (1-basiert) steht. Gibt den neuen Zelltext zurück, oder den Grund, warum nicht formatiert wird.
 pub fn format_cell(lib: &str, src: &str, first_line: usize, cell: &str) -> Result<String, String> {
@@ -128,7 +131,7 @@ pub fn format_cell(lib: &str, src: &str, first_line: usize, cell: &str) -> Resul
     if src_stmts.len() != out_stmts.len() {
         return Err("statements changed while printing".into());
     }
-    let (notes, tail) = collect_notes(&body_lines, &src_stmts);
+    let (notes, tail) = collect_notes(&body_lines, &src_stmts)?;
     // Zusammensetzen: Kopf (Kommentare vor der Definition), dann jede Anweisung mit ihren Kommentaren.
     let mut res: Vec<String> = lines[..def_at].iter().map(|l| l.trim_end().to_string()).collect();
     for (k, st) in out_stmts.iter().enumerate() {
@@ -158,7 +161,8 @@ pub fn format_cell(lib: &str, src: &str, first_line: usize, cell: &str) -> Resul
         v.join("\n")
     };
     let again = parse_with_library(lib, &new_src);
-    if again.errors.len() > parsed.errors.len() {
+    let new_end = a + new.lines().count();
+    if again.errors.iter().any(|e| e.file == 0 && e.line >= a && e.line < new_end) {
         return Err("formatted text would not read back".into());
     }
     let ok = again

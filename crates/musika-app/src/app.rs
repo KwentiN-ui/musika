@@ -124,7 +124,7 @@ impl App {
         if self.cells.get(k) != self.committed.get(k) {
             let mut cells = self.committed.clone();
             cells[k] = self.cells[k].clone();
-            let first = 1 + cells.iter().take(k).map(|c| c.trim_end().split('\n').count() + 1).sum::<usize>();
+            let first = crate::doc::first_line(&cells, k);
             if let Ok(new) = musika_text::format::format_cell(&self.lib, &join_cells(&cells), first, &cells[k]) {
                 if new != self.cells[k] {
                     self.cells[k] = new;
@@ -155,7 +155,7 @@ impl App {
 
     /// Zeile des Zellenanfangs im zusammengesetzten Quelltext (1-basiert).
     fn cell_first_line(&self, k: usize) -> usize {
-        1 + self.committed.iter().take(k).map(|c| c.trim_end().split('\n').count() + 1).sum::<usize>()
+        crate::doc::first_line(&self.committed, k)
     }
 
     /// F2: Umbenennen für den Namen am Cursor (Zeichenindex in der Zelle) vorbereiten.

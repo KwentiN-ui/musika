@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 pub fn print_project(p: &Project) -> String {
     let mut pr = Printer::new(p);
-    pr.wide = true;
+    pr.wrap = true;
     let mut out = String::new();
     for d in p.defs.iter().filter(|d| !d.library) {
         let s = pr.def(d);
@@ -27,7 +27,7 @@ pub fn print_project(p: &Project) -> String {
 
 pub fn print_def(p: &Project, d: &Def) -> String {
     let mut pr = Printer::new(p);
-    pr.wide = true;
+    pr.wrap = true;
     pr.def(d)
 }
 
@@ -46,8 +46,8 @@ pub fn print_def_marked(p: &Project, d: &Def, mark: Id<Node>) -> String {
 struct Printer<'a> {
     p: &'a Project,
     mark: Option<Id<Node>>,
-    /// Zeilen brechen (Formatierung); sonst jede Definition in einer Zeile je Anweisung.
-    wide: bool,
+    /// Lange Anweisungen umbrechen (Formatierung); sonst eine Zeile je Anweisung.
+    wrap: bool,
     names: HashMap<Id<Local>, String>,
     lambdas: HashMap<Id<Local>, Vec<Id<Local>>>,
 }
@@ -91,7 +91,7 @@ fn num_text(v: f64, u: Unit) -> String {
 
 impl<'a> Printer<'a> {
     fn new(p: &'a Project) -> Self {
-        let mut me = Printer { p, mark: None, wide: false, names: HashMap::new(), lambdas: HashMap::new() };
+        let mut me = Printer { p, mark: None, wrap: false, names: HashMap::new(), lambdas: HashMap::new() };
         for d in &p.defs {
             me.collect(&d.body);
         }
@@ -422,7 +422,7 @@ impl<'a> Printer<'a> {
     /// Ausdruck mit Zeilenumbruch, wenn er ab Spalte `col` nicht in die Zeile passt. `ind`: Einzug der Anweisung.
     fn lay(&self, n: &Node, ctx: i8, ind: usize, col: usize) -> String {
         let flat = self.expr(n, ctx);
-        if !self.wide || col + flat.chars().count() <= WIDTH {
+        if !self.wrap || col + flat.chars().count() <= WIDTH {
             return flat;
         }
         let broken = match &n.expr {
