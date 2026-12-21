@@ -1,16 +1,16 @@
 # Stück 3: Generatives Ambient mit Phasenverschiebung
 # Abgeschrieben aus docs/stuecke.md.
-#! stufe1: würfel tupfer
+#! stage1: dice dabs
 
-tonart = skala(d3, pentatonik_moll)
+key = scale(d3, minor_pentatonic)
 
-würfel  = zufall(saat: 7) * 9 + 1 | runden          # Signal, jederzeit auswertbar
-tupfer  = "1*8" | manchmal_weg(0.6, saat: 3) | mit(wert: würfel)
+dice  = random(seed: 7) * 9 + 1 | round          # Signal, jederzeit auswertbar
+dabs  = "1*8" | drop_sometimes(0.6, seed: 3) | with(value: dice)
 
-glas(e) = sinus(e.wert) * sinus(e.wert * 2.01) | mal(abfall(3 s)) | mal(e.stärke)
+glass(e) = sine(e.value) * sine(e.value * 2.01) | times(decay(3 s)) | times(e.strength)
 
-links  = tupfer | wählen(tonart) | spielen(glas)
-rechts = tupfer | schnell(1.01) | wählen(tonart) | spielen(glas)     # driftet langsam weg
+left  = dabs | pick(key) | play(glass)
+right = dabs | fast(1.01) | pick(key) | play(glass)     # driftet langsam weg
 
-fläche = [links, rechts] | tiefpass(600 Hz + 2 okt * sinus(0.03 Hz)) | hall(größe: 0.9)
-ausgang = fläche | begrenzen
+pad = [left, right] | lowpass(600 Hz + 2 oct * sine(0.03 Hz)) | reverb(size: 0.9)
+output = pad | limit

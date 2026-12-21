@@ -122,7 +122,7 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>) {
         if d.name == "tempo" && r.project.tempo.is_none() {
             r.project.tempo = Some(id);
         }
-        if d.name == "ausgang" && r.project.output.is_none() {
+        if d.name == "output" && r.project.output.is_none() {
             r.project.output = Some(id);
         }
         r.project.defs.push(Arc::new(Def {

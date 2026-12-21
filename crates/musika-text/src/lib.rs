@@ -61,7 +61,7 @@ impl Parsed {
     pub fn check_headers(&self) -> Vec<String> {
         let mut problems = vec![];
         for (key, names) in &self.headers {
-            if !key.starts_with("stufe") {
+            if !key.starts_with("stage") {
                 continue;
             }
             for n in names {
@@ -93,7 +93,7 @@ impl Parsed {
         let mut problems = self.check_headers();
         let (c, diags) = self.check();
         for (key, names) in &self.headers {
-            if !key.starts_with("stufe") {
+            if !key.starts_with("stage") {
                 continue;
             }
             for n in names {

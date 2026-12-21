@@ -88,7 +88,7 @@ fn live_edit_keeps_old_sound_until_new_one_is_ready() {
     let c = h.state().core.clone().unwrap();
     let before = c.position_secs();
     let k = cell_index(h.state(), "hut_m");
-    h.state_mut().cells[k] = "hut_m = \"3 3 3 3\"".into();
+    h.state_mut().cells[k] = "hat_m = \"3 3 3 3\"".into();
     h.state_mut().commit(k);
     assert!(h.state().is_busy());
     wait_for_render(&mut h);

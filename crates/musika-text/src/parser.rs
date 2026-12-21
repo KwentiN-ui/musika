@@ -27,25 +27,21 @@ pub fn note_value(s: &str) -> Option<i32> {
         'f' => 5,
         'g' => 7,
         'a' => 9,
-        'b' => 10,
-        'h' => 11,
+        'b' => 11,
         _ => return None,
     };
-    let first = body.chars().next()?;
+    // English spelling: `s` sharp, `b` flat (`fs3`, `bb2`, `eb4`)
     let acc = match &body[1..] {
         "" => 0,
-        "is" if first != 'b' => 1,
-        "es" if first != 'b' => -1,
-        // `es` und `as` für E und A
-        "s" if matches!(first, 'e' | 'a') => -1,
+        "s" => 1,
+        "b" => -1,
         _ => return None,
     };
     Some(12 * oct + base + acc)
 }
 
 pub fn note_name(m: i32) -> String {
-    let names = ["c", "cis", "d", "es", "e", "f", "fis", "g", "as", "a", "b", "h"];
-    // `b` ist hier B-Dur-Vorzeichen-Ton: Name ohne Verwechslung mit `h`
+    let names = ["c", "cs", "d", "eb", "e", "f", "fs", "g", "ab", "a", "bb", "b"];
     format!("{}{}", names[m.rem_euclid(12) as usize], m.div_euclid(12))
 }
 
@@ -435,7 +431,7 @@ impl Parser {
     }
 
     fn is_takt(&self) -> bool {
-        matches!(self.peek(), Tok::Ident(s) if s == "T")
+        matches!(self.peek(), Tok::Ident(s) if s == "bar")
     }
 
     fn primary(&mut self) -> R<A> {
@@ -479,8 +475,8 @@ impl Parser {
             }
             Tok::Str(s) => AK::Str(s),
             Tok::Ident(s) => {
-                if s == "ja" || s == "nein" {
-                    AK::Bool(s == "ja")
+                if s == "true" || s == "false" {
+                    AK::Bool(s == "true")
                 } else if let Some(n) = note_value(&s) {
                     AK::Note(n)
                 } else {

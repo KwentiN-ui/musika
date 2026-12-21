@@ -25,10 +25,10 @@ fn report(src: &str) -> String {
 fn dimensions() {
     assert_eq!(ty("a = 1 / 440 Hz", "a"), "Zeit");
     assert_eq!(ty("a = 1 / 50 ms", "a"), "Frequenz");
-    assert_eq!(ty("a = 300 Hz + 4 okt", "a"), "Frequenz");
+    assert_eq!(ty("a = 300 Hz + 4 oct", "a"), "Frequenz");
     assert_eq!(ty("a = a4 + 7 ht", "a"), "Frequenz");
     assert_eq!(ty("a = -6 dB + -3 dB", "a"), "Pegel");
-    assert_eq!(ty("a = 1 T + 1/2 T", "a"), "Musikzeit");
+    assert_eq!(ty("a = 1 bar + 1/2 bar", "a"), "Musikzeit");
     assert_eq!(ty("a = 440 Hz * 2", "a"), "Frequenz");
     assert_eq!(ty("a = 2 s * 440 Hz", "a"), "Zahl ohne Einheit");
     assert_eq!(ty("a = 1 + 2", "a"), "ganze Zahl");
@@ -50,45 +50,45 @@ fn patterns_and_rules() {
     // Regel 1: ein fester Wert zerstört die Struktur nicht
     assert_eq!(ty("m = 1 + \"1 3\"", "m"), "Ereignisse (ganze Zahl)");
     assert_eq!(ty("m = 1 Hz * \"1 2\"", "m"), "Ereignisse (Frequenz)");
-    assert_eq!(ty("m = \"1 3\" | sonst(0)", "m"), "Ereignisse (ganze Zahl)");
+    assert_eq!(ty("m = \"1 3\" | fallback(0)", "m"), "Ereignisse (ganze Zahl)");
     // Halten (Regel 2): Signal links von Ereignissen ergibt ein Signal
-    assert_eq!(ty("s = zufall(saat: 1)\nm = s + \"1 3\"", "m"), "Signal (Zahl ohne Einheit)");
-    assert_eq!(ty("m = \"1 3\" | mit(wert: 440 Hz)", "m"), "Ereignisse (Frequenz)");
-    assert_eq!(ty("w = zufall(saat: 7) * 9 + 1 | runden\nm = \"1*8\" | mit(wert: w)", "m"), "Ereignisse (ganze Zahl)");
-    assert_eq!(ty("m = \"1 3 5\" | wo(stärke > 0.5)", "m"), "Ereignisse (ganze Zahl)");
-    assert_eq!(ty("m = stapeln(\"1 2\", \"3\") | abschneiden(wert >= 3)", "m"), "Ereignisse (ganze Zahl)");
+    assert_eq!(ty("s = random(seed: 1)\nm = s + \"1 3\"", "m"), "Signal (Zahl ohne Einheit)");
+    assert_eq!(ty("m = \"1 3\" | with(value: 440 Hz)", "m"), "Ereignisse (Frequenz)");
+    assert_eq!(ty("w = random(seed: 7) * 9 + 1 | round\nm = \"1*8\" | with(value: w)", "m"), "Ereignisse (ganze Zahl)");
+    assert_eq!(ty("m = \"1 3 5\" | where(strength > 0.5)", "m"), "Ereignisse (ganze Zahl)");
+    assert_eq!(ty("m = stack(\"1 2\", \"3\") | choke(value >= 3)", "m"), "Ereignisse (ganze Zahl)");
     assert_eq!(
-        ty("m = \"1 3\" | jede(4, x -> x | schnell(2) | mit(stärke: rampe(0.4, 1)))", "m"),
+        ty("m = \"1 3\" | every(4, x -> x | fast(2) | with(strength: ramp(0.4, 1)))", "m"),
         "Ereignisse (ganze Zahl)"
     );
-    assert_eq!(ty("t = skala(a3, moll)\nm = \"1 3\" | wählen(t)", "m"), "Ereignisse (Frequenz)");
-    assert_eq!(ty("f = folge([\"1 2\", \"3 4\"])", "f"), "Ereignisse (ganze Zahl)");
+    assert_eq!(ty("t = scale(a3, minor)\nm = \"1 3\" | pick(t)", "m"), "Ereignisse (Frequenz)");
+    assert_eq!(ty("f = sequence([\"1 2\", \"3 4\"])", "f"), "Ereignisse (ganze Zahl)");
 }
 
 #[test]
 fn error_1_wrong_unit() {
-    let r = report("s = 1 | tiefpass(grenze: 50 ms)");
+    let r = report("s = 1 | lowpass(cutoff: 50 ms)");
     assert!(r.contains("`tiefpass` erwartet für `grenze` eine Frequenz, gefunden: Zeit"), "{r}");
     assert!(r.contains("1 / 50 ms") && r.contains("20 Hz"), "{r}");
 }
 
 #[test]
 fn error_2_pattern_without_tonart() {
-    let src = "glas(e) = sinus(e.wert) | mal(abfall(3 s))\nlinks = \"1 3 5\" | spielen(glas)";
+    let src = "glass(e) = sine(e.value) | times(decay(3 s))\nlinks = \"1 3 5\" | play(glass)";
     let r = report(src);
     assert!(r.contains("`sinus` erwartet für `frequenz` eine Frequenz, gefunden: ganze Zahl"), "{r}");
-    assert!(r.contains("Fehlt `wählen(tonart)`?"), "{r}");
-    assert!(r.contains("in `glas`") && r.contains("aufgerufen von:") && r.contains("spielen(glas)"), "{r}");
+    assert!(r.contains("Fehlt `pick(tonart)`?"), "{r}");
+    assert!(r.contains("in `glas`") && r.contains("aufgerufen from:") && r.contains("play(glas)"), "{r}");
     // Mit Tonart klingt es
-    let ok = format!("tonart = skala(a3, moll)\n{}", src.replace("\"1 3 5\" |", "\"1 3 5\" | wählen(tonart) |"));
+    let ok = format!("key = scale(a3, minor)\n{}", src.replace("\"1 3 5\" |", "\"1 3 5\" | pick(key) |"));
     assert_eq!(ty(&ok, "links"), "Signal (Zahl ohne Einheit)");
 }
 
 #[test]
 fn error_3_missing_field_names_both_ways() {
-    let r = report("s(e) = e.wert * e.akzent\nm = \"1 2\" | spielen(s)");
+    let r = report("s(e) = e.value * e.accent\nm = \"1 2\" | play(s)");
     assert!(r.contains("Feld `akzent` fehlt"), "{r}");
-    assert!(r.contains("mit(akzent: 0)") && r.contains("sonst(0)"), "{r}");
+    assert!(r.contains("with(accent: 0)") && r.contains("fallback(0)"), "{r}");
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn error_4_cycle() {
 
 #[test]
 fn error_6_factor_needs_plain_number() {
-    let r = report("a = \"1 2\" | schnell(2 s)");
+    let r = report("a = \"1 2\" | fast(2 s)");
     assert!(r.contains("`schnell` erwartet für `faktor` eine Zahl ohne Einheit, gefunden: Zeit"), "{r}");
 }
 
@@ -112,19 +112,19 @@ fn error_7_frequency_plus_number() {
 
 #[test]
 fn error_8_fractional_choice_needs_mixable() {
-    let r = report("k1(e) = e.wert\nk2(e) = e.wert\nkit = [k1, k2]\nx = wählen(1.5, aus: kit)");
+    let r = report("k1(e) = e.value\nk2(e) = e.value\nkit = [k1, k2]\nx = pick(1.5, of: kit)");
     assert!(r.contains("nicht mischbar") && r.contains("runden"), "{r}");
     // Zahlen und Formen dagegen sind mischbar
-    assert_eq!(ty("x = wählen(1.5, aus: [1.0, 2.0])", "x"), "Zahl ohne Einheit");
-    assert_eq!(ty("x = wählen(1.5, aus: [sinus, säge])", "x"), "Funktion");
+    assert_eq!(ty("x = pick(1.5, of: [1.0, 2.0])", "x"), "Zahl ohne Einheit");
+    assert_eq!(ty("x = pick(1.5, of: [sine, saw])", "x"), "Funktion");
 }
 
 #[test]
 fn error_12_condition_needs_bool() {
-    let r = report("dichte = 0.3\na = wenn(dichte, 1, 2)");
+    let r = report("density = 0.3\na = if(density, 1, 2)");
     assert!(r.contains("erwartet für `bedingung` einen Wahrheitswert, gefunden: Zahl ohne Einheit"), "{r}");
     assert!(r.contains("dichte > 0.5"), "{r}");
-    assert_eq!(ty("dichte = 0.3\na = wenn(dichte > 0.5, 1, 2)", "a"), "ganze Zahl");
+    assert_eq!(ty("density = 0.3\na = if(density > 0.5, 1, 2)", "a"), "ganze Zahl");
 }
 
 #[test]
@@ -138,14 +138,14 @@ fn faulty_definition_is_silent_and_others_go_on() {
 
 #[test]
 fn unused_unimplemented_is_reported() {
-    let r = report("a = 1 | tonhöhe_erkennen");
+    let r = report("a = 1 | detect_pitch");
     assert!(r.contains("noch nicht eingebaut"), "{r}");
 }
 
 #[test]
 fn rename_does_not_change_checking() {
     // Namen sind Beschriftung: dieselbe Prüfung nach Umbenennen
-    let src = "m = \"1 3\"\nn = m | schnell(2)";
+    let src = "m = \"1 3\"\nn = m | fast(2)";
     let (mut p, c1, _) = typed(src);
     let id = p.project.defs[0].id;
     let mut d = (*p.project.defs[0]).clone();

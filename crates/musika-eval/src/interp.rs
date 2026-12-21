@@ -404,7 +404,7 @@ impl Interp {
             B::Adsr => {
                 let g = |p: P| -> R<Rc<Au>> { rc(&self.need(&args, p)?) };
                 Ok(mk(
-                    Au::Adsr { gate: g(P::Tor)?, a: g(P::An)?, d: g(P::Ab)?, s: g(P::Halten)?, r: g(P::Aus)? },
+                    Au::Adsr { gate: g(P::Tor)?, a: g(P::An)?, d: g(P::Ab)?, s: g(P::Halten)?, r: g(P::Release)? },
                     Dim::NONE,
                 ))
             }

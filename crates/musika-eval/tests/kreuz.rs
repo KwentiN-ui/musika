@@ -13,7 +13,7 @@ fn checked_type_matches_evaluated_kind() {
         let src = std::fs::read_to_string(&path).unwrap();
         let p = parse_with_library(&lib, &src);
         let names: Vec<String> =
-            p.headers.iter().filter(|(k, _)| k.starts_with("stufe1")).flat_map(|(_, v)| v.clone()).collect();
+            p.headers.iter().filter(|(k, _)| k.starts_with("stage1")).flat_map(|(_, v)| v.clone()).collect();
         if names.is_empty() {
             continue;
         }

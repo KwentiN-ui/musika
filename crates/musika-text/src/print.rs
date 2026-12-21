@@ -228,13 +228,13 @@ impl<'a> Printer<'a> {
                 Lit::Num(v, u) => num_text(*v, *u),
                 Lit::Takt(t) => {
                     if *t.denom() == 1 {
-                        format!("{} T", t.numer())
+                        format!("{} bar", t.numer())
                     } else {
-                        format!("{}/{} T", t.numer(), t.denom())
+                        format!("{}/{} bar", t.numer(), t.denom())
                     }
                 }
                 Lit::Note(m) => note_name(*m),
-                Lit::Bool(b) => if *b { "ja" } else { "nein" }.into(),
+                Lit::Bool(b) => if *b { "true" } else { "false" }.into(),
                 Lit::Text(s) => format!("\"{s}\""),
             },
             Expr::Pattern(t) => format!("\"{}\"", self.tiles_top(t)),

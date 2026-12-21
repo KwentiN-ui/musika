@@ -1,14 +1,14 @@
 # Stück 8: Variationen und Live-Eingriff
 # Abgeschrieben aus docs/stuecke.md.
-#! stufe1: motiv antwort frage_antwort fill
+#! stage1: motif answer call_response fill
 
-tonart = skala(a3, moll)          # aus Stück 1
+key = scale(a3, minor)          # aus Stück 1
 
-motiv = "1 3 5 <4 6>"
-antwort = motiv | umkehren | plus(2)
-frage_antwort = folge([motiv, antwort])
-fill = frage_antwort | jede(4, m -> m | schnell(2) | mit(stärke: rampe(0.4, 1)))
+motif = "1 3 5 <4 6>"
+answer = motif | reverse | plus(2)
+call_response = sequence([motif, answer])
+fill = call_response | every(4, m -> m | fast(2) | with(strength: ramp(0.4, 1)))
 
-intensität = regler(0.5)                          # erscheint als Knopf auf dem Pult
-bass = fill - 7 | wählen(tonart) | spielen(säure, stimmen: 1)
-     | verzerren(antrieb: intensität * 24 dB)
+intensity = knob(0.5)                          # erscheint als Knopf auf dem Pult
+bass = fill - 7 | pick(key) | play(acid, voices: 1)
+     | distort(drive: intensity * 24 dB)

@@ -1,10 +1,10 @@
 # Stück 12: Aufnahmen: Zerschneiden und Körner
 # Abgeschrieben aus docs/stuecke.md.
 
-schleife = aufnahme("trommelschleife.wav")
-stücke   = scheiben(schleife, 8)                            # Liste von acht Klängen
-zerhackt = "1 1 4 3 5 5 8 [7 7]" | wählen(stücke) | spielen
+loop = recording("trommelschleife.wav")
+stücke   = chop(loop, 8)                            # Liste von acht Klängen
+chopped = "1 1 4 3 5 5 8 [7 7]" | pick(stücke) | play
 
-atem   = aufnahme("atem.wav")
-körner = "1*48" | mit(ab: zufall(saat: 5) * 2 s)
-       | spielen(e -> abspielen(atem, ab: e.ab, tempo: 0.5) * fenster(e.verlauf))
+breath   = recording("atem.wav")
+grains = "1*48" | with(decay: random(seed: 5) * 2 s)
+       | play(e -> play_sample(breath, decay: e.ab, tempo: 0.5) * window(e.progress))

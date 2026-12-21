@@ -1,15 +1,15 @@
 # Stück 5: Schlagzeug aus Grundbausteinen, mit Abwürgen
 # Abgeschrieben aus docs/stuecke.md.
-#! stufe1: groove
+#! stage1: groove
 
-kick(e)   = sinus(45 Hz + 3 okt * abfall(35 ms)) | mal(abfall(300 ms)) | mal(e.stärke)
-snare(e)  = (rauschen | bandpass(1.8 kHz)) * abfall(120 ms) + sinus(180 Hz) * abfall(80 ms)
-hut(e)    = rauschen | hochpass(7 kHz) | mal(abfall(40 ms))
-hut_auf(e) = rauschen | hochpass(7 kHz) | mal(adsr(e.tor, 1 ms, 400 ms, 0, 30 ms))
+kick(e)   = sine(45 Hz + 3 oct * decay(35 ms)) | times(decay(300 ms)) | times(e.strength)
+snare(e)  = (noise | bandpass(1.8 kHz)) * decay(120 ms) + sine(180 Hz) * decay(80 ms)
+hat(e)    = noise | highpass(7 kHz) | times(decay(40 ms))
+hat_open(e) = noise | highpass(7 kHz) | times(adsr(e.gate, 1 ms, 400 ms, 0, 30 ms))
 
-kit = [kick, snare, hut, hut_auf]
+kit = [kick, snare, hat, hat_open]
 
-groove = stapeln("1 ~ ~ 1 ~ ~ 1 ~", "~ ~ 2 ~ ~ ~ 2 ~", "3 3 4 3 3 3 4 [3 3]")
-       | abschneiden(wert >= 3)        # ein neuer Hut beendet den vorigen
-schlagzeug = groove | wählen(kit) | spielen
-ausgang = schlagzeug | begrenzen
+groove = stack("1 ~ ~ 1 ~ ~ 1 ~", "~ ~ 2 ~ ~ ~ 2 ~", "3 3 4 3 3 3 4 [3 3]")
+       | choke(value >= 3)        # ein neuer Hut beendet den vorigen
+drums = groove | pick(kit) | play
+output = drums | limit

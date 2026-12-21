@@ -164,7 +164,7 @@ impl fmt::Display for Value {
                 _ => write!(f, "{}", fmt_f(*v)),
             },
             Value::Takt(t) => write!(f, "{} T", fmt_time(*t)),
-            Value::Bool(b) => write!(f, "{}", if *b { "ja" } else { "nein" }),
+            Value::Bool(b) => write!(f, "{}", if *b { "true" } else { "false" }),
             Value::Text(s) => write!(f, "\"{s}\""),
             Value::Scale(_) => write!(f, "<Skalenart>"),
             Value::List(l) => {

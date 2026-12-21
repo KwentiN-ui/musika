@@ -2,48 +2,48 @@
 # Abgeschrieben aus docs/stuecke.md.
 
 tempo  = 124
-tonart = ablauf.tonart | sonst(skala(a3, moll))
+key = flow.key | fallback(scale(a3, minor))
 
 # --- Material ---------------------------------------------------------------
 riff   = "1 ~ 1 3 ~ 1 5 ~"                                   # ein Takt, wiederholt sich
-haken  = "8 8 7 5 | 6 ~ 5 ~ | 8 8 7 5 | 3 ~ ~ ~"             # vier Takte, ausgeschrieben
-gesang = noten(...)                                          # 16 Takte, im Notenblatt gezeichnet, keine Schleife
-grund  = stapeln("1 ~ ~ ~ 1 ~ ~ ~", "~ ~ 2 ~ ~ ~ 2 ~", "3*8")
-wirbel = "2*4 2*8 2*16 2*16" | mit(stärke: rampe(0.3, 1))
+hooks  = "8 8 7 5 | 6 ~ 5 ~ | 8 8 7 5 | 3 ~ ~ ~"             # vier Takte, ausgeschrieben
+vocals = notes(...)                                          # 16 Takte, im Notenblatt gezeichnet, keine Schleife
+root_note  = stack("1 ~ ~ ~ 1 ~ ~ ~", "~ ~ 2 ~ ~ ~ 2 ~", "3*8")
+roll = "2*4 2*8 2*16 2*16" | with(strength: ramp(0.3, 1))
 
 # --- Abschnitte -------------------------------------------------------------
-strophe = { länge: 16 T, akkorde: "1 6 4 5" | langsam(4), trommeln: grund, bass: riff, melodie: gesang }
-refrain = strophe | ändern(akkorde: "4 5 6 6" | langsam(4), melodie: haken, fläche: ja)
-intro   = strophe | nur(akkorde, bass) | ändern(länge: 8 T, öffnung: rampe(0, 1))
-brücke  = { länge: 8 T, akkorde: "6 6 4 4" | langsam(4), fläche: ja, öffnung: rampe(1, 0.2) }
-outro   = refrain | nur(akkorde, fläche, melodie) | ändern(länge: 8 T, lautstärke: rampe(1, 0))
+verse = { length: 16 bar, chords: "1 6 4 5" | slow(4), drum_parts: root_note, bass: riff, melody: vocals }
+hook = verse | change(chords: "4 5 6 6" | slow(4), melody: hooks, pad: true)
+intro   = verse | only(chords, bass) | change(length: 8 bar, opening: ramp(0, 1))
+bridge  = { length: 8 bar, chords: "6 6 4 4" | slow(4), pad: true, opening: ramp(1, 0.2) }
+outro   = hook | only(chords, pad, melody) | change(length: 8 bar, lautstärke: ramp(1, 0))
 
 # --- Form -------------------------------------------------------------------
-s2 = strophe | ändern(
-        bass:    riff | jede(4, umkehren),
-        melodie: gesang | ersetzen(ab: 12 T, durch: "5 6 8 ~ | 9 ~ ~ ~ | 8 ~ 7 ~ | 5 ~ ~ ~"))   # anderer Schluss
-r2 = refrain | ändern(trommeln: stapeln(grund, "~ 4 ~ 4"))
-r3 = refrain | ändern(tonart: skala(h3, moll))                                                  # Rückung
+s2 = verse | change(
+        bass:    riff | every(4, reverse),
+        melody: vocals | replace(decay: 12 bar, replacement: "5 6 8 ~ | 9 ~ ~ ~ | 8 ~ 7 ~ | 5 ~ ~ ~"))   # anderer Schluss
+r2 = hook | change(drum_parts: stack(root_note, "~ 4 ~ 4"))
+r3 = hook | change(key: scale(b3, minor))                                                  # Rückung
 
-ablauf = folge([intro, s1: strophe, r1: refrain, s2, r2, brücke, r3, outro])
-       | jeder(a -> a | am_ende(1 T, trommeln: wirbel))      # Wirbel vor jedem Wechsel
+flow = sequence([intro, s1: verse, r1: hook, s2, r2, bridge, r3, outro])
+       | each(a -> a | at_end(1 bar, drum_parts: roll))      # Wirbel vor jedem Wechsel
 
 # --- Einmaliges -------------------------------------------------------------
-einwürfe = anordnung([
-    bei(ablauf.r1.beginn, "5"),                              # Becken auf den ersten Refrain
-    bei(ablauf.r3.beginn - 1 T, "~"),                        # ein Takt Luft vor dem letzten Refrain
+interjections = arrangement([
+    at(flow.r1.start, "5"),                              # Becken auf den ersten Refrain
+    at(flow.r3.start - 1 bar, "~"),                        # ein Takt Luft vor dem letzten Refrain
 ])
-spannung = kurve(...)                                        # über den ganzen Song gezeichnet, an Abschnittsgrenzen verankert
+tension = curve(...)                                        # über den ganzen Song gezeichnet, an Abschnittsgrenzen verankert
 
 # --- Stimmen ----------------------------------------------------------------
-akkorde  = ablauf.akkorde
-öffnung  = ablauf.öffnung | sonst(1)
-trommeln = ablauf.trommeln | überlagern(einwürfe) | wählen(kit) | spielen
-bass     = ablauf.bass + (akkorde - 1) - 14 | wählen(tonart) | spielen(säure, stimmen: 1)
-         | tiefpass(150 Hz + 5 okt * öffnung * spannung)
-melodie  = ablauf.melodie | wählen(tonart) | spielen(glas)
-fläche   = (akkorde + [0, 2, 4]) | wo(ablauf.fläche) | wählen(tonart) | spielen(breit)
+chords  = flow.chords
+opening  = flow.opening | fallback(1)
+drum_parts = flow.drum_parts | overlay(interjections) | pick(kit) | play
+bass     = flow.bass + (chords - 1) - 14 | pick(key) | play(acid, voices: 1)
+         | lowpass(150 Hz + 5 oct * opening * tension)
+melody  = flow.melody | pick(key) | play(glass)
+pad   = (chords + [0, 2, 4]) | where(flow.pad) | pick(key) | play(wide)
 
-ducken   = 1 - 0.7 * (ablauf.trommeln | wo(wert == 1) | auslösen(abfall(160 ms)))
-ausgang  = [trommeln, bass * ducken, melodie, fläche * ducken * 0.6]
-         | summe | mal(ablauf.lautstärke | sonst(1)) | begrenzen
+duck   = 1 - 0.7 * (flow.drum_parts | where(value == 1) | trigger(decay(160 ms)))
+output  = [drum_parts, bass * duck, melody, pad * duck * 0.6]
+         | sum | times(flow.lautstärke | fallback(1)) | limit

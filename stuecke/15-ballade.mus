@@ -1,25 +1,25 @@
 # Stück 15: Ballade: fremde Akkorde, Auftakt, Triolen, freies Tempo
 # Abgeschrieben aus docs/stuecke.md.
 
-tempo  = 72 * (1 - 0.35 * (ablauf.schluss.verlauf | sonst(0)))      # wird im Schluss langsamer
-tonart = skala(c3, dur)
+tempo  = 72 * (1 - 0.35 * (flow.ending.progress | fallback(0)))      # wird im Schluss langsamer
+key = scale(c3, major)
 
-moll7 = [0, 3, 7, 10] * 1 ht
+min7 = [0, 3, 7, 10] * 1 ht
 dom7  = [0, 4, 7, 10] * 1 ht
-dur7  = [0, 4, 7, 11] * 1 ht
+maj7  = [0, 4, 7, 11] * 1 ht
 
-a_teil = {
-    länge:   4 T,
+a_part = {
+    length:   4 bar,
     stufen:  "2 5 1 6",
-    arten:   "1 2 3 2" | wählen([moll7, dom7, dur7]),               # A7 statt Am7: Ton außerhalb der Tonart
-    melodie: "~ ~ ~ [5 6 7] | 8 ~ [7 6 5] 6 | 5 ~ ~ 3# | 5 ~ ~ ~" | schwung(62 %),
-    auftakt: 1/4 T,
+    arten:   "1 2 3 2" | pick([min7, dom7, maj7]),               # A7 statt Am7: Ton außerhalb der Tonart
+    melody: "~ ~ ~ [5 6 7] | 8 ~ [7 6 5] 6 | 5 ~ ~ 3# | 5 ~ ~ ~" | swing(62 %),
+    pickup: 1/4 bar,
 }
-schluss = a_teil | ändern(länge: 6 T)
-ablauf  = folge([a_teil, a_teil, schluss: schluss])
+ending = a_part | change(length: 6 bar)
+flow  = sequence([a_part, a_part, ending: ending])
 
-grundton = ablauf.stufen | wählen(tonart)
-akkord   = grundton + ablauf.arten                                  # Liste von vier Frequenzen
-klavier  = akkord | lage_halten | spielen(weiches_klavier)          # nächstliegende Umkehrung
-gesang   = ablauf.melodie | tonhöhe(tonart)
-         | mit(stärke: 0.5 + 0.4 * ablauf.verlauf) | spielen(glas)
+grundton = flow.stufen | pick(key)
+chord   = grundton + flow.arten                                  # Liste von vier Frequenzen
+piano  = chord | lage_halten | play(weiches_klavier)          # nächstliegende Umkehrung
+vocals   = flow.melody | pitch(key)
+         | with(strength: 0.5 + 0.4 * flow.progress) | play(glass)
