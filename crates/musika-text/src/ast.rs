@@ -11,6 +11,8 @@ pub struct Pos {
 #[derive(Clone, Debug)]
 pub struct A {
     pub pos: Pos,
+    /// Zeile und Spalte hinter dem letzten Zeichen des Ausdrucks
+    pub end: (usize, usize),
     pub kind: AK,
 }
 

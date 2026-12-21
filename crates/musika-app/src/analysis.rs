@@ -65,6 +65,69 @@ pub struct Analysis {
     /// erster angezeigter Takt (0-basiert), Beginn des Schleifenfensters
     pub probe_from: i64,
     pub has_errors: bool,
+    /// Ausdrücke des Stücks mit Textbereich (Pfad-Leiste)
+    pub nodes: Vec<musika_text::resolve::NodeSpan>,
+    /// Zeile, in der jede Zelle im zusammengesetzten Text beginnt (1-basiert)
+    pub first_line: Vec<usize>,
+    interp: Option<std::rc::Rc<Interp>>,
+}
+
+impl Analysis {
+    /// Ausdrücke, die die Stelle `char_idx` (Zeichenindex im Zellentext) der Zelle `k` umschließen, groß nach klein.
+    /// Je Eintrag: Zeichenbereich im Zellentext, Knoten und Beschriftung.
+    pub fn path_in_cell(&self, k: usize, cell: &str, char_idx: usize) -> Vec<NodeAt> {
+        let Some(&first) = self.first_line.get(k) else { return vec![] };
+        let (mut line, mut col) = (first, 1);
+        for c in cell.chars().take(char_idx) {
+            if c == '\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+        }
+        let to_idx = |(l, c): (usize, usize)| -> usize {
+            let mut idx = 0;
+            for (i, text_line) in cell.split('\n').enumerate() {
+                if first + i == l {
+                    return idx + (c - 1).min(text_line.chars().count());
+                }
+                idx += text_line.chars().count() + 1;
+            }
+            idx
+        };
+        let end_line = first + cell.split('\n').count();
+        let mut v = vec![];
+        for n in self.nodes.iter().filter(|n| n.file == 0 && n.start <= (line, col) && (line, col) <= n.end) {
+            if n.start.0 < first || n.start.0 >= end_line {
+                continue;
+            }
+            v.push((n, to_idx(n.start), to_idx(n.end)));
+        }
+        v.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)));
+        v.dedup_by(|a, b| a.1 == b.1 && a.2 == b.2);
+        v.into_iter()
+            .map(|(n, s, e)| NodeAt { start: s, end: e, node: n.node.clone(), label: n.label.clone() })
+            .collect()
+    }
+
+    /// Sonde auf einem Teilausdruck (ohne Zusammenhang von Funktionsparametern und Blockvariablen).
+    pub fn probe_node(&self, node: &std::sync::Arc<musika_core::Node>) -> Probe {
+        let Some(it) = &self.interp else { return Probe::None };
+        match it.eval(node, &musika_eval::Env::default()) {
+            Ok(v) => probe_of(it.project(), &v, self.probe_bars, self.probe_from),
+            Err(m) => Probe::Text(format!("not available here: {m}")),
+        }
+    }
+}
+
+/// Ein Ausdruck unter der Marke.
+#[derive(Clone, Debug)]
+pub struct NodeAt {
+    pub start: usize,
+    pub end: usize,
+    pub node: std::sync::Arc<musika_core::Node>,
+    pub label: String,
 }
 
 fn number_of(v: &Value) -> f64 {
@@ -206,6 +269,7 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) ->
             }
         }
     }
+    let nodes = parsed.nodes.clone();
     let it = Interp::new(parsed.project);
     for (name, id) in ids {
         let Some(&k) = by_name.get(&name) else { continue };
@@ -223,7 +287,7 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) ->
             _ => infos[k].ty = None,
         }
     }
-    Analysis { infos, has_output, probe_bars, probe_from, has_errors }
+    Analysis { infos, has_output, probe_bars, probe_from, has_errors, nodes, first_line, interp: Some(it) }
 }
 
 /// Schnelle Prüfung beim Tippen: nur Lesen und Typprüfung, ohne Auswerten. Meldungen je Zelle.

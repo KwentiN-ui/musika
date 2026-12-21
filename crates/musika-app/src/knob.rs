@@ -54,6 +54,15 @@ pub fn find(text: &str) -> Option<Knob> {
     None
 }
 
+/// Ein Ausdruck, der nur aus einer Zahl mit Einheit besteht (`150 Hz`, `-6 dB`, `0.3`).
+pub fn find_bare(text: &str) -> Option<Knob> {
+    let mut k = find(&format!("_ = {text}"))?;
+    k.range = k.range.start - 4..k.range.end - 4;
+    // `3 * 4` und Ähnliches wurde schon abgelehnt; hier darf nichts hinter Zahl und Einheit stehen
+    let t = text.trim();
+    (!t.contains('#') && !t.contains('\n')).then_some(k)
+}
+
 impl Knob {
     /// Anzeigebereich des Reglers nach Einheit und Wert.
     pub fn bounds(&self) -> (f64, f64) {
@@ -100,6 +109,15 @@ mod tests {
         assert_eq!(k.set("g = -6 dB", -3.0), "g = -3 dB");
         let k = find("a = 0.3").unwrap();
         assert_eq!(k.set("a = 0.3", 0.55), "a = 0.6");
+    }
+
+    #[test]
+    fn finds_a_bare_number() {
+        let k = find_bare("150 Hz").unwrap();
+        assert_eq!((k.value, k.unit.as_str()), (150.0, " Hz"));
+        assert_eq!(k.set("150 Hz", 200.0), "200 Hz");
+        assert!(find_bare("a + 1").is_none());
+        assert!(find_bare("\"1 2\"").is_none());
     }
 
     #[test]

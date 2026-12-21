@@ -55,7 +55,61 @@ pub struct Occ {
     pub bind: Bind,
 }
 
+/// Ein Ausdruck im Text: Bereich, aufgelöster Knoten und Kurzbeschreibung (für die Pfad-Leiste).
+#[derive(Clone, Debug)]
+pub struct NodeSpan {
+    pub file: u8,
+    /// (Zeile, Spalte) des ersten Zeichens und hinter dem letzten, 1-basiert, Spalten in Zeichen
+    pub start: (usize, usize),
+    pub end: (usize, usize),
+    pub node: Arc<Node>,
+    pub label: String,
+}
+
+fn label_of(a: &A) -> String {
+    match &a.kind {
+        AK::Int(n) => n.to_string(),
+        AK::Num(v, u) => {
+            if *u == musika_core::Unit::None {
+                v.to_string()
+            } else {
+                format!("{v} {}", u.label())
+            }
+        }
+        AK::Takt(t) => format!("{} bar", t),
+        AK::Note(_) => "note".into(),
+        AK::Bool(b) => b.to_string(),
+        AK::Str(s) => {
+            let t: String = s.chars().take(14).collect();
+            format!("\"{t}{}\"", if s.chars().count() > 14 { "…" } else { "" })
+        }
+        AK::Name(n) => n.clone(),
+        AK::List(_) => "[…]".into(),
+        AK::Bundle(_) => "{…}".into(),
+        AK::Call(f, _) => format!("{}(…)", label_of(f)),
+        AK::Chain(_, rhs) => format!("| {}", label_of(rhs)),
+        AK::Binary(op, ..) => match op {
+            crate::ast::Op::Add => "+",
+            crate::ast::Op::Sub => "-",
+            crate::ast::Op::Mul => "*",
+            crate::ast::Op::Div => "/",
+            crate::ast::Op::Eq => "==",
+            crate::ast::Op::Ne => "!=",
+            crate::ast::Op::Lt => "<",
+            crate::ast::Op::Gt => ">",
+            crate::ast::Op::Le => "<=",
+            crate::ast::Op::Ge => ">=",
+        }
+        .into(),
+        AK::Neg(_) => "-".into(),
+        AK::Field(_, f, _) => format!(".{f}"),
+        AK::Lambda(..) => "->".into(),
+        AK::Block(..) => String::new(),
+    }
+}
+
 pub struct Resolver {
+    spans: Vec<NodeSpan>,
     occ: Vec<Occ>,
     cur_file: u8,
     pub project: Project,
@@ -88,7 +142,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
 }
 
 /// Löst alle Definitionen einer Datei auf. Fehlerhafte Definitionen bleiben als `Invalid` erhalten.
-pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>, Vec<Occ>) {
+pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>, Vec<Occ>, Vec<NodeSpan>) {
     let mut r = Resolver {
         project: Project::default(),
         globals: HashMap::new(),
@@ -99,6 +153,7 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>, Vec<Occ>) {
         scopes: vec![],
         event_depth: 0,
         occ: vec![],
+        spans: vec![],
         cur_file: 0,
     };
     let mut errors = vec![];
@@ -156,7 +211,7 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>, Vec<Occ>) {
             library: d.file == 1,
         }));
     }
-    (r.project, errors, r.occ)
+    (r.project, errors, r.occ, r.spans)
 }
 
 impl Resolver {
@@ -383,6 +438,20 @@ impl Resolver {
     }
 
     pub fn expr(&mut self, a: &A) -> R<Arc<Node>> {
+        let n = self.expr_inner(a)?;
+        if !self.in_library {
+            self.spans.push(NodeSpan {
+                file: self.cur_file,
+                start: (a.pos.line, a.pos.col),
+                end: a.end,
+                node: n.clone(),
+                label: label_of(a),
+            });
+        }
+        Ok(n)
+    }
+
+    fn expr_inner(&mut self, a: &A) -> R<Arc<Node>> {
         let e = match &a.kind {
             AK::Int(n) => Expr::Lit(Lit::Int(*n)),
             AK::Num(v, u) => Expr::Lit(Lit::Num(*v, *u)),

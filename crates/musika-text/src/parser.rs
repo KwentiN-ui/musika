@@ -63,6 +63,18 @@ impl Parser {
         let t = self.cur();
         Pos { line: t.line, col: t.col, len: t.len }
     }
+    /// Ende (Zeile, Spalte hinter dem letzten Zeichen) des zuletzt gelesenen Worts.
+    fn end(&self) -> (usize, usize) {
+        let mut k = self.i;
+        while k > 0 {
+            k -= 1;
+            let t = &self.toks[k];
+            if t.tok != Tok::Newline {
+                return (t.line, t.col + t.len);
+            }
+        }
+        (1, 1)
+    }
     fn bump(&mut self) -> Token {
         let t = self.cur().clone();
         if self.i < self.toks.len() - 1 {
@@ -203,7 +215,7 @@ impl Parser {
                 self.expect_sym("=")?;
                 let value = self.body(col)?;
                 let value = match params {
-                    Some(ps) => A { pos: lpos, kind: AK::Lambda(ps, Box::new(value)) },
+                    Some(ps) => A { end: self.end(), pos: lpos, kind: AK::Lambda(ps, Box::new(value)) },
                     None => value,
                 };
                 lets.push(ALet { name, pos: lpos, params: None, value });
@@ -230,7 +242,7 @@ impl Parser {
                 if self.i > 0 && self.toks[self.i - 1].tok == Tok::Newline {
                     self.i -= 1;
                 }
-                return Ok(A { pos, kind: AK::Block(lets, Box::new(result)) });
+                return Ok(A { end: self.end(), pos, kind: AK::Block(lets, Box::new(result)) });
             }
         }
     }
@@ -271,13 +283,17 @@ impl Parser {
             let Tok::Ident(name) = self.bump().tok else { unreachable!() };
             self.bump();
             let body = self.expr()?;
-            return Ok(A { pos, kind: AK::Lambda(vec![AParam { name, pos, default: None }], Box::new(body)) });
+            return Ok(A {
+                end: self.end(),
+                pos,
+                kind: AK::Lambda(vec![AParam { name, pos, default: None }], Box::new(body)),
+            });
         }
         if self.is_sym("(") && self.lambda_params_ahead() {
             let ps = self.params()?;
             self.expect_sym("->")?;
             let body = self.expr()?;
-            return Ok(A { pos, kind: AK::Lambda(ps, Box::new(body)) });
+            return Ok(A { end: self.end(), pos, kind: AK::Lambda(ps, Box::new(body)) });
         }
         self.pipe()
     }
@@ -306,7 +322,7 @@ impl Parser {
                         .hint("zum Beispiel `x | schnell(2)`"))
                 }
             }
-            lhs = A { pos: lhs.pos, kind: AK::Chain(Box::new(lhs), Box::new(rhs)) };
+            lhs = A { end: self.end(), pos: lhs.pos, kind: AK::Chain(Box::new(lhs), Box::new(rhs)) };
         }
         Ok(lhs)
     }
@@ -325,7 +341,7 @@ impl Parser {
             };
             self.bump();
             let rhs = self.add()?;
-            lhs = A { pos: lhs.pos, kind: AK::Binary(op, Box::new(lhs), Box::new(rhs)) };
+            lhs = A { end: self.end(), pos: lhs.pos, kind: AK::Binary(op, Box::new(lhs), Box::new(rhs)) };
         }
     }
 
@@ -339,7 +355,7 @@ impl Parser {
             };
             self.bump();
             let rhs = self.mul()?;
-            lhs = A { pos: lhs.pos, kind: AK::Binary(op, Box::new(lhs), Box::new(rhs)) };
+            lhs = A { end: self.end(), pos: lhs.pos, kind: AK::Binary(op, Box::new(lhs), Box::new(rhs)) };
         }
     }
 
@@ -353,7 +369,7 @@ impl Parser {
             };
             self.bump();
             let rhs = self.unary()?;
-            lhs = A { pos: lhs.pos, kind: AK::Binary(op, Box::new(lhs), Box::new(rhs)) };
+            lhs = A { end: self.end(), pos: lhs.pos, kind: AK::Binary(op, Box::new(lhs), Box::new(rhs)) };
         }
     }
 
@@ -363,10 +379,10 @@ impl Parser {
             self.bump();
             let inner = self.unary()?;
             return Ok(match inner.kind {
-                AK::Int(n) => A { pos, kind: AK::Int(-n) },
-                AK::Num(v, u) => A { pos, kind: AK::Num(-v, u) },
-                AK::Takt(t) => A { pos, kind: AK::Takt(-t) },
-                _ => A { pos, kind: AK::Neg(Box::new(inner)) },
+                AK::Int(n) => A { end: self.end(), pos, kind: AK::Int(-n) },
+                AK::Num(v, u) => A { end: self.end(), pos, kind: AK::Num(-v, u) },
+                AK::Takt(t) => A { end: self.end(), pos, kind: AK::Takt(-t) },
+                _ => A { end: self.end(), pos, kind: AK::Neg(Box::new(inner)) },
             });
         }
         self.postfix()
@@ -377,14 +393,14 @@ impl Parser {
         loop {
             if self.is_sym("(") && matches!(e.kind, AK::Name(_) | AK::Call(..) | AK::Field(..)) {
                 let args = self.args()?;
-                e = A { pos: e.pos, kind: AK::Call(Box::new(e), args) };
+                e = A { end: self.end(), pos: e.pos, kind: AK::Call(Box::new(e), args) };
             } else if self.is_sym(".") {
                 self.bump();
                 let pos = self.pos();
                 let Tok::Ident(f) = self.bump().tok else {
                     return Err(ParseError::at(pos.line, pos.col, pos.len, "Field name expected after `.`"));
                 };
-                e = A { pos: e.pos, kind: AK::Field(Box::new(e), f, pos) };
+                e = A { end: self.end(), pos: e.pos, kind: AK::Field(Box::new(e), f, pos) };
             } else {
                 return Ok(e);
             }
@@ -470,7 +486,11 @@ impl Parser {
                         Some(u) => AK::Num(d as f64, u),
                         None => AK::Int(d),
                     };
-                    AK::Binary(Op::Div, Box::new(A { pos, kind: AK::Int(n) }), Box::new(A { pos, kind: den }))
+                    AK::Binary(
+                        Op::Div,
+                        Box::new(A { end: self.end(), pos, kind: AK::Int(n) }),
+                        Box::new(A { end: self.end(), pos, kind: den }),
+                    )
                 }
             }
             Tok::Str(s) => AK::Str(s),
@@ -490,7 +510,7 @@ impl Parser {
                 let e = self.expr()?;
                 self.expect_sym(")")?;
                 // Klammern bleiben als Struktur erhalten; die Position zeigt auf die Klammer
-                return Ok(A { pos, kind: e.kind });
+                return Ok(A { end: self.end(), pos, kind: e.kind });
             }
             Tok::Sym("[") => {
                 let mut items = vec![];
@@ -540,7 +560,7 @@ impl Parser {
                 ))
             }
         };
-        Ok(A { pos, kind })
+        Ok(A { end: self.end(), pos, kind })
     }
 }
 

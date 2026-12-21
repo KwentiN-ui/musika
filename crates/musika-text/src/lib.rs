@@ -23,6 +23,8 @@ pub struct Parsed {
     pub headers: Vec<(String, Vec<String>)>,
     /// Alle Namensstellen mit Bindung (für Umbenennen)
     pub occurrences: Vec<resolve::Occ>,
+    /// Alle Ausdrücke des Stücks mit Textbereich (für die Pfad-Leiste)
+    pub nodes: Vec<resolve::NodeSpan>,
 }
 
 pub fn parse_project(src: &str) -> Parsed {
@@ -44,10 +46,10 @@ pub fn parse_with_library(lib: &str, src: &str) -> Parsed {
             defs.push(d);
         }
     }
-    let (project, resolve_errs, occurrences) = resolve::resolve_file(defs);
+    let (project, resolve_errs, occurrences, nodes) = resolve::resolve_file(defs);
     errors.extend(resolve_errs);
     errors.sort_by_key(|e| (e.file, e.line, e.col));
-    Parsed { project, errors, headers: headers(src), occurrences }
+    Parsed { project, errors, headers: headers(src), occurrences, nodes }
 }
 
 fn headers(src: &str) -> Vec<(String, Vec<String>)> {
@@ -61,6 +63,18 @@ fn headers(src: &str) -> Vec<(String, Vec<String>)> {
 }
 
 impl Parsed {
+    /// Ausdrücke des Stücks, die die Stelle (Zeile, Spalte; 1-basiert, Spalte in Zeichen) umschließen,
+    /// vom größten zum kleinsten.
+    pub fn path_at(&self, line: usize, col: usize) -> Vec<&resolve::NodeSpan> {
+        let p = (line, col);
+        let mut v: Vec<&resolve::NodeSpan> =
+            self.nodes.iter().filter(|n| n.file == 0 && n.start <= p && p <= n.end).collect();
+        // größer = früherer Anfang oder späteres Ende; gleiche Bereiche behalten ihre Entstehungsfolge (innen zuerst)
+        v.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
+        v.dedup_by(|a, b| a.start == b.start && a.end == b.end);
+        v
+    }
+
     /// Prüft die Kopfzeilen `#! stage1: a b c`: Jede genannte Definition muss da sein und fehlerfrei lesbar.
     pub fn check_headers(&self) -> Vec<String> {
         let mut problems = vec![];

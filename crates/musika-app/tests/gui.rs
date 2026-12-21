@@ -294,3 +294,33 @@ fn committing_a_cell_formats_it_and_keeps_the_comment() {
     h.state_mut().commit_formatted(k);
     assert_eq!(h.state().cells[k], "kick_m  =  \"1 1\" +");
 }
+
+#[test]
+fn node_under_the_mark_shows_path_probe_and_editor() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "kick_m");
+    h.state_mut().cells[k] = "kick_m = \"1 ~ 1 ~\" | every(2, reverse) | fast(2)".into();
+    h.state_mut().commit(k);
+    h.run();
+    let text = h.state().cells[k].clone();
+    // Cursor im Kettenglied `every`: umgebend sind beide Ketten (Ende der Kette `... | fast(2)` und `... | every(...)`)
+    let at = text.find("every").unwrap() + 1;
+    let path = h.state().analysis.path_in_cell(k, &text, at);
+    let labels: Vec<&str> = path.iter().map(|n| n.label.as_str()).collect();
+    assert!(labels.contains(&"| fast(…)") && labels.contains(&"| every(…)"), "{labels:?}");
+    // Kettenglied wählen: Sonde zeigt das Zwischenergebnis (Ereignisse), der Text bleibt unberührt
+    let step = path.iter().find(|n| n.label == "| every(…)").unwrap().clone();
+    assert!(h.state_mut().select_range(k, step.start, step.end));
+    h.run();
+    assert!(matches!(h.state().sel_probe_for_test(), Some(musika_app::analysis::Probe::Events(_))));
+    assert_eq!(h.state().cells[k], text);
+    #[cfg(target_os = "linux")]
+    h.snapshot("node_bar");
+    // die Zahl `2` wählen: Fach-Editor ist ein Regler, der nur diese Zahl schreibt
+    let at = text.find("(2)").unwrap() + 1;
+    let n = h.state().analysis.path_in_cell(k, &text, at).pop().unwrap();
+    assert!(h.state_mut().select_range(k, n.start, n.end));
+    h.run();
+    assert_eq!(h.state().sel.as_ref().map(|s| s.label.as_str()), Some("2"));
+}
