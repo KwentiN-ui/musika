@@ -50,7 +50,8 @@ pub fn render_job(job: &Job) -> Result<(Samples, f64), String> {
     let bar = it.bar_secs()?;
     let secs = job.bars as f64 * bar;
     let tail = 2.0 * bar;
-    let buf = it.render_def(target, secs + tail)?;
+    // Nur Ereignisse der Schleife spielen; ihr Ausklang (`tail`) wird auf den Anfang gefaltet.
+    let buf = it.render_def_limited(target, secs + tail, secs)?;
     let n = (secs * SR) as usize;
     let mut out: Vec<[f32; 2]> = buf.iter().take(n).map(|s| [s[0] as f32, s[1] as f32]).collect();
     // Ausklang auf den Anfang falten, damit die Schleife nahtlos klingt

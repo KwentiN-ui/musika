@@ -463,12 +463,14 @@ pub fn add_into(dst: &mut Buf, src: &Buf, at: usize) {
 
 impl Track {
     /// `secs` Sekunden ab Song-Beginn; `bar_s`: Sekunden je Takt.
-    pub fn render(&self, secs: f64, bar_s: f64) -> Result<Buf, String> {
+    /// `limit`: nur Ereignisse, die vor diesem Zeitpunkt (Sekunden) beginnen, werden gespielt;
+    /// ihr Ausklang läuft bis `secs` weiter (für Schleifen).
+    pub fn render(&self, secs: f64, limit: f64, bar_s: f64) -> Result<Buf, String> {
         let n = (secs * SR) as usize;
         match self {
-            Track::Play { events, voice, interp } => interp.render_play(events, voice.as_ref(), n, bar_s),
+            Track::Play { events, voice, interp } => interp.render_play(events, voice.as_ref(), n, limit, bar_s),
             Track::Gain(t, g) => {
-                let mut b = t.render(secs, bar_s)?;
+                let mut b = t.render(secs, limit, bar_s)?;
                 // feste Verstärkung einmal rechnen, Signale je Abtastwert lesen
                 let fixed = match g {
                     crate::value::Value::Sig(_) => None,
@@ -490,12 +492,12 @@ impl Track {
             Track::Sum(v) => {
                 let mut acc = vec![[0.0; 2]; n];
                 for t in v {
-                    add_into(&mut acc, &t.render(secs, bar_s)?, 0);
+                    add_into(&mut acc, &t.render(secs, limit, bar_s)?, 0);
                 }
                 Ok(acc)
             }
             Track::Fx(t, g) => {
-                let b = t.render(secs, bar_s)?;
+                let b = t.render(secs, limit, bar_s)?;
                 let mut p = Proc::new(g, 0.0, 1.0 / bar_s);
                 Ok(p.run(b.len(), b.len(), Some(&b)))
             }
