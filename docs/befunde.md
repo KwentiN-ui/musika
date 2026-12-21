@@ -159,3 +159,9 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - Prüferfehler behoben, die Stücke 2, 13 und die Bibliothek (`wide`) betrafen: `smooth` behielt die Größe nicht (geglättete Frequenz galt als Zahl), `square(0.3)` ohne Frequenz galt als Signal statt als Form. Beides zeigte erst `musika check` ohne Kopfzeile; Bibliotheksfehler sind unsichtbar (Kandidat: Bibliothek im Prüftest prüfen).
 - Stück 13 geändert: `each` auf dem Ablauf ersetzt durch eine Funktion `fill(a)` je Abschnitt; `notes(...)` und `tension` ausgeschrieben; `with(accent: 0)` für `acid`. Stück 14 nutzt `at(...)` in `curve` und englische Markennamen. Beide haben Kopfzeilen (CI scharf) und Klangtests (4 s).
 - **Rechenzeit**: Stück 13 ganz (205 s) braucht im Release-Build rund 9,5 min, also 2,7-fache Echtzeit. Für die Werkbank (Schleife von 8 Takten) kein Thema, für Ganz-Song-Wiedergabe schon (Steuerrate, Stimmenvorrat, Filterkoeffizienten, siehe offene Punkte).
+
+## Stufe 4d und Review zu 4c
+- Ablaufansicht in der Zelle eines `sequence`-Ablaufs: Abschnittsblöcke mit Namen, je Feld eine Spur, Schleifenfenster markiert. Feld „from bar“ setzt den Schleifenanfang; Wiedergabe und Sonden rechnen ab dort (Hall/Echo ohne Vorlauf, siehe bauplan 4e).
+- `curve` behält die Größe der Werte (Hz bleibt Hz). Formen wie `square(0.3)` sind nicht aufrufbar (`each`, `every`).
+- `step` bleibt Momentaufnahme von Takt 0 (kein fester Takt bei wechselnder Elementzahl).
+- Konzept-Thread (14:47): `curve([at(..)])` ist die gültige Form. `each` steht vor `sequence` auf der Abschnittsliste und muss Namen behalten (Element, das nur auf eine Definition verweist, trägt deren Namen); Nachzug folgt, Stück 13 danach wieder so. Rechenzeit: erst messen, dann Maßnahmen (bauplan 4e).
