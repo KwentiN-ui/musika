@@ -38,7 +38,7 @@ r2 = hook | change(drum_parts: stack(root_note, "~ 4 ~ 4"))
 r3 = hook | change(key: scale(b3, minor))                                                  # Rückung
 
 fill(a) = a | at_end(1 bar, drum_parts: roll)              # Wirbel vor jedem Wechsel
-flow = sequence([fill(intro), s1: fill(verse), r1: fill(hook), fill(s2), fill(r2), bridge: fill(bridge), r3: fill(r3), fill(outro)])
+flow = [intro, s1: verse, r1: hook, s2, r2, bridge, r3, outro] | each(fill) | sequence
 
 # --- Einmaliges -------------------------------------------------------------
 interjections = arrangement([

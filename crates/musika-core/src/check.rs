@@ -1586,14 +1586,40 @@ impl Cx<'_> {
 
     /// Typ von `sequence` über Bündel: Felder über die Songzeit, benannte Abschnitte, Gesamtlänge.
     /// Jeder Abschnitt braucht `length`; Felder dürfen in einzelnen Abschnitten fehlen.
+    /// Typ eines Abschnitts nach `each(f)`: `f` wird auf den Typ des Elements angewandt.
+    fn map_section(&mut self, call: &Arc<Node>, f: &Arc<Node>, elem: Ty, node: &Arc<Node>, env: &Env) -> R {
+        let ft = self.ty_of(f, env)?;
+        let Ty::Func(cands) = &ft else {
+            return Err(self.report(
+                f,
+                format!("`each` expects a function for `f`, found: {}", ft.name()),
+                None,
+                vec![],
+            ));
+        };
+        let mut acc: Option<Ty> = None;
+        for c in cands.iter() {
+            let t = self.apply(
+                call,
+                c,
+                &[TArg { key: ParamKey::Builtin(BuiltinParam::In), ty: elem.clone(), node: node.clone() }],
+            )?;
+            acc = Some(match acc {
+                None => t,
+                Some(x) => unify(&x, &t).unwrap_or(t),
+            });
+        }
+        acc.ok_or(Fail::Silent)
+    }
+
     fn flow_ty(&mut self, list: &Arc<Node>, env: &Env) -> R {
         use crate::builtins::BuiltinField as F;
         let bars = Ty::Num(Dim::BARS);
-        let Expr::List(items) = &list.expr else {
+        let Some((items, func)) = flow_source(list) else {
             return Err(self.report(
                 list,
                 "`sequence` over bundles needs the sections written out as a list",
-                Some("Name the sections in the list itself: `sequence([intro: a, b])`.".into()),
+                Some("Name the sections in the list itself: `sequence([intro: a, b])`, optionally `[..] | each(f) | sequence`.".into()),
                 vec![],
             ));
         };
@@ -1603,7 +1629,11 @@ impl Cx<'_> {
         let mut out: Vec<(FieldKey, Ty)> = vec![];
         let mut labels: Vec<(FieldKey, Arc<Node>)> = vec![];
         for i in items {
-            let t = self.ty_of(&i.value, env)?;
+            let mut t = self.ty_of(&i.value, env)?;
+            if let Some(f) = &func {
+                t = self.map_section(list, f, t, &i.value, env)?;
+            }
+            let label = i.label.or_else(|| implicit_label(self.p, &i.value));
             let Ty::Bundle(fs) = t else {
                 return Err(self.report(&i.value, format!("`sequence` mixes bundles and {}", t.name()), None, vec![]));
             };
@@ -1640,7 +1670,7 @@ impl Cx<'_> {
                     None => out.push((*k, t)),
                 }
             }
-            if let Some(l) = i.label {
+            if let Some(l) = label {
                 if labels.iter().any(|(x, _)| *x == l) || meta.contains(&l) {
                     let lname = self.field_name(l);
                     return Err(self.report(&i.value, format!("The section name `{lname}` {taken}"), None, vec![]));
@@ -1752,4 +1782,27 @@ fn fmt_num(v: f64) -> String {
     } else {
         format!("{v:.2}")
     }
+}
+
+/// Elemente und ggf. Abbildungsfunktion einer Ablaufquelle: `[a, s: b]` oder `[a, s: b] | each(f)`.
+pub fn flow_source(list: &Arc<Node>) -> Option<(&Vec<ListItem>, Option<Arc<Node>>)> {
+    match &list.expr {
+        Expr::List(items) => Some((items, None)),
+        Expr::Call { func, args } if matches!(func.expr, Expr::Builtin(BuiltinId::Jeder)) => {
+            let get = |p| args.iter().find(|a| a.key == ParamKey::Builtin(p)).map(|a| &a.value);
+            match (&get(BuiltinParam::In)?.expr, get(BuiltinParam::F)?) {
+                (Expr::List(items), f) => Some((items, Some(f.clone()))),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Ein Element, das nur auf eine Definition verweist, trägt deren Namen als Abschnittsnamen
+/// (nur wenn dieser Name als Feld vorkommt, z. B. durch `flow.bridge`).
+pub fn implicit_label(p: &Project, n: &Node) -> Option<FieldKey> {
+    let Expr::Def(id) = &n.expr else { return None };
+    let name = &p.defs.iter().find(|d| d.id == *id)?.name;
+    p.fields.iter().find(|f| &f.name == name).map(|f| FieldKey::User(f.id))
 }

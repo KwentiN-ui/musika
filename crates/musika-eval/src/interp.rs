@@ -634,9 +634,14 @@ impl Interp {
                 let Value::List(l) = self.need(&args, P::Liste)? else { return Err("sequence needs a list".into()) };
                 if l.items.first().is_some_and(|v| matches!(v, Value::Bundle(_))) {
                     let labels: Vec<Option<FieldKey>> = match Self::raw(&args, P::Liste) {
-                        Some(Src::Node(n, _)) => match &n.expr {
-                            Expr::List(items) => items.iter().map(|i| i.label).collect(),
-                            _ => vec![],
+                        Some(Src::Node(n, _)) => match musika_core::check::flow_source(n) {
+                            Some((items, _)) => items
+                                .iter()
+                                .map(|i| {
+                                    i.label.or_else(|| musika_core::check::implicit_label(&self.project, &i.value))
+                                })
+                                .collect(),
+                            None => vec![],
                         },
                         _ => vec![],
                     };
