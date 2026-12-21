@@ -109,10 +109,17 @@ pub fn paint(ui: &Ui, boxes: &[TileBox], selected: Option<Id<Tile>>) {
             }
             BoxKind::Rest => {
                 p.rect_filled(b.rect.shrink(1.0), 3.0, Color32::from_gray(38));
+                p.rect_stroke(
+                    b.rect.shrink(1.0),
+                    3.0,
+                    Stroke::new(1.5, Color32::from_gray(120)),
+                    egui::StrokeKind::Inside,
+                );
             }
             BoxKind::Leaf(d) => {
                 let r = b.rect.shrink(1.0);
                 p.rect_filled(r, 3.0, Color32::from_gray(38));
+                p.rect_stroke(r, 3.0, Stroke::new(1.5, Color32::from_gray(120)), egui::StrokeKind::Inside);
                 // Balkenhöhe nach Stufe
                 let h = r.height() * (0.25 + 0.75 * (((d - 1).rem_euclid(7)) as f32 + 1.0) / 7.0);
                 let bar = Rect::from_min_max(
@@ -156,6 +163,11 @@ pub fn neighbour_leaf(boxes: &[TileBox], from: Id<Tile>, step: i32) -> Option<Id
 
 /// Rein: Ereignisse in einem Rechteck über `cycles` Durchläufe (Zeit 0..cycles*length).
 pub fn preview_layout(events: &[Event], rect: Rect, total_bars: f32) -> Vec<(Rect, i32)> {
+    let degs = || events.iter().filter_map(|e| if let Value::Degree(d) = e.value { Some(d) } else { None });
+    // Zeilenbereich folgt den vorkommenden Stufen (mindestens 1..8), Oktaven darüber/darunter bleiben sichtbar.
+    let lo = degs().min().unwrap_or(1).min(1);
+    let hi = degs().max().unwrap_or(8).max(8);
+    let rows = (hi - lo + 1) as f32;
     events
         .iter()
         .filter_map(|e| {
@@ -164,9 +176,8 @@ pub fn preview_layout(events: &[Event], rect: Rect, total_bars: f32) -> Vec<(Rec
                 rect.left() + rect.width() * (*e.span.start.numer() as f32 / *e.span.start.denom() as f32) / total_bars;
             let x1 =
                 rect.left() + rect.width() * (*e.span.end.numer() as f32 / *e.span.end.denom() as f32) / total_bars;
-            let row = (d.clamp(1, 8) - 1) as f32 / 8.0;
-            let h = rect.height() / 8.0;
-            let y = rect.bottom() - h - row * rect.height();
+            let h = rect.height() / rows;
+            let y = rect.bottom() - h - (d - lo) as f32 * h;
             Some((
                 Rect::from_min_max(Pos2::new(x0 + 1.0, y + 1.0), Pos2::new((x1 - 1.0).max(x0 + 2.0), y + h - 1.0)),
                 d,

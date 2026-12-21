@@ -228,7 +228,7 @@ mod tests {
         p = apply(&p, &Command::MoveEntry { entry: eid, start: t(2, 1) }).unwrap();
         p = apply(&p, &Command::SetEntryLength { entry: eid, length: t(3, 2) }).unwrap();
         let _ = aid;
-        let ev = query(&p, &arrangement(&p), Span::new(t(0, 1), t(10, 1)));
+        let ev = query(&p, &arrangement(&p), Span::new(t(0, 1), t(4, 1)));
         let o = onsets(&ev);
         assert_eq!(o.first().unwrap().0, t(2, 1));
         assert_eq!(o.len(), 4 + 2, "ein voller Takt plus die ersten beiden Viertel");

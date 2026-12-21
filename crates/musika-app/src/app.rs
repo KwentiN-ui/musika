@@ -368,7 +368,7 @@ impl App {
                     if pressed(Key::ArrowUp) {
                         cmds.push((Command::SetTileValue { tile: t, degree: Some(d + 1) }, None));
                     }
-                    if pressed(Key::ArrowDown) && d > 1 {
+                    if pressed(Key::ArrowDown) && d > -14 {
                         cmds.push((Command::SetTileValue { tile: t, degree: Some(d - 1) }, None));
                     }
                 }
