@@ -17,6 +17,9 @@ pub struct Core {
     pos: AtomicU64,
     playing: AtomicBool,
     looping: AtomicBool,
+    /// Noch erlaubte Abtastwerte (Quellrate), danach Stille ohne Fortschritt; `u64::MAX` = unbegrenzt.
+    /// Beim Scrubben spielt jede Bewegung nur kurz, bei stillstehender Maus herrscht Stille.
+    hold: AtomicU64,
 }
 
 impl Default for Core {
@@ -26,6 +29,7 @@ impl Default for Core {
             pos: AtomicU64::new(0f64.to_bits()),
             playing: AtomicBool::new(false),
             looping: AtomicBool::new(true),
+            hold: AtomicU64::new(u64::MAX),
         }
     }
 }
@@ -60,6 +64,15 @@ impl Core {
     pub fn seek_secs(&self, s: f64) {
         self.pos.store((s * SOURCE_RATE).to_bits(), Ordering::Relaxed);
     }
+    /// Springen beim Scrubben: spielt von dort nur `burst` Sekunden, dann Stille bis zur nächsten Bewegung.
+    pub fn scrub_to(&self, s: f64, burst: f64) {
+        self.seek_secs(s);
+        self.hold.store((burst * SOURCE_RATE) as u64, Ordering::Relaxed);
+    }
+    /// Scrubben beendet: normal weiterspielen.
+    pub fn release_scrub(&self) {
+        self.hold.store(u64::MAX, Ordering::Relaxed);
+    }
     pub fn position_secs(&self) -> f64 {
         f64::from_bits(self.pos.load(Ordering::Relaxed)) / SOURCE_RATE
     }
@@ -68,6 +81,9 @@ impl Core {
     pub fn fill(&self, out: &mut [f32], channels: usize, rate: f64) {
         out.fill(0.0);
         if !self.playing.load(Ordering::Relaxed) || channels == 0 {
+            return;
+        }
+        if self.hold.load(Ordering::Relaxed) == 0 {
             return;
         }
         let buf = match self.buf.try_lock() {
@@ -81,7 +97,11 @@ impl Core {
         let looping = self.looping.load(Ordering::Relaxed);
         let step = SOURCE_RATE / rate;
         let mut pos = f64::from_bits(self.pos.load(Ordering::Relaxed));
+        let mut left = self.hold.load(Ordering::Relaxed);
         for frame in out.chunks_mut(channels) {
+            if left == 0 {
+                break;
+            }
             let mut i = pos.floor() as usize;
             if i + 1 >= len {
                 if looping {
@@ -102,6 +122,12 @@ impl Core {
                 frame[1] = r;
             }
             pos += step;
+            if left != u64::MAX {
+                left = left.saturating_sub(step.ceil() as u64);
+            }
+        }
+        if left != u64::MAX {
+            self.hold.store(left, Ordering::Relaxed);
         }
         self.pos.store(pos.to_bits(), Ordering::Relaxed);
     }
@@ -177,6 +203,24 @@ mod tests {
         c.seek_secs(5.0 / SOURCE_RATE);
         c.fill(&mut big, 2, SOURCE_RATE);
         assert!(!c.is_playing(), "without loop it stops at the end");
+    }
+
+    #[test]
+    fn scrubbing_plays_a_short_burst_then_goes_silent() {
+        let c = Core::new();
+        c.set_buffer(ramp(1000));
+        c.play();
+        c.scrub_to(100.0 / SOURCE_RATE, 20.0 / SOURCE_RATE);
+        let mut out = [0.0f32; 80];
+        c.fill(&mut out, 2, SOURCE_RATE);
+        assert!(out[..40].iter().any(|x| *x != 0.0), "burst");
+        assert!(out[44..].iter().all(|x| *x == 0.0), "then silence");
+        let pos = c.position_secs();
+        c.fill(&mut out, 2, SOURCE_RATE);
+        assert_eq!(c.position_secs(), pos, "no progress while held");
+        c.release_scrub();
+        c.fill(&mut out, 2, SOURCE_RATE);
+        assert!(out.iter().any(|x| *x != 0.0));
     }
 
     #[test]

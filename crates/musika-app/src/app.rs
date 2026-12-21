@@ -26,6 +26,8 @@ pub struct App {
     autoplay: bool,
     pub status: String,
     pub bars: i64,
+    /// Ruler/probe scrubbing in progress (last position as fraction of the loop)
+    scrub: Option<f32>,
     /// Länge des gerade eingesetzten Puffers in Takten (0 = noch keiner)
     buf_bars: i64,
     /// erster Takt des Schleifenfensters (0-basiert)
@@ -74,6 +76,7 @@ impl App {
             autoplay: false,
             status,
             bars: 8,
+            scrub: None,
             buf_bars: 0,
             from_bar: 0,
             scroll_to: None,
@@ -275,6 +278,12 @@ impl App {
                 }
             });
         });
+        if self.scrub.is_some() && !ui.input(|i| i.pointer.any_down()) {
+            self.scrub = None;
+            if let Some(c) = &self.core {
+                c.release_scrub();
+            }
+        }
         let playing = self.core.as_ref().is_some_and(|c| c.is_playing());
         if playing {
             // Abspielmarke flüssig halten: jeder Frame (bei vsync), auch wenn die Maus still steht
@@ -358,7 +367,7 @@ impl App {
             ui.weak("Ctrl+Enter applies a cell, Alt+Up/Down turns the number at the cursor");
         });
         if let Some(f) = self.ruler(ui) {
-            self.seek_fraction(f);
+            self.scrub_fraction(f);
         }
     }
 
@@ -376,6 +385,18 @@ impl App {
         let c = self.core.as_ref()?;
         let total = self.bars as f64 * self.bar_secs;
         (total > 0.0).then(|| (c.position_secs() / total).clamp(0.0, 1.0) as f32)
+    }
+
+    /// Scrubben mit der Maus: jede Bewegung spielt kurz, bei stillstehender Maus ist es still.
+    fn scrub_fraction(&mut self, f: f32) {
+        if self.scrub.is_some_and(|l| (l - f).abs() < 1e-6) {
+            return;
+        }
+        self.scrub = Some(f);
+        if let Some(c) = &self.core {
+            let secs = (f.clamp(0.0, 1.0) as f64 * self.bars as f64).min(self.buffer_bars() as f64 - 0.01);
+            c.scrub_to(secs * self.bar_secs, 0.12);
+        }
     }
 
     pub fn seek_fraction(&mut self, f: f32) {
@@ -619,7 +640,7 @@ impl App {
                 if let Some(f) =
                     draw_probe(ui, &i.probe, self.analysis.probe_bars, self.analysis.probe_from, self.playhead())
                 {
-                    self.seek_fraction(f);
+                    self.scrub_fraction(f);
                 }
             }
         });
