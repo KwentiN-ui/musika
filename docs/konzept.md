@@ -23,10 +23,10 @@ Das Werkzeug darf Einarbeitung verlangen.
 
 ## Die Sprache in einem Absatz
 
-Ein Stück ist eine Menge benannter Definitionen; `ausgang` ist, was klingt. Es gibt Zahlen mit Einheiten,
+Ein Stück ist eine Menge benannter Definitionen; `output` ist, was klingt. Es gibt Zahlen mit Einheiten,
 Listen, Bündel und Funktionen, und zwei Zeitformen: Signale und Ereignisse. Muster sind bloße Zahlenfolgen
-mit Zeitbezug und bekommen ihre Bedeutung durch `wählen` aus einer Liste (Tonart, Akkord, Kit).
-`spielen` macht aus Ereignissen Klang, eine Stimme je Ereignis; die Stimme sieht ihr Ereignis als
+mit Zeitbezug und bekommen ihre Bedeutung durch `pick` aus einer Liste (Tonart, Akkord, Kit).
+`play` macht aus Ereignissen Klang, eine Stimme je Ereignis; die Stimme sieht ihr Ereignis als
 Steuersignale mit Tor. Jeder Eingang nimmt ein Signal. Klang wird zeitkontinuierlich beschrieben,
 Rückkopplung ist erlaubt, wenn sie durch ein Gedächtnis läuft. Identität hängt an IDs, nie an Namen.
 
@@ -46,18 +46,18 @@ Rückkopplung ist erlaubt, wenn sie durch ein Gedächtnis läuft. Identität hä
 ## Was sich gegenüber Entwurf 5 ändert
 
 - Neu: Textform als vollwertige Ansicht; Stimme als Bündel von Signalen mit Tor; Verteilen über Listen;
-  Struktur von links; Rückkopplung über `integral` und `verzögerung`; Frequenz und Pegel als affine Größen;
-  `ausgang` als Definition statt eines Mischpult-Konzepts.
+  Struktur von links; Rückkopplung über `integral` und `delay`; Frequenz und Pegel als affine Größen;
+  `output` als Definition statt eines Mischpult-Konzepts.
 - Entfällt: Arbeitsbereiche als feste Bildschirme, Kartenkette als einzige Darstellung, die Kaskade für Vorgaben,
   eigene Funktionen für Arpeggio, Akkord, Sidechain, LFO, Abwürgen.
-- Bleibt: vier Begriffe (Verlauf, Quelle, Funktion, Name), Listen und `wählen`, Bündel und Abschnitte,
+- Bleibt: vier Begriffe (Verlauf, Quelle, Funktion, Name), Listen und `pick`, Bündel und Abschnitte,
   Kachel-Editor als Fach-Editor für Muster, unveränderliches Projekt mit Rückgängig, Typprüfer mit sichtbaren Fehlern.
 
 ## Was der bisherige Code davon schon ist
 
 Der Kern aus Stufe 1 und der laufende Umbau (Listen, `pick`, `play`) sind ein Ausschnitt dieser Sprache:
 Ausdrucksbaum mit IDs, reine Musterabfrage, Typprüfer, Klangplan mit nahtlosem Tausch.
-Es fehlen: Einheitenrechnung, eigene Funktionen, Verteilen, Stimme als Funktion, `integral`/`verzögerung`, Textform.
+Es fehlen: Einheitenrechnung, eigene Funktionen, Verteilen, Stimme als Funktion, `integral`/`delay`, Textform.
 
 ## Vorgeschlagener nächster Schritt
 

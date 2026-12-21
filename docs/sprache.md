@@ -5,7 +5,7 @@ Die Oberfläche (`werkbank.md`) ist ein Editor für diese Sprache; nichts hier h
 
 ## 1. Grundidee
 
-Ein Stück ist eine Menge benannter Definitionen. Zwei sind besonders: `ausgang` ist das, was klingt,
+Ein Stück ist eine Menge benannter Definitionen. Zwei sind besonders: `output` ist das, was klingt,
 und `tempo` verbindet Musikzeit mit Sekunden (beide dürfen sich über die Zeit ändern).
 Jede Definition ist ein Ausdruck aus Quellen (von Hand gemachte Werte) und Funktionen.
 Es gibt keine Befehle und keinen Ablauf: Die Sprache beschreibt, was gilt, nicht was zu tun ist.
@@ -33,20 +33,20 @@ Vorbilder, bewusst gemischt:
 |---|---|---|
 | ohne | `0.5`, `30 %` | |
 | Zeit | `50 ms`, `1.5 s` | physikalisch |
-| Musikzeit | `1 T`, `1/8 T` | Takte, exakte Brüche; das Tempo rechnet in Sekunden um |
-| Frequenz | `440 Hz`, `2 kHz`, `a4`, `fis3`, `es2` | logarithmische Größe; Notennamen immer mit Oktave (sonst wären `a`, `d`, `e`, `h` keine freien Namen mehr) |
-| Intervall | `7 ht`, `2 okt`, `10 cent` | Frequenz + Intervall = Frequenz |
+| Musikzeit | `1 bar`, `1/8 bar` | Takte, exakte Brüche; das Tempo rechnet in Sekunden um |
+| Frequenz | `440 Hz`, `2 kHz`, `a4`, `fs3`, `eb2` | logarithmische Größe; Notennamen immer mit Oktave (sonst wären `a`, `b`, `d`, `e` keine freien Namen mehr) |
+| Intervall | `7 ht`, `2 oct`, `10 cent` | Frequenz + Intervall = Frequenz |
 | Pegel | `-6 dB` | Signal * Pegel verstärkt; Pegel + Pegel addiert sich |
 
 Rechnen prüft Dimensionen (`1 / 440 Hz` ist eine Zeit, `Hz + dB` ist ein Fehler).
 Wo eine Zeit erwartet wird, darf Musikzeit stehen; umgerechnet wird laufend über `tempo`.
-Wahrheitswerte werden nicht stillschweigend zu Zahlen (`wenn(bedingung, dann, sonst)`).
+Wahrheitswerte werden nicht stillschweigend zu Zahlen (`if(condition, then, fallback)`).
 Frequenz und Pegel sind affin: Man addiert Abstände, nicht Punkte.
 
 ### Zusammengesetzte
 - **Liste<T>**: `[a, b, c]`, gezählt ab 1, mit Fortsetzungsregel (wiederholen, versetzt wiederholen, begrenzen).
-- **Bündel**: `{ feld: wert, ... }`, Zugriff mit Punkt, `ändern(...)` liefert eine Abwandlung.
-- **Funktion**: `x -> ausdruck` oder benannt `f(x, y: vorgabe) = ausdruck`.
+- **Bündel**: `{ field: value, ... }`, Zugriff mit Punkt, `change(...)` liefert eine Abwandlung.
+- **Funktion**: `x -> ausdruck` oder benannt `f(x, y: default) = ausdruck`.
 
 ### Zeitformen
 Jeder Wert hat eine von zwei Zeitformen; ein fester Wert passt in beide.
@@ -56,14 +56,14 @@ Jeder Wert hat eine von zwei Zeitformen; ein fester Wert passt in beide.
 | **Signal<T>** | zu jedem Zeitpunkt ein Wert | Tonsignal, Reglerfahrt, LFO, aktuelle Tonart |
 | **Ereignisse<T>** | einzelne Vorkommnisse mit Beginn, Dauer und Wert | Noten, Schläge, Akkordwechsel |
 
-Ein Ereignis ist ein Bündel: mindestens `wert` und `stärke`, dazu beliebige Felder. Beginn und Dauer gehören zum Ereignis.
+Ein Ereignis ist ein Bündel: mindestens `value` und `strength`, dazu beliebige Felder. Beginn und Dauer gehören zum Ereignis.
 Das Tonsignal ist ein Signal<Zahl>; Stereo ist eine Liste aus zwei Signalen.
 
 ## 3. Die acht Regeln
 
 1. **Fest passt überall.** Wo ein Signal oder Ereignisse erwartet werden, darf ein fester Wert stehen.
 2. **Halten.** Wo ein Signal erwartet wird, dürfen Ereignisse stehen: Es gilt der Wert des letzten Ereignisses.
-3. **Struktur von links.** Verknüpft man Ereignisse mit etwas anderem (`a + b`, `mit(...)`), bestimmt die linke
+3. **Struktur von links.** Verknüpft man Ereignisse mit etwas anderem (`a + b`, `with(...)`), bestimmt die linke
    Seite, wann etwas passiert. Die rechte Seite wird am Beginn jedes Ereignisses abgelesen.
 4. **Verteilen.** Bekommt eine Funktion eine Liste, wo sie einen Einzelwert erwartet, läuft sie je Element
    und liefert eine Liste. Mehrere Listen laufen parallel, Einzelwerte gelten für alle.
@@ -75,7 +75,7 @@ Das Tonsignal ist ein Signal<Zahl>; Stereo ist eine Liste aus zwei Signalen.
 5. **Lokale Zeit.** Namen meinen den Verlauf in Songzeit. In einem Behälter (Kachel, Eintrag einer Folge)
    und in einer Stimme beginnt die Zeit bei null.
 6. **Kein Kreis ohne Gedächtnis.** Eine Definition darf auf sich selbst verweisen, wenn der Kreis durch
-   `integral` oder `verzögerung` läuft. Sonst ist es ein Fehler.
+   `integral` oder `delay` läuft. Sonst ist es ein Fehler.
 7. **Bedeutung je Abtastwert.** Jeder Eingang wird gedanklich zu jedem Zeitpunkt ausgewertet.
    Was sich langsam oder gar nicht ändert, rechnet der Übersetzer von sich aus seltener. Es gibt keine Raten in der Sprache.
 8. **Identität über IDs.** Gespeichert werden Verweise auf IDs. Namen, auch die der eingebauten Funktionen,
@@ -87,12 +87,12 @@ Das Tonsignal ist ein Signal<Zahl>; Stereo ist eine Liste aus zwei Signalen.
 |---|---|---|
 | Inhalt | Ereignisse und daraus gehaltene Werte | Tonsignale und alles mit Gedächtnis |
 | Auswertung | rein: jede Zeitspanne direkt abfragbar, auch die Zukunft | kausal: von vorne nach hinten |
-| Erlaubt | Vorschau, Springen, Vorausschauen (`binden`, `abschneiden`) | Filter, Verzögerung, Rückkopplung |
+| Erlaubt | Vorschau, Springen, Vorausschauen (`tie`, `choke`) | Filter, Verzögerung, Rückkopplung |
 | Zufall | Funktion von Zeit und Startwert | Rauschen mit Startwert |
 
 Brücken:
-- `spielen` (Ereignisse → Signal, eine Stimme je Ereignis),
-- `auslösen(kurve)` (Ereignisse → Signal, jede Auslösung startet eine Kurve),
+- `play` (Ereignisse → Signal, eine Stimme je Ereignis),
+- `trigger(curve)` (Ereignisse → Signal, jede Auslösung startet eine Kurve),
 - Halten (Regel 2) und Ablesen (Regel 3),
 - `erkennen...` (Signal → Ereignisse, mit Verzögerung; für Aufnahmen und Einsummen).
 
@@ -121,51 +121,55 @@ Die Werte sind Zahlen (oder Namen). Ein Muster weiß nicht, wofür es verwendet 
 
 ### Lineare Quellen und lange Form
 Nicht alles ist eine Schleife. Neben dem zyklischen Muster gibt es:
-- `noten(...)`: frei gesetzte Ereignisse über eine feste Länge (Fach-Editor: Notenblatt). Für Durchkomponiertes.
-- `folge([a, b, ...])`: reiht Werte hintereinander. Elemente können benannt sein (`s1: strophe`); dann sind
-  `ablauf.s1.beginn`, `.ende`, `.länge` verfügbar.
-- `anordnung([bei(zeitpunkt, wert), ...])`: frei platzierte Einwürfe in Songzeit, verankert an Abschnitten.
-- Auf Bündeln: `ändern`, `nur(felder)`, `ohne(felder)`, `am_ende(dauer, feld: wert)`, `am_anfang(...)`.
-- Auf Listen: `jeder(f)` wendet eine Funktion auf jedes Element an (z. B. Übergänge für alle Abschnitte).
-- `ersetzen(ab, bis, durch)` tauscht einen Zeitbereich. `überlagern(b)` legt Ereignisse dazu.
-- In jedem Behälter steht `exemplar` bereit: die laufende Nummer der Verwendung.
-- **Marken** sind benannte Zeitpunkte (`{ höhepunkt: 96 T }`). `kurve([marke: wert, ...])` hängt ihre Punkte daran,
-  `zwischen(von, bis)` lässt Ereignisse nur in einem Bereich durch.
+- `notes(...)`: frei gesetzte Ereignisse über eine feste Länge (Fach-Editor: Notenblatt). Für Durchkomponiertes.
+- `sequence([a, b, ...])`: reiht Werte hintereinander. Elemente können benannt sein (`s1: verse`); dann sind
+  `flow.s1.start`, `.end`, `.length` verfügbar.
+- `arrangement([at(zeitpunkt, value), ...])`: frei platzierte Einwürfe in Songzeit, verankert an Abschnitten.
+- Auf Bündeln: `change`, `only(fields)`, `without(fields)`, `at_end(duration, field: value)`, `at_start(...)`.
+- Auf Listen: `each(f)` wendet eine Funktion auf jedes Element an und behält die Namen der Elemente
+  (z. B. Übergänge für alle Abschnitte: `[intro, s1: verse, ...] | each(a -> a | at_end(...)) | sequence`).
+  Ein Element, das nur auf eine Definition verweist, trägt deren Namen (intern deren ID), also `flow.intro`.
+  Der Ablauf selbst ist keine Liste mehr; `each` steht deshalb vor `sequence`.
+- `replace(from, to, over)` tauscht einen Zeitbereich. `overlay(b)` legt Ereignisse dazu.
+- In jedem Behälter steht `instance` bereit: die laufende Nummer der Verwendung.
+- **Marken** sind benannte Zeitpunkte (`{ peak: 96 bar }`). `curve([at(zeit, wert), ...])` hängt ihre Punkte daran
+  (ein Punkt ist dasselbe Bündel wie ein Einwurf in `arrangement`; stückweise linear, außen gehalten),
+  `between(from, to)` lässt Ereignisse nur in einem Bereich durch.
 - Eingänge von Musterfunktionen nehmen Verläufe. Ein Muster darf sich so über den Song entwickeln und bleibt rein.
-- Ein Behälter darf einen `auftakt` haben: Ereignisse bis zu dieser Dauer vor seinem Beginn. Abgeschnitten wird nur am Ende.
+- Ein Behälter darf einen `pickup` haben: Ereignisse bis zu dieser Dauer vor seinem Beginn. Abgeschnitten wird nur am Ende.
 - Musterfunktionen mit Vorgeschichte (`lage_halten`, `laufsumme`, `zufallsweg`) rechnen ab dem Beginn ihres Behälters.
 
 ### Bedeutung geben
-`wählen(nummer, aus: Liste<T>)` macht aus Zahlen Werte. Die Nummer darf ein Muster oder ein Signal sein,
+`pick(index, of: Liste<T>)` macht aus Zahlen Werte. Die Nummer darf ein Muster oder ein Signal sein,
 die Liste darf sich über die Zeit ändern.
 Gebrochene Nummern mischen benachbarte Elemente, sofern T mischbar ist (Zahlen, Kurven).
 
-Tonart: `skala(grundton, art)` ist eine Liste von Frequenzen mit Oktav-Fortsetzung. Der Grundton ist eine
-Frequenz mit Oktave (`skala(a3, moll)`); Nummer 1 ist genau dieser Ton.
-`tonhöhe(tonart)` ist `wählen(tonart)` plus Vorzeichen (`3#`, `7b` setzen ein Feld `versatz`).
+Tonart: `scale(root, kind)` ist eine Liste von Frequenzen mit Oktav-Fortsetzung. Der Grundton ist eine
+Frequenz mit Oktave (`scale(a3, minor)`); Nummer 1 ist genau dieser Ton.
+`pitch(key)` ist `pick(key)` plus Vorzeichen (`3#`, `7b` setzen ein Feld `offset`).
 Akkorde außerhalb der Tonart: Grundton wählen, dann eine Liste von Intervallen addieren (`[0, 4, 7, 10] * 1 ht`).
 Akkord: `stufe + [0, 2, 4]`. Kit: Liste von Klängen. Umsortieren: Liste von Zahlen.
 
 ### Rechnen
 Operatoren und Vergleiche wirken auf den Wert; Regel 3 bestimmt die Struktur.
-In Ausdrücken über Ereignisse sind deren Felder direkt sichtbar (`wo(stärke > 0.5)`).
+In Ausdrücken über Ereignisse sind deren Felder direkt sichtbar (`where(strength > 0.5)`).
 
 ## 6. Klang
 
 ### Stimme
-`spielen(ereignisse, stimme, stimmen: 16)`
+`play(ereignisse, voice, voices: 16)`
 
 - Die Stimme ist eine Funktion `e -> Signal`. `e` ist das Ereignis als **Bündel von Signalen**:
-  seine Felder, dazu `e.tor` (1, solange die Note dauert), `e.dauer`, `e.verlauf` (0 bis 1 über die Note).
+  seine Felder, dazu `e.gate` (1, solange die Note dauert), `e.duration`, `e.progress` (0 bis 1 über die Note).
 - Je Ereignis wird eine Stimme belegt; die Zeit läuft in ihr ab null (Regel 5).
-- `stimmen: 1` ergibt einen einstimmigen Klang: Die Stimme bleibt bestehen, die Felder springen von Note zu Note.
-- Ohne `stimme` wird der Wert des Ereignisses als Stimme verwendet (Schlagzeug aus einem Kit).
+- `voices: 1` ergibt einen einstimmigen Klang: Die Stimme bleibt bestehen, die Felder springen von Note zu Note.
+- Ohne `voice` wird der Wert des Ereignisses als Stimme verwendet (Schlagzeug aus einem Kit).
 - Ist der Wert eine Liste, klingt jedes Element (Akkord).
 - Eine Stimme endet nach Ablauf ihres Tors, sobald ihr Ausgang still geworden ist.
 
 ### Zeitkontinuierliche Beschreibung
 Ein Klang ist ein System in physikalischen Einheiten. Die Abtastrate kommt in der Sprache nicht vor.
-`integral(x, start)` und `verzögerung(x, zeit)` sind die beiden Bausteine mit Gedächtnis; aus ihnen
+`integral(x, start)` und `delay(x, time)` sind die beiden Bausteine mit Gedächtnis; aus ihnen
 lassen sich Filter, Resonatoren, Echos und physikalische Modelle schreiben (Regel 6).
 Der Löser gehört zum Render-Profil: *Live* rechnet einfach, *Export* fein und mit Überabtastung.
 
@@ -173,12 +177,12 @@ Der Löser gehört zum Render-Profil: *Live* rechnet einfach, *Export* fein und 
 
 ```
 name = ausdruck                         # Definition; Reihenfolge ist egal
-f(x, zeit: 50 ms) = ausdruck            # Funktion mit Vorgabe
+f(x, time: 50 ms) = ausdruck            # Funktion mit Vorgabe
 f(e) =                                  # Block: lokale Definitionen, letzte Zeile ist das Ergebnis
     a = ...
     a * 2
 x | f(y) | g                            # Kette: x wird erster Eingang von f, das Ergebnis geht in g
-m -> m | schnell(2)                     # Funktion als Wert
+m -> m | fast(2)                     # Funktion als Wert
 ```
 
 `|` bindet am schwächsten. Kommentare mit `#`. Typen werden abgeleitet und nie verlangt.
@@ -189,33 +193,33 @@ Beim Einlesen werden Namen zu IDs aufgelöst, beim Anzeigen wieder eingesetzt.
 
 Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschrieben und damit öffnbar sein.
 
-**Quellen**: Zahl°, Liste°, Bündel°, Muster° (Kurzschreibweise / Kacheln), `kurve(punkte)`°, `folge(liste)`° (Anordnung),
-`aufnahme(datei)`°, `regler(vorgabe)`°, `noten(...)`° (Notenblatt), `anordnung(...)`°.
+**Quellen**: Zahl°, Liste°, Bündel°, Muster° (Kurzschreibweise / Kacheln), `curve(points)`°, `sequence(list)`° (Anordnung),
+`recording(file)`°, `knob(default)`°, `notes(...)`° (Notenblatt), `arrangement(...)`°.
 
-**Muster, zeitlich**: `schnell`°, `langsam`, `versetzen`°, `umkehren`°, `ausschnitt`°, `stapeln`°, `folge`°,
-`jede(n, f)`, `manchmal(p, f)`, `manchmal_weg(p)`, `wo(bedingung)`°, `euklid(k, n)`, `schwung(anteil)`, `schrittweite(dauer)`,
-`vermenschlichen(zeit, stärke)`, `überblenden(a, b, anteil)`, `zwischen(von, bis)`, `echo(n, abstand, f)`, `raster(teilung)`, `binden(feld)`°, `abschneiden(gruppe)`°.
+**Muster, zeitlich**: `fast`°, `slow`, `shift`°, `reverse`°, `slice`°, `stack`°, `sequence`°,
+`every(n, f)`, `sometimes(p, f)`, `drop_sometimes(p)`, `where(condition)`°, `euclid(k, n)`, `swing(amount)`, `step(duration)`,
+`humanize(time, strength)`, `crossfade(a, b, amount)`, `between(from, to)`, `echo(n, spacing, f)`, `grid(division)`, `tie(field)`°, `choke(group)`°.
 
-**Muster, Werte**: `+ - * /`° (in Ketten auch `plus`, `minus`, `mal`, `durch`), Vergleiche°, `wählen(aus)`°, `mit(feld: ...)`°, `runden`, `bereich(von, bis)`,
-`zufall(saat)`°, `rampe(von, bis)`, `sonst(vorgabe)`, `wenn(bedingung, dann, sonst)`°.
+**Muster, Werte**: `+ - * /`° (in Ketten auch `plus`, `minus`, `times`, `over`), Vergleiche°, `pick(of)`°, `with(field: ...)`°, `round`, `range(from, to)`,
+`random(seed)`°, `ramp(from, to)`, `fallback(default)`, `if(condition, then, fallback)`°.
 
-**Listen und Bündel**: `summe`, `mittel`, `drehen(n)`, `umsortieren`, `länge`, `ändern(feld: ...)`°, `skala(grundton, art)`.
+**Listen und Bündel**: `sum`, `mean`, `rotate(n)`, `reorder`, `length`, `change(field: ...)`°, `scale(root, kind)`.
 
-**Erzeuger**: `phase(frequenz)`°, `oszillator(frequenz, form)` (Form = Kurve oder eingebaute Form: `sinus`, `säge`,
-`rechteck(breite)`, `dreieck`), Kurzformen `sinus(f)`, `säge(f)`, `rauschen(farbe)`°.
+**Erzeuger**: `phase(freq)`°, `oscillator(freq, shape)` (Form = Kurve oder eingebaute Form: `sine`, `saw`,
+`square(width)`, `triangle`), Kurzformen `sine(f)`, `saw(f)`, `noise(color)`°.
 
-**Formen und Steuern**: `integral`°, `verzögerung`°, `abfall(zeit, tor)`, `adsr(tor, an, ab, halten, aus)`,
-`hüllkurve(tor, kurve)`, `auslösen(kurve)`°, `glätten(zeit)`, `pegel(signal, an, ab)`, `mal(x)`.
+**Formen und Steuern**: `integral`°, `delay`°, `decay(time, gate)`, `adsr(gate, attack, decay, sustain, of)`,
+`envelope(gate, curve)`, `trigger(curve)`°, `smooth(time)`, `level(signal, attack, decay)`, `times(x)`.
 
-**Filter**: `tiefpass`, `hochpass`, `bandpass`, `kerbe`, `allpass`, `kamm`, `equalizer` (alle mit `grenze`, `güte`).
+**Filter**: `lowpass`, `highpass`, `bandpass`, `notch`, `allpass`, `comb`, `equalizer` (alle mit `cutoff`, `q`).
 
-**Verformen**: `sättigen(form)`, `verzerren(antrieb)`, `falten`, `begrenzen`, `stufen(anzahl)`, `abtastrate(frequenz)`.
+**Verformen**: `saturate(shape)`, `distort(drive)`, `fold`, `limit`, `crush(count)`, `resample(freq)`.
 
-**Raum und Dynamik**: `hall`, `echo`, `chor`, `phaser`, `pan(lage)`, `breite`, `kompressor`.
+**Raum und Dynamik**: `reverb`, `echo`, `chorus`, `phaser`, `pan(position)`, `width`, `compressor`.
 
-**Aufnahmen**: `abspielen(aufnahme, ab, tempo)`°, `scheiben(aufnahme, n)`, `fenster(verlauf)`.
+**Aufnahmen**: `play_sample(recording, decay, tempo)`°, `chop(recording, n)`, `window(progress)`.
 
-**Brücken**: `spielen`°, `tonhöhe_erkennen`°, `einsätze_erkennen`°, `spektrum(aufnahme)`°.
+**Brücken**: `play`°, `detect_pitch`°, `detect_onsets`°, `spectrum(recording)`°.
 
 ## 9. Fehler
 
@@ -223,8 +227,8 @@ Fehler sind Teil der Sprache, im Stil des Rust-Compilers: genaue Stelle, erwarte
 Der vollständige Katalog mit Hinweisen und Laufzeitmeldungen steht in `fehler.md`.
 
 ```
-Fehler: tiefpass erwartet für `grenze` eine Frequenz, gefunden: Zeit (50 ms)
-  bass = ... | tiefpass(grenze: 50 ms)
+Fehler: lowpass erwartet für `cutoff` eine Frequenz, gefunden: Zeit (50 ms)
+  bass = ... | lowpass(cutoff: 50 ms)
                                ^^^^^ meintest du `1 / 50 ms` (= 20 Hz)?
 ```
 
@@ -244,11 +248,11 @@ Eine fehlerhafte Definition schweigt, alles andere klingt weiter.
    Trommelmodelle im hörbaren Bereich; steife Systeme sind eine bekannte Grenze.
 3. **Geschwindigkeit:** Zuerst ein blockweiser Interpreter. Wenn die in der Sprache geschriebene Bibliothek
    zu langsam wird, Übersetzung in Maschinencode (in Rust naheliegend mit Cranelift). Kein Thema für den Anfang.
-4. **Verteilen in Stimmen:** Die Liste bleibt erhalten, bis `summe` oder der Ausgang sie zusammenführt.
+4. **Verteilen in Stimmen:** Die Liste bleibt erhalten, bis `sum` oder der Ausgang sie zusammenführt.
    Der Ausgang nimmt eine Zahl (Mono) oder eine Zweierliste (Stereo); alles andere ist ein Typfehler mit Vorschlag.
 5. **Felder in Ereignis-Ausdrücken** sind direkt sichtbar und haben Vorrang vor gleichnamigen Definitionen;
    die Werkbank färbt sie anders ein.
-6. **Taktart:** `1 T` ist ein Takt der globalen Definition `taktart` (Vorgabe 4/4).
+6. **Taktart:** `1 bar` ist ein Takt der globalen Definition `taktart` (Vorgabe 4/4).
 
 ## 12. Offen
 
