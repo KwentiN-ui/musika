@@ -594,7 +594,10 @@ impl App {
                     ui.label(RichText::new(m).monospace().color(Color32::from_rgb(220, 110, 110)));
                 }
                 if !live {
-                    if let Some(new) = knob_row(ui, &self.cells[k]).or_else(|| tile_row(ui, &self.cells[k])) {
+                    if let Some(new) = knob_row(ui, &self.cells[k])
+                        .or_else(|| tile_row(ui, &self.cells[k]))
+                        .or_else(|| roll_row(ui, &self.cells[k]))
+                    {
                         self.cells[k] = new;
                         self.commit(k);
                     }
@@ -611,6 +614,57 @@ impl App {
             frame.response.scroll_to_me(Some(egui::Align::Center));
         }
     }
+}
+
+/// Notenblatt für `notes(...)`: Klick auf eine leere Stelle setzt eine Note (Achtelraster, Viertel lang),
+/// Klick auf eine Note entfernt sie. Gibt den neuen Zellentext zurück.
+fn roll_row(ui: &mut Ui, text: &str) -> Option<String> {
+    use crate::roll::Frac;
+    let r = crate::roll::find(text)?;
+    let end = r.notes.iter().map(|n| (n.start.f() + n.dur.f()).ceil() as i64).max().unwrap_or(0).max(4);
+    let (mut lo, mut hi) = r.notes.iter().fold((i64::MAX, i64::MIN), |(a, b), n| (a.min(n.value), b.max(n.value)));
+    if lo > hi {
+        (lo, hi) = (0, 7);
+    }
+    let (lo, hi) = (lo - 1, (hi + 1).max(lo + 6));
+    let rows = (hi - lo + 1) as f32;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 110.0), egui::Sense::click());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 2.0, Color32::from_gray(24));
+    let x_of = |t: f64| rect.left() + (t / end as f64) as f32 * rect.width();
+    let y_of = |v: i64| rect.bottom() - (v - lo + 1) as f32 / rows * rect.height();
+    for b in 0..=end {
+        let x = x_of(b as f64);
+        p.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(1.0, Color32::from_gray(50)),
+        );
+    }
+    let note_rects: Vec<egui::Rect> = r
+        .notes
+        .iter()
+        .map(|n| {
+            let (x0, x1) = (x_of(n.start.f()), x_of(n.start.f() + n.dur.f()));
+            egui::Rect::from_min_max(
+                egui::pos2(x0, y_of(n.value)),
+                egui::pos2((x1 - 1.0).max(x0 + 2.0), y_of(n.value) + rect.height() / rows - 1.0),
+            )
+        })
+        .collect();
+    for nr in &note_rects {
+        p.rect_filled(*nr, 1.0, Color32::from_rgb(70, 200, 170));
+    }
+    if resp.clicked() {
+        let pos = resp.interact_pointer_pos()?;
+        if let Some(i) = note_rects.iter().position(|nr| nr.contains(pos)) {
+            return r.remove(text, i);
+        }
+        let t = ((pos.x - rect.left()) / rect.width()) as f64 * end as f64;
+        let eighths = (t * 8.0).floor().max(0.0) as i64;
+        let value = lo + ((rect.bottom() - pos.y) / rect.height() * rows).floor() as i64;
+        return Some(r.add(text, Frac(eighths, 8), Frac(2, 8), value));
+    }
+    None
 }
 
 /// Regler für `name = zahl [einheit]`; gibt den neuen Zellentext zurück, wenn er bewegt wurde.
