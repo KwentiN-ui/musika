@@ -1,0 +1,146 @@
+//! Prüfen und Sonden: je Zelle Typ, Meldungen und eine Vorschau des Werts.
+use crate::doc::{cell_name, join_cells};
+use musika_core::Time;
+use musika_eval::{Interp, Value};
+use num_rational::Ratio;
+use std::collections::HashMap;
+
+#[derive(Clone, Debug)]
+pub struct Ev {
+    pub start: f64,
+    pub dur: f64,
+    /// Höhe (Halbtöne gegen a4 für Frequenzen, sonst der Zahlenwert)
+    pub y: f64,
+    pub label: String,
+    pub strength: f64,
+}
+
+#[derive(Clone, Debug)]
+pub enum Probe {
+    None,
+    Text(String),
+    Events(Vec<Ev>),
+    Curve(Vec<f64>),
+}
+
+#[derive(Clone, Debug)]
+pub struct CellInfo {
+    pub name: Option<String>,
+    pub ty: Option<String>,
+    pub messages: Vec<String>,
+    pub probe: Probe,
+    /// Ergibt Klang (Spur): kann gehört werden
+    pub sound: bool,
+}
+
+pub struct Analysis {
+    pub infos: Vec<CellInfo>,
+    pub has_output: bool,
+    pub probe_bars: i64,
+    pub has_errors: bool,
+}
+
+fn number_of(v: &Value) -> f64 {
+    match v {
+        Value::Int(i) => *i as f64,
+        Value::Num(x, musika_core::Dim::FREQ) => 12.0 * (x / 440.0).log2(),
+        Value::Num(x, _) => *x,
+        Value::List(l) => l.items.first().map_or(0.0, number_of),
+        _ => 0.0,
+    }
+}
+
+fn probe_of(v: &Value, bars: i64) -> Probe {
+    match v {
+        Value::Events(p) => {
+            let evs = p.query(musika_core::Span::new(Ratio::from_integer(0), Ratio::from_integer(bars)));
+            Probe::Events(
+                evs.iter()
+                    .take(600)
+                    .map(|e| Ev {
+                        start: ratio_f(e.start),
+                        dur: ratio_f(e.dur),
+                        y: number_of(&e.value),
+                        label: e.value.to_string(),
+                        strength: e.strength().as_f64().unwrap_or(1.0),
+                    })
+                    .collect(),
+            )
+        }
+        Value::Sig(s) => {
+            let n = 240usize;
+            Probe::Curve(
+                (0..n)
+                    .map(|i| {
+                        let t: Time = Ratio::new(i as i64 * bars * 1024 / n as i64, 1024);
+                        s.at(t).map_or(f64::NAN, |v| number_of(&v))
+                    })
+                    .collect(),
+            )
+        }
+        Value::Track(_) => Probe::Text("Klang: mit der Taste Hören abspielen".into()),
+        Value::Func(_) => Probe::Text("Funktion".into()),
+        v => Probe::Text(v.to_string()),
+    }
+}
+
+fn ratio_f(t: Time) -> f64 {
+    *t.numer() as f64 / *t.denom() as f64
+}
+
+pub fn analyze(lib: &str, cells: &[String], probe_bars: i64) -> Analysis {
+    let src = join_cells(cells);
+    // Zeilenbeginn je Zelle (1-basiert) für Lesefehler
+    let mut first_line = vec![];
+    let mut line = 1usize;
+    for c in cells {
+        first_line.push(line);
+        line += c.trim_end().lines().count().max(1) + 1;
+    }
+    let cell_of_line = |l: usize| first_line.iter().rposition(|&s| s <= l).unwrap_or(0);
+
+    let parsed = musika_text::parse_with_library(lib, &src);
+    let mut infos: Vec<CellInfo> = cells
+        .iter()
+        .map(|c| CellInfo { name: cell_name(c), ty: None, messages: vec![], probe: Probe::None, sound: false })
+        .collect();
+    for e in parsed.errors.iter().filter(|e| e.file == 0) {
+        let k = cell_of_line(e.line.max(1));
+        infos[k].messages.push(e.render(&src));
+    }
+    let (checked, diags) = parsed.check();
+    let mut by_name: HashMap<String, usize> = HashMap::new();
+    for (k, i) in infos.iter().enumerate() {
+        if let Some(n) = &i.name {
+            by_name.entry(n.clone()).or_insert(k);
+        }
+    }
+    for d in &diags {
+        if let Some(def) = parsed.project.def(d.def) {
+            if let Some(&k) = by_name.get(&def.name) {
+                infos[k].messages.push(musika_text::render_diagnostic(&parsed.project, d));
+            }
+        }
+    }
+    let has_output = parsed.project.output.is_some();
+    let has_errors = !parsed.errors.is_empty() || diags.iter().any(|d| d.class == musika_core::Class::Fehler);
+    let ids: Vec<_> = parsed.project.defs.iter().filter(|d| !d.library).map(|d| (d.name.clone(), d.id)).collect();
+    let it = Interp::new(parsed.project);
+    for (name, id) in ids {
+        let Some(&k) = by_name.get(&name) else { continue };
+        match checked.def_types.get(&id) {
+            Some(t) if !checked.silent.contains(&id) => {
+                infos[k].ty = Some(t.to_string());
+                match it.def_value(id) {
+                    Ok(v) => {
+                        infos[k].sound = matches!(v, Value::Track(_));
+                        infos[k].probe = probe_of(&v, probe_bars);
+                    }
+                    Err(m) => infos[k].messages.push(format!("Laufzeit: {m}")),
+                }
+            }
+            _ => infos[k].ty = None,
+        }
+    }
+    Analysis { infos, has_output, probe_bars, has_errors }
+}
