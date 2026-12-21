@@ -40,7 +40,7 @@ impl Dim {
         })
     }
 
-    pub fn mul(a: Dim, b: Dim) -> Option<Dim> {
+    pub fn times(a: Dim, b: Dim) -> Option<Dim> {
         Some(match (a, b) {
             (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 + s2, t: t1 + t2 },
             (Dim::Interval, Dim::NONE) | (Dim::NONE, Dim::Interval) => Dim::Interval,
@@ -50,7 +50,7 @@ impl Dim {
         })
     }
 
-    pub fn div(a: Dim, b: Dim) -> Option<Dim> {
+    pub fn over(a: Dim, b: Dim) -> Option<Dim> {
         Some(match (a, b) {
             (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 - s2, t: t1 - t2 },
             (Dim::Interval, Dim::NONE) => Dim::Interval,

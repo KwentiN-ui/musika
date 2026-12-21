@@ -89,3 +89,13 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - **Regel 1 im Prüfer:** fester Wert (Zahl) mit Ereignissen ergibt Ereignisse (`1 + "1 3"`), nur ein Signal links ergibt durch Halten ein Signal. `sonst` auf Ereignissen bleibt Ereignisse. PR C übernimmt dieselbe Entscheidung dynamisch.
 - **`binden`** ist jetzt typisiert (Ereignisse rein, Ereignisse raus, das Feld muss vorhanden sein); Stück 2 ist mit `#! stufe1: linie` wieder in der CI.
 - **Verschoben nach PR C** (gemeinsames Modul `rules.rs` mit Kreuztest Prüfer/Auswerter, Meldungen mit Verweisen statt eingebackener Namen, Konflikt bei mehreren Funktionskandidaten, Pflichteingänge der Klangfunktionen, Merken je Aufruf und Stapel statt Tiefe 40) sowie P3.
+
+## Stufe 1, PR C (Auswertung 1)
+- **`musika-eval` neu** (die alte Kartenauswertung liegt in `alt/`). Werte: Zahl mit Dimension, Liste mit Fortsetzung (Skalen oktavversetzt), Bündel, Funktion, Ereignisse (träge abfragbares Muster), Signal (reine Funktion der Zeit). Der Auswerter rechnet dynamisch nach den Regeln 1 bis 4; die Regeln für die Rechnung stehen in `arith.rs`, die für die Form in `interp.rs` (`bin`, `lift1`).
+- **`jede(n, f)`** wie Tidals `every`: `f` wirkt auf die Durchläufe `c mod n == 0` (Durchlauf 0 zuerst).
+- **`rampe(von, bis)`** läuft über den Durchlauf, in dem das Ereignis liegt (Bruchteil der Taktzeit), nicht relativ zum umgebenden Muster. Reicht für Stück 8; Kachelbezug folgt mit `abschnitt` (Stufe 4).
+- **`zufall(saat)`** ist ein Hash aus Saat und exakter Zeit, damit unabhängig von der Abfragegröße. `manchmal_weg` hashed den Beginn des Ereignisses (zwei gleichzeitige Ereignisse fallen zusammen aus).
+- **`folge(liste)`**: ein Takt je Element, endlich (danach leer).
+- **`abschneiden`/`binden`** schauen einen Takt voraus. Längere Lücken werden nicht erkannt.
+- **Fehler im Auswerter** (Fehler in einem Ereignis) lassen das Ereignis still wegfallen; der Prüfer soll sie vorher abfangen (Kreuztest steht noch aus, siehe P2.1 des Reviews).
+- **Paket-Workflow** (`.github/workflows/package.yml`) baut noch `musika-app`, das in `alt/` liegt; er greift erst wieder mit der Werkbank (Stufe 3).

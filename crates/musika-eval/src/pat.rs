@@ -1,12 +1,14 @@
 //! Muster: träge abfragbare Ereignisse. `query` liefert alle Ereignisse, deren Beginn in der
 //! Zeitspanne liegt, geordnet nach Beginn.
 use crate::value::{Event, Value};
-use musika_core::{Span, Time, Tiles};
+use musika_core::{Span, Tiles, Time};
 use num_rational::Ratio;
 use std::rc::Rc;
 
+pub type Query = dyn Fn(Span, &mut Vec<Event>);
+
 #[derive(Clone)]
-pub struct Pat(pub Rc<dyn Fn(Span, &mut Vec<Event>)>);
+pub struct Pat(pub Rc<Query>);
 
 pub fn floor_t(t: Time) -> i64 {
     t.floor().to_integer()
@@ -22,7 +24,10 @@ pub fn one() -> Time {
 
 /// Zufallswert in [0, 1) aus Saat, Zeit und Salz (reine Funktion).
 pub fn hash01(seed: u64, t: Time, salt: u64) -> f64 {
-    let mut x = seed ^ (*t.numer() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (*t.denom() as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ salt.wrapping_mul(0x1656_67B1_9E37_79F9);
+    let mut x = seed
+        ^ (*t.numer() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (*t.denom() as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ salt.wrapping_mul(0x1656_67B1_9E37_79F9);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^= x >> 31;
@@ -184,10 +189,6 @@ fn tiles(t: &Tiles<Value>, salt: &mut u64) -> Pat {
         Tiles::Euclid { tile, k, n } => {
             let inner = tiles(tile, salt);
             let hits = euclid(*k as usize, *n as usize);
-            let w = Ratio::new(1, *n);
-            let _ = w;
-            let steps: Vec<musika_core::Step<Value>> = vec![];
-            let _ = steps;
             // Eine Folge aus `n` gleichen Schritten, in der nur die Treffer das Element spielen.
             let parts: Vec<Pat> = hits.iter().map(|h| if *h { inner.clone() } else { Pat::empty() }).collect();
             let n = *n;
@@ -196,7 +197,8 @@ fn tiles(t: &Tiles<Value>, salt: &mut u64) -> Pat {
                     let cyc = Ratio::from_integer(c);
                     for (i, p) in parts.iter().enumerate() {
                         let w = Ratio::new(1, n);
-                        let (wa, wb) = (cyc + w * Ratio::from_integer(i as i64), cyc + w * Ratio::from_integer(i as i64 + 1));
+                        let (wa, wb) =
+                            (cyc + w * Ratio::from_integer(i as i64), cyc + w * Ratio::from_integer(i as i64 + 1));
                         let lo = span.start.max(wa);
                         let hi = span.end.min(wb);
                         if hi <= lo {

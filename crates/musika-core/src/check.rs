@@ -363,10 +363,10 @@ fn leaf_op(op: Op, a: &Ty, b: &Ty) -> Result<Ty, OpErr> {
                 Err(op_err(format!("{} {verb} {} ist nicht definiert", da.name(), db.name()), hint))
             }
         },
-        Op::Mul => Dim::mul(da, db)
+        Op::Mul => Dim::times(da, db)
             .map(mk)
             .ok_or_else(|| op_err(format!("{} mal {} ist nicht definiert", da.name(), db.name()), None)),
-        Op::Div => Dim::div(da, db)
+        Op::Div => Dim::over(da, db)
             .map(|d| if both_int { Ty::NUM } else { Ty::Num(d) })
             .ok_or_else(|| op_err(format!("{} durch {} ist nicht definiert", da.name(), db.name()), None)),
         Op::Cmp => {

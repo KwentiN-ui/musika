@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("Aufruf:\n  musika pruefe <datei.mus>     liest ein Stück ein und meldet Fehler je Definition\n  musika drucke <datei.mus>     gibt das Stück in kanonischer Schreibweise aus");
+    eprintln!("Aufruf:\n  musika ereignisse <datei.mus> <name> [takte]  zeigt die Ereignisse einer Definition\n  musika pruefe <datei.mus>     liest ein Stück ein und meldet Fehler je Definition\n  musika drucke <datei.mus>     gibt das Stück in kanonischer Schreibweise aus");
     ExitCode::from(2)
 }
 
@@ -23,7 +23,7 @@ fn library_for(file: &str) -> String {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (cmd, file) = match args.as_slice() {
-        [c, f] => (c.as_str(), f.as_str()),
+        [c, f, ..] => (c.as_str(), f.as_str()),
         _ => return usage(),
     };
     let src = match std::fs::read_to_string(file) {
@@ -85,6 +85,38 @@ fn main() -> ExitCode {
                 println!("{n}");
             }
             ExitCode::SUCCESS
+        }
+        "ereignisse" => {
+            let Some(name) = args.get(2) else { return usage() };
+            let bars: i64 = args.get(3).and_then(|b| b.parse().ok()).unwrap_or(1);
+            let Some(def) = parsed.project.defs.iter().find(|d| d.name == *name && !d.library) else {
+                eprintln!("Fehler: keine Definition `{name}`");
+                return ExitCode::FAILURE;
+            };
+            let id = def.id;
+            let it = musika_eval::Interp::new(parsed.project);
+            match it.def_value(id) {
+                Ok(musika_eval::Value::Events(p)) => {
+                    for e in p.query(musika_core::Span::new(musika_core::t(0, 1), musika_core::t(bars, 1))) {
+                        println!(
+                            "{:>8}  dauer {:>6}  {}  stärke {}",
+                            musika_eval::value::fmt_time(e.start),
+                            musika_eval::value::fmt_time(e.dur),
+                            e.value,
+                            e.strength()
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Ok(v) => {
+                    println!("{v}");
+                    ExitCode::SUCCESS
+                }
+                Err(m) => {
+                    eprintln!("Fehler: {m}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         _ => usage(),
     }
