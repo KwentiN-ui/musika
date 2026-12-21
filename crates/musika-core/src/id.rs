@@ -1,4 +1,3 @@
-use crate::model::*;
 use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
 
@@ -54,15 +53,4 @@ impl<'de, T> Deserialize<'de> for Id<T> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         Ok(Id::new(u64::deserialize(d)?))
     }
-}
-
-/// Nur dort, wo Verschiedenartiges gemeint ist: Auswahl, Diagnosen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum AnyId {
-    Binding(Id<Binding>),
-    Source(Id<SourceNode>),
-    Call(Id<CallNode>),
-    Ref(Id<RefNode>),
-    Tile(Id<Tile>),
-    Entry(Id<Entry>),
 }

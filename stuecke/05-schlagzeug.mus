@@ -1,0 +1,14 @@
+# Stück 5: Schlagzeug aus Grundbausteinen, mit Abwürgen
+# Abgeschrieben aus docs/stuecke.md.
+#! stufe1: groove
+
+kick(e)   = sinus(45 Hz + 3 okt * abfall(35 ms)) | mal(abfall(300 ms)) | mal(e.stärke)
+snare(e)  = (rauschen | bandpass(1.8 kHz)) * abfall(120 ms) + sinus(180 Hz) * abfall(80 ms)
+hut(e)    = rauschen | hochpass(7 kHz) | mal(abfall(40 ms))
+hut_auf(e) = rauschen | hochpass(7 kHz) | mal(adsr(e.tor, 1 ms, 400 ms, 0, 30 ms))
+
+kit = [kick, snare, hut, hut_auf]
+
+groove = stapeln("1 ~ ~ 1 ~ ~ 1 ~", "~ ~ 2 ~ ~ ~ 2 ~", "3 3 4 3 3 3 4 [3 3]")
+       | abschneiden(wert >= 3)        # ein neuer Hut beendet den vorigen
+schlagzeug = groove | wählen(kit) | spielen

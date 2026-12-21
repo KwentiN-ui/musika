@@ -1,0 +1,16 @@
+# Stück 3: Generatives Ambient mit Phasenverschiebung
+# Abgeschrieben aus docs/stuecke.md.
+#! stufe1: würfel tupfer
+
+tonart = skala(d3, pentatonik_moll)
+
+würfel  = zufall(saat: 7) * 9 + 1 | runden          # Signal, jederzeit auswertbar
+tupfer  = "1*8" | manchmal_weg(0.6, saat: 3) | mit(wert: würfel)
+
+glas(e) = sinus(e.wert) * sinus(e.wert * 2.01) | mal(abfall(3 s)) | mal(e.stärke)
+
+links  = tupfer | wählen(tonart) | spielen(glas)
+rechts = tupfer | schnell(1.01) | wählen(tonart) | spielen(glas)     # driftet langsam weg
+
+fläche = [links, rechts] | tiefpass(600 Hz + 2 okt * sinus(0.03 Hz)) | hall(größe: 0.9)
+ausgang = fläche

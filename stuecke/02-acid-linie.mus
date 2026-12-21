@@ -1,0 +1,16 @@
+# Stück 2: Acid-Linie (einstimmig, mit Gleiten und Akzent)
+# Abgeschrieben aus docs/stuecke.md.
+#! stufe1: linie
+
+tonart = skala(a3, moll)          # aus Stück 1
+
+linie = "1 1 8 1 4 1 ~ 6" - 7
+      | mit(akzent: "0 0 1 0 0 1 0 0", bindung: "0 0 0 1 0 0 0 1")
+      | binden(feld: bindung)                  # gebundene Note reicht bis in die nächste
+
+säure(e) =
+    f   = e.wert | glätten(60 ms)              # Gleiten: nur hörbar, wenn Noten überlappen
+    hk  = abfall(200 ms, tor: e.tor) * (0.5 + 0.5 * e.akzent)
+    oszillator(f, säge) | tiefpass(300 Hz + 4 okt * hk, güte: 0.85) | mal(hk)
+
+acid = linie | wählen(tonart) | spielen(säure, stimmen: 1)

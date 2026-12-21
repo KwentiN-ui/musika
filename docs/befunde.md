@@ -64,3 +64,14 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 ## Stufe 2, PR 1 (Umsetzung)
 - `Content::List(Elem)` statt `List(Box<Content>)`: `Elem` ist Copy (Nummer/Index/Tonhöhe/Klang). Listen von Listen oder Mustern gibt es erst mit Stufe 5; dann entfällt Copy.
 - Funktionseingänge sind typisiert (`InputId`), keine Strings mehr; Umbenennen kann keine Kette sprengen.
+
+## Stufe 1, PR A (Umsetzung, Sprachgerüst)
+- **Eingänge: beliebig viele unbenannt.** `adsr(e.tor, 1 ms, 400 ms, 0, 30 ms)`, `jede(4, f)` und `oszillator(f, säge)` brauchen mehr als einen Zweiteingang. Der Parser füllt unbenannte Argumente der Reihe nach in freie Eingänge. Der Drucker schreibt kanonisch: Haupteingang als Kette (nur bei `in` und `nummer` als erstem Eingang), danach höchstens ein unbenannter, der Rest benannt. Auf Baumebene gibt es nur aufgelöste Eingangsschlüssel.
+- **Bloßer Name.** Eine Funktion ohne Pflichteingang (`rauschen`, `moll`, `pi`) wird beim bloßen Namen aufgerufen; eine mit Pflichteingang (`sinus`, `kick`) bleibt Funktionswert. Rechts von `|` ist ein bloßer Name immer ein Aufruf mit Haupteingang.
+- **Bruchliteral.** `3/16 T` ist ein Bruchliteral (Zahl, `/`, Zahl ohne Leerzeichen, Einheit `T`). Mit Leerzeichen (`1 / 50 ms`) ist es eine Division. Ohne `T` ist `3/16 s` eine Division `3 / (16 s)`.
+- **Notennamen** deutsch: `c cis d es e f fis g as a b h`, immer mit Oktave (`a4` = 440 Hz). Namen, die so aussehen, sind als Definitionsnamen unbrauchbar (`d1`). Gespeichert wird die Halbtonzahl über `c0`.
+- **Doppelte Namen:** Beim Drucken `name~2`, `name~1` (statt `#2`, weil `#` Kommentar ist). Eigene Definitionen haben Vorrang vor gleichnamigen der Bibliothek.
+- **Feldnamen** stehen in einer Tabelle des Projekts und werden beim Einlesen angelegt, auch bei bloßem Zugriff (`e.akzent`); fehlende Felder meldet erst der Prüfer. In Ereignisausdrücken (`wo`, `abschneiden`) haben bekannte Felder Vorrang vor Definitionen.
+- **Stücke abgeschrieben mit Anpassungen:** 02, 08, 09, 10 haben kleine Vorspänne (`tonart`, `bass_m`, `groove`, `ablauf`), weil die Datei allein stehen muss. Stück 7: `(6 / s)` ist `(6 / 1 s)` (eine bloße Einheit ist kein Wert). Stück 13: `noten(...)` und `kurve(...)` sind Platzhalter und lesen nicht. Stück 14: `kurve([0 T: 0, ...])` hat Ausdrücke als Schlüssel in der Liste, `euklid(k:, n:)` ohne Eingang, `mal_wert`, `dorisch` und `überblenden(saat:)` sind nicht definiert. Stück 15: `3#`/`7b` (Versatz im Muster) und `lage_halten` fehlen. Das sind Stufe 4 oder später.
+- **Eine Bibliothek** (`bibliothek/standard.mus`) wird zusammen mit jedem Stück eingelesen; sie enthält schon die Klänge und Stimmen der Stücke (nur lesbar, klingt ab Stufe 2).
+- **`musika-eval`, `-audio`, `-app`** sind vorläufig aus dem Workspace genommen (`exclude`) und bleiben als Vorlage im Baum (DSP, Audio-Ring, Kachel-Editor). Sie bauen nicht mehr allein, weil sie Workspace-Abhängigkeiten erben; sie werden in Stufe 2 und 3 ersetzt.

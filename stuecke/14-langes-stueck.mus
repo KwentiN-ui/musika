@@ -1,0 +1,20 @@
+# Stück 14: Langes Stück ohne Abschnitte (160 Takte, allmähliche Entwicklung)
+# Abgeschrieben aus docs/stuecke.md.
+
+tempo = 128
+marken = { einstieg: 16 T, höhepunkt: 96 T, abbau: 128 T, ende: 160 T }
+
+dichte = kurve([0 T: 0, marken.einstieg: 0.3, marken.höhepunkt: 1, marken.abbau: 0.5, marken.ende: 0])
+
+kick  = "1*4" | zwischen(marken.einstieg, marken.abbau)
+hüte  = "3*16" | manchmal_weg(1 - dichte, saat: 4) | mit(stärke: 0.4 + 0.6 * zufall(saat: 9))
+klick = euklid(k: 3 + 8 * dichte | runden, n: 16) | mal_wert(4)
+trommeln = stapeln(kick, hüte, klick) | wählen(kit) | spielen
+
+fünfer  = "1 4 3 6 5" | schrittweite(1/16 T)                 # verschiebt sich gegen den Takt
+siebener = "8 6 9 6 11 6 9" | schrittweite(1/16 T)
+linie   = überblenden(fünfer, siebener, anteil: dichte, saat: 2)
+ton     = linie | wählen(skala(f3, dorisch)) | spielen(zupfen)
+        | tiefpass(300 Hz + 5 okt * dichte) | echo(abstand: 3/16 T, rückgabe: 0.3 + 0.4 * dichte)
+
+ausgang = [trommeln, ton] | summe | begrenzen
