@@ -25,6 +25,8 @@ pub struct App {
     autoplay: bool,
     pub status: String,
     pub bars: i64,
+    /// Cell to scroll into view (jump from "used by")
+    pub scroll_to: Option<usize>,
     pub looping: bool,
     /// Zelle, die allein gehört wird; sonst der Ausgang
     pub solo: Option<String>,
@@ -47,7 +49,7 @@ impl App {
         };
         let cells = split_cells(START);
         let committed = cells.clone();
-        let analysis = analyze(LIBRARY, &cells, 4);
+        let analysis = analyze(LIBRARY, &cells, 8);
         let mut app = App {
             cells,
             committed,
@@ -60,6 +62,7 @@ impl App {
             autoplay: false,
             status,
             bars: 8,
+            scroll_to: None,
             looping: true,
             solo: None,
             path: None,
@@ -85,7 +88,7 @@ impl App {
     }
 
     pub fn reanalyze(&mut self) {
-        self.analysis = analyze(&self.lib, &self.cells, 4);
+        self.analysis = analyze(&self.lib, &self.cells, self.bars);
     }
 
     pub fn load_source(&mut self, src: &str) {
@@ -255,6 +258,7 @@ impl App {
             let mut bars = self.bars;
             if ui.add(egui::DragValue::new(&mut bars).range(1..=64).suffix(" bars")).changed() {
                 self.bars = bars;
+                self.reanalyze();
                 self.request_render();
             }
             let hearing = match &self.solo {
@@ -293,12 +297,65 @@ impl App {
             );
             ui.weak("Ctrl+Enter applies a cell, Alt+Up/Down turns the number at the cursor");
         });
+        if let Some(f) = self.ruler(ui) {
+            self.seek_fraction(f);
+        }
+    }
+
+    /// Playhead as a fraction of the loop (0..1), if there is a player.
+    pub fn playhead(&self) -> Option<f32> {
+        let c = self.core.as_ref()?;
+        let total = self.bars as f64 * self.bar_secs;
+        (total > 0.0).then(|| (c.position_secs() / total).clamp(0.0, 1.0) as f32)
+    }
+
+    pub fn seek_fraction(&mut self, f: f32) {
+        if let Some(c) = &self.core {
+            c.seek_secs(f.clamp(0.0, 1.0) as f64 * self.bars as f64 * self.bar_secs);
+        }
+    }
+
+    /// Bar ruler with the playhead; a click or drag moves the playhead.
+    fn ruler(&self, ui: &mut Ui) -> Option<f32> {
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::click_and_drag());
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 2.0, Color32::from_gray(30));
+        let bars = self.bars.max(1);
+        let step = (bars as f32 / (rect.width() / 28.0).max(1.0)).ceil().max(1.0) as i64;
+        for b in 0..bars {
+            let x = rect.left() + b as f32 / bars as f32 * rect.width();
+            p.line_segment(
+                [egui::pos2(x, rect.top() + 12.0), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0, Color32::from_gray(80)),
+            );
+            if b % step == 0 {
+                p.text(
+                    egui::pos2(x + 3.0, rect.top() + 1.0),
+                    egui::Align2::LEFT_TOP,
+                    (b + 1).to_string(),
+                    egui::FontId::proportional(10.0),
+                    Color32::from_gray(150),
+                );
+            }
+        }
+        if let Some(f) = self.playhead() {
+            let x = rect.left() + f * rect.width();
+            p.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(2.0, Color32::from_rgb(240, 180, 60)),
+            );
+        }
+        if resp.clicked() || resp.dragged() {
+            return resp.interact_pointer_pos().map(|pos| (pos.x - rect.left()) / rect.width());
+        }
+        None
     }
 
     fn cell(&mut self, ui: &mut Ui, k: usize) {
         let info = self.analysis.infos.get(k).cloned();
         let id = egui::Id::unique(("zelle", k));
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+        let frame = egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let name = info.as_ref().and_then(|i| i.name.clone()).unwrap_or_else(|| "?".into());
                 ui.label(RichText::new(&name).strong());
@@ -306,6 +363,15 @@ impl App {
                     Some(t) => ui.label(RichText::new(t).weak()),
                     None => ui.label(RichText::new("silent").color(Color32::from_rgb(200, 90, 90))),
                 };
+                if let Some(i) = info.as_ref().filter(|i| !i.used_by.is_empty()) {
+                    ui.weak("used by");
+                    for &u in &i.used_by {
+                        let n = self.analysis.infos.get(u).and_then(|x| x.name.clone()).unwrap_or_else(|| "?".into());
+                        if ui.small_button(n).clicked() {
+                            self.scroll_to = Some(u);
+                        }
+                    }
+                }
                 if info.as_ref().is_some_and(|i| i.sound) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Listen").clicked() {
@@ -358,26 +424,34 @@ impl App {
                 for m in &i.messages {
                     ui.label(RichText::new(m).monospace().color(Color32::from_rgb(220, 110, 110)));
                 }
-                draw_probe(ui, &i.probe, self.analysis.probe_bars);
+                if let Some(f) = draw_probe(ui, &i.probe, self.analysis.probe_bars, self.playhead()) {
+                    self.seek_fraction(f);
+                }
             }
         });
+        if self.scroll_to == Some(k) {
+            self.scroll_to = None;
+            frame.response.scroll_to_me(Some(egui::Align::Center));
+        }
     }
 }
 
-fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64) {
+fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64, playhead: Option<f32>) -> Option<f32> {
     let h = 64.0;
     match probe {
-        Probe::None => {}
+        Probe::None => None,
         Probe::Text(t) => {
             ui.label(RichText::new(t).weak());
+            None
         }
         Probe::Events(evs) => {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click_and_drag());
             let p = ui.painter_at(rect);
             p.rect_filled(rect, 2.0, Color32::from_gray(24));
             grid(&p, rect, bars);
             if evs.is_empty() {
-                return;
+                return finish_probe(&p, rect, &resp, playhead);
             }
             let (lo, hi) = evs.iter().fold((f64::MAX, f64::MIN), |(a, b), e| (a.min(e.y), b.max(e.y)));
             let span = (hi - lo).max(1.0);
@@ -392,15 +466,17 @@ fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64) {
                     Color32::from_rgb(90, shade, 200),
                 );
             }
+            finish_probe(&p, rect, &resp, playhead)
         }
         Probe::Curve(v) => {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click_and_drag());
             let p = ui.painter_at(rect);
             p.rect_filled(rect, 2.0, Color32::from_gray(24));
             grid(&p, rect, bars);
             let vals: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect();
             if vals.is_empty() {
-                return;
+                return finish_probe(&p, rect, &resp, playhead);
             }
             let (lo, hi) = vals.iter().fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
             let span = (hi - lo).max(1e-9);
@@ -417,6 +493,7 @@ fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64) {
                 })
                 .collect();
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, Color32::from_rgb(120, 200, 140))));
+            finish_probe(&p, rect, &resp, playhead)
         }
     }
 }
@@ -429,4 +506,19 @@ fn grid(p: &egui::Painter, rect: egui::Rect, bars: i64) {
             egui::Stroke::new(1.0, Color32::from_gray(52)),
         );
     }
+}
+
+/// Draws the playhead into a probe and reports a click or drag as a fraction of its width.
+fn finish_probe(p: &egui::Painter, rect: egui::Rect, resp: &egui::Response, playhead: Option<f32>) -> Option<f32> {
+    if let Some(f) = playhead {
+        let x = rect.left() + f * rect.width();
+        p.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(1.5, Color32::from_rgb(240, 180, 60)),
+        );
+    }
+    if resp.clicked() || resp.dragged() {
+        return resp.interact_pointer_pos().map(|pos| (pos.x - rect.left()) / rect.width());
+    }
+    None
 }
