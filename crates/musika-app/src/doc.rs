@@ -1,13 +1,7 @@
 //! Das Blatt als Text: Zellen aus dem Quelltext schneiden und wieder zusammensetzen,
 //! Zahlen unter dem Cursor drehen.
 
-/// Beginnt hier eine neue Definition? (Spalte 1, kein Kommentar, keine Fortsetzung)
-fn starts_def(line: &str) -> bool {
-    match line.chars().next() {
-        Some(c) => !c.is_whitespace() && c != '#' && c != '|' && c != ')' && c != ']',
-        None => false,
-    }
-}
+use musika_text::format::starts_def;
 
 /// Zerlegt den Quelltext in Zellen. Kommentare und Leerzeilen vor einer Definition gehören zu ihr.
 pub fn split_cells(src: &str) -> Vec<String> {
@@ -37,6 +31,11 @@ pub fn split_cells(src: &str) -> Vec<String> {
         cells.push(lines[from..e].join("\n").trim_end().trim_start_matches('\n').to_string());
     }
     cells
+}
+
+/// Zeile (1-basiert), in der Zelle `k` im zusammengesetzten Quelltext beginnt.
+pub fn first_line(cells: &[String], k: usize) -> usize {
+    1 + cells.iter().take(k).map(|c| c.trim_end().split('\n').count() + 1).sum::<usize>()
 }
 
 pub fn join_cells(cells: &[String]) -> String {

@@ -119,6 +119,22 @@ impl App {
         self.request_render();
     }
 
+    /// Wie `commit`, setzt aber vorher eine fehlerfrei lesbare Zelle neu (Autoformat). Kommentare bleiben.
+    pub fn commit_formatted(&mut self, k: usize) {
+        if self.cells.get(k) != self.committed.get(k) {
+            let mut cells = self.committed.clone();
+            cells[k] = self.cells[k].clone();
+            let first = crate::doc::first_line(&cells, k);
+            if let Ok(new) = musika_text::format::format_cell(&self.lib, &join_cells(&cells), first, &cells[k]) {
+                if new != self.cells[k] {
+                    self.cells[k] = new;
+                    self.status = "Formatted".into();
+                }
+            }
+        }
+        self.commit(k);
+    }
+
     pub fn reanalyze(&mut self) {
         self.analysis = analyze(&self.lib, &self.cells, self.bars, self.from_bar);
     }
@@ -139,7 +155,7 @@ impl App {
 
     /// Zeile des Zellenanfangs im zusammengesetzten Quelltext (1-basiert).
     fn cell_first_line(&self, k: usize) -> usize {
-        1 + self.committed.iter().take(k).map(|c| c.trim_end().split('\n').count() + 1).sum::<usize>()
+        crate::doc::first_line(&self.committed, k)
     }
 
     /// F2: Umbenennen für den Namen am Cursor (Zeichenindex in der Zelle) vorbereiten.
@@ -682,9 +698,17 @@ impl App {
                 self.accept_completion(ui, k, id, &comp, &item, cur);
             }
             let rows = self.cells[k].lines().count().max(1);
+            let dark = ui.visuals().dark_mode;
+            let names: std::collections::HashMap<String, String> = scope_of(&self.analysis).names.into_iter().collect();
+            let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap: f32| {
+                let font = egui::TextStyle::Monospace.resolve(ui.style());
+                let job = crate::highlight::layout_job(text.as_str(), &names, font, dark, ui.visuals().text_color());
+                ui.ctx().fonts_mut(|f| f.layout_job(job))
+            };
             let mut out = egui::TextEdit::multiline(&mut self.cells[k])
                 .id(id)
                 .code_editor()
+                .layouter(&mut layouter)
                 .desired_width(f32::INFINITY)
                 .desired_rows(rows)
                 .show(ui);
@@ -752,7 +776,7 @@ impl App {
                 self.popup = None;
             }
             if commit {
-                self.commit(k);
+                self.commit_formatted(k);
             }
             if let Some(i) = &info {
                 let live = self.cells[k] != self.committed[k];
@@ -771,7 +795,7 @@ impl App {
                         .or_else(|| curve_row(ui, &self.cells[k]))
                     {
                         self.cells[k] = new;
-                        self.commit(k);
+                        self.commit_formatted(k);
                     }
                 }
                 if let Some(f) =

@@ -4,6 +4,7 @@ pub mod app;
 pub mod complete;
 pub mod curve;
 pub mod doc;
+pub mod highlight;
 pub mod knob;
 pub mod render;
 pub mod roll;
