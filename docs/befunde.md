@@ -25,6 +25,23 @@ Keine stillen Umbauten am Konzept; hier steht, wo es hakte oder offen blieb.
    (`AnyId::Tile`, `AnyId::Entry`) werden berechnet, aber noch nicht am Element dargestellt;
    die Fehlerzeile in der Mitte zeigt nur die erste Meldung.
 
+## Rückmeldung aus dem ersten Ausprobieren (Quentin, 2026-12-21)
+
+Für die nächste Konzeptrunde, noch nicht umgesetzt:
+
+- **Tonart nicht global fest.** Globale Namen nur als *Vorgaben*, lokal überschreibbar (z. B. Tonart je
+  Spur, Eintrag oder Abschnitt). Betrifft `key`/`tempo` als einzige globale Bindings und die Regel
+  "Namen = Songzeit": ein Vorgabewert muss an einer Stelle der Kette überschrieben werden können, ohne dass
+  ein eigener Name nötig ist.
+- **Song loopt nahtlos, Fokusbereich.** Standard: der ganze Takbereich läuft in Schleife statt ins Leere.
+  Der Nutzer grenzt per Kürzel einen Bereich ein, nur auf Taktgrenzen. Im Transport heißt das: Schleifenbereich
+  als Takt-`Span`, Sprung am Ende ohne Knacken (gehaltene Töne laufen über die Naht, `adopt` ist schon da).
+  Offen: was mit Noten, die über das Schleifenende hinausragen (abschneiden vs. ausklingen lassen).
+- **Oktaven.** Im Modell sind Stufen schon oktavübergreifend (`8` = Grundton eine Oktave höher, `0` = Septime
+  darunter), die GUI zeigt aber nur 1..9. Vorschlag: Oktavversatz im Muster notieren (`+1`/`-1` an der
+  Kachel), Eingang `octave` der Karte bleibt als Grundlage. Die Pfeiltasten gehen jetzt auch unter 1 und über 7;
+  die Vorschau passt ihren Bereich an.
+
 ## Technik
 
 - **Ereignisabfrage im Audio-Thread ist begrenzt** (`query_bounded`: Ereignisse über die vorreservierte

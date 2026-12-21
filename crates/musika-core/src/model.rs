@@ -330,7 +330,7 @@ impl Project {
         Arc::new(Expr::Source { id, source: Source::Tiles(Tiles { root, length }) })
     }
 
-    /// Startprojekt: eine Spur, ein Eintrag über 4 Takte mit Kacheln `1 3 5 3`.
+    /// Startprojekt: eine Spur, zwei Einträge à 4 Takte (Kacheln `1 3 5 3` und `6 5 3 _ 4 3 2 1`).
     pub fn startup() -> Project {
         let mut p = Project { bindings: vec![], tracks: vec![], next_id: 1, tempo: Id::new(0), key: Id::new(0) };
         // Globale Bindings
@@ -355,8 +355,18 @@ impl Project {
         let tiles = p.new_tiles_expr(&[Some(1), Some(3), Some(5), Some(3)], Ratio::from_integer(1));
         let entry =
             Entry { id: p.fresh(), start: Time::from_integer(0), length: Time::from_integer(4), content: tiles };
+        // Zweiter Eintrag mit anderem Muster (acht Kacheln, eine Pause), damit Kachel- und Eintragsgrenzen sichtbar sind.
+        let tiles2 = p.new_tiles_expr(
+            &[Some(6), Some(5), Some(3), None, Some(4), Some(3), Some(2), Some(1)],
+            Ratio::from_integer(1),
+        );
+        let entry2 =
+            Entry { id: p.fresh(), start: Time::from_integer(4), length: Time::from_integer(4), content: tiles2 };
         let aid = p.fresh();
-        let arr = Arc::new(Expr::Source { id: aid, source: Source::Arrangement(Arrangement { entries: vec![entry] }) });
+        let arr = Arc::new(Expr::Source {
+            id: aid,
+            source: Source::Arrangement(Arrangement { entries: vec![entry, entry2] }),
+        });
         let rid = p.fresh();
         let key_ref = Arc::new(Expr::Ref { id: rid, target: key_id });
         let in_key = {

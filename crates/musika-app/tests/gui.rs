@@ -119,7 +119,7 @@ fn timeline_drag_moves_entry_and_tile_click_selects() {
     // Kachel anklicken (zweite Kachel im Editor, Mitte)
     click_at(&mut h, egui::pos2(420.0, 540.0));
     assert!(h.state().tile.is_some(), "Klick wählt Kachel");
-    // Eintrag um einen Takt nach rechts ziehen (~133 px)
+    // Eintrag um einen Takt nach rechts ziehen (~108 px)
     let from = egui::pos2(200.0, 107.0);
     h.hover_at(from);
     h.run();
@@ -130,12 +130,12 @@ fn timeline_drag_moves_entry_and_tile_click_selects() {
         modifiers: egui::Modifiers::NONE,
     });
     h.run();
-    for dx in [40.0, 90.0, 133.0] {
+    for dx in [40.0, 80.0, 108.0] {
         h.hover_at(egui::pos2(200.0 + dx, 107.0));
         h.run();
     }
     h.event(egui::Event::PointerButton {
-        pos: egui::pos2(333.0, 107.0),
+        pos: egui::pos2(308.0, 107.0),
         button: egui::PointerButton::Primary,
         pressed: false,
         modifiers: egui::Modifiers::NONE,
