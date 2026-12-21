@@ -698,9 +698,17 @@ impl App {
                 self.accept_completion(ui, k, id, &comp, &item, cur);
             }
             let rows = self.cells[k].lines().count().max(1);
+            let dark = ui.visuals().dark_mode;
+            let names: std::collections::HashMap<String, String> = scope_of(&self.analysis).names.into_iter().collect();
+            let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap: f32| {
+                let font = egui::TextStyle::Monospace.resolve(ui.style());
+                let job = crate::highlight::layout_job(text.as_str(), &names, font, dark, ui.visuals().text_color());
+                ui.ctx().fonts_mut(|f| f.layout_job(job))
+            };
             let mut out = egui::TextEdit::multiline(&mut self.cells[k])
                 .id(id)
                 .code_editor()
+                .layouter(&mut layouter)
                 .desired_width(f32::INFINITY)
                 .desired_rows(rows)
                 .show(ui);
