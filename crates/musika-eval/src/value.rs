@@ -88,6 +88,12 @@ pub enum Value {
     Func(Rc<FuncV>),
     Events(Pat),
     Sig(SigV),
+    /// Klangsignal einer Stimme (Graph, wird je Abtastwert gerechnet)
+    Audio(crate::audio::AuV),
+    /// Klang über die ganze Zeit (Ergebnis von `spielen`, Summen, Wirkungen)
+    Track(Rc<crate::audio::Track>),
+    /// Schwingungsform als Wert (`rechteck(0.3)`)
+    Form(crate::audio::Form),
 }
 
 impl Value {
@@ -129,6 +135,9 @@ impl Value {
             Value::Func(_) => "Funktion",
             Value::Events(_) => "Ereignisse",
             Value::Sig(_) => "Signal",
+            Value::Audio(_) => "Klangsignal",
+            Value::Track(_) => "Spur",
+            Value::Form(_) => "Form",
         }
     }
 }
@@ -172,6 +181,9 @@ impl fmt::Display for Value {
             Value::Func(_) => write!(f, "<Funktion>"),
             Value::Events(_) => write!(f, "<Ereignisse>"),
             Value::Sig(_) => write!(f, "<Signal>"),
+            Value::Audio(_) => write!(f, "<Klangsignal>"),
+            Value::Track(_) => write!(f, "<Spur>"),
+            Value::Form(_) => write!(f, "<Form>"),
         }
     }
 }

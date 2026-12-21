@@ -1,5 +1,6 @@
 //! Ausdrücke auswerten. Verweise laufen nur über IDs.
 use crate::arith::{arith, neg, op_of, plain, to_ratio, Op, R};
+use crate::audio::{add_into, Au, AuV, Buf, FiltKind, Form, Proc, Track, SR};
 use crate::pat::{floor_t, hash01, one, Pat};
 use crate::value::{Event, FuncV, ListV, ScaleKind, SigV, Value};
 use musika_core::{
@@ -164,6 +165,125 @@ impl Interp {
         }
     }
 
+    /// Sekunden je Takt (4/4), aus `tempo` in Schlägen je Minute.
+    pub fn bar_secs(self: &Rc<Self>) -> R<f64> {
+        let bpm = match self.project.tempo {
+            Some(id) => self.def_value(id)?.as_f64().ok_or("tempo muss eine Zahl sein")?,
+            None => 120.0,
+        };
+        Ok(240.0 / bpm)
+    }
+
+    /// Wirkung auf Klang oder Spur.
+    fn fx(self: &Rc<Self>, input: &Value, f: impl FnOnce(Rc<Au>) -> Au) -> R {
+        match input {
+            Value::Track(t) => Ok(Value::Track(Rc::new(Track::Fx(t.clone(), Rc::new(f(Rc::new(Au::Input))))))),
+            v => {
+                let a = au_of(v).ok_or_else(|| format!("{} lässt sich nicht als Klang lesen", v.kind()))?;
+                Ok(Value::Audio(AuV { node: Rc::new(f(a.node)), dim: a.dim }))
+            }
+        }
+    }
+
+    /// Spielt Ereignisse mit einer Stimme und mischt sie über `n` Abtastwerte.
+    pub fn render_play(
+        self: &Rc<Self>,
+        events: &Pat,
+        voice: Option<&Value>,
+        n: usize,
+        bar_s: f64,
+    ) -> Result<Buf, String> {
+        use BuiltinField as F;
+        let mut mix: Buf = vec![[0.0; 2]; n];
+        let total_bars = n as f64 / SR / bar_s;
+        let evs = events.query(Span::new(Ratio::from_integer(0), Ratio::from_integer(total_bars.ceil() as i64 + 1)));
+        for e in evs {
+            let start_s = e.start.to_f() * bar_s;
+            let start_i = (start_s * SR) as usize;
+            if start_i >= n {
+                continue;
+            }
+            let f = match (voice, &e.value) {
+                (Some(v), _) => v.clone(),
+                (None, v @ Value::Func(_)) => v.clone(),
+                (None, v) => {
+                    return Err(format!("spielen ohne Stimme braucht Funktionen als Werte, gefunden {}", v.kind()))
+                }
+            };
+            let mut fields = vec![
+                (FieldKey::Builtin(F::Wert), e.value.clone()),
+                (FieldKey::Builtin(F::Stärke), e.strength()),
+                (FieldKey::Builtin(F::Tor), mk(Au::Gate, Dim::NONE)),
+                (FieldKey::Builtin(F::Beginn), Value::Takt(e.start)),
+                (FieldKey::Builtin(F::Dauer), Value::Takt(e.dur)),
+            ];
+            for (k, v) in &e.fields {
+                if !fields.iter().any(|(x, _)| x == k) {
+                    fields.push((*k, v.clone()));
+                }
+            }
+            let bundle = Value::Bundle(Rc::new(fields));
+            let out = self.apply(&f, vec![(ParamKey::Builtin(P::In), Src::Val(bundle))], &Env::default())?;
+            let node = match &out {
+                Value::List(l) => Rc::new(Au::Sum(l.items.iter().map(rc).collect::<R<Vec<_>>>()?)),
+                v => rc(v)?,
+            };
+            let mut proc = Proc::new(&node, e.start.to_f(), 1.0 / bar_s);
+            let gate_n = ((e.dur.to_f() * bar_s * SR) as usize).max(1);
+            let room = n - start_i;
+            let mut done = 0usize;
+            let mut quiet = 0;
+            let mut buf: Buf = vec![];
+            while done < room {
+                let chunk = 2048.min(room - done);
+                let part = proc.run_chunk(done, chunk, gate_n, None);
+                let peak = part.iter().fold(0.0f64, |m, x| m.max(x[0].abs()).max(x[1].abs()));
+                buf.extend(part);
+                done += chunk;
+                if done > gate_n {
+                    quiet = if peak < 1e-5 { quiet + 1 } else { 0 };
+                    if quiet >= 3 || done > gate_n + (8.0 * SR) as usize {
+                        break;
+                    }
+                }
+            }
+            add_into(&mut mix, &buf, start_i);
+        }
+        Ok(mix)
+    }
+
+    /// Den Ausgang des Stücks über `secs` Sekunden rendern.
+    pub fn render_output(self: &Rc<Self>, secs: f64) -> Result<Buf, String> {
+        let id = self.project.output.ok_or("Das Stück hat keinen `ausgang`")?;
+        self.render_def(id, secs)
+    }
+
+    /// Eine beliebige Definition als Ausgang rendern (Spur oder Liste von Spuren).
+    pub fn render_def(self: &Rc<Self>, id: Id<musika_core::Def>, secs: f64) -> Result<Buf, String> {
+        let bar = self.bar_secs()?;
+        let n = (secs * SR) as usize;
+        let one = |v: &Value| -> R<Buf> {
+            match v {
+                Value::Track(t) => t.render(secs, bar),
+                v => Err(format!("`ausgang` enthält {}, erwartet war eine Spur", v.kind())),
+            }
+        };
+        match self.def_value(id)? {
+            Value::List(l) if l.items.len() == 2 => {
+                let (a, b) = (one(&l.items[0])?, one(&l.items[1])?);
+                Ok((0..n).map(|i| [(a[i][0] + a[i][1]) * 0.5, (b[i][0] + b[i][1]) * 0.5]).collect())
+            }
+            Value::List(l) => {
+                let mut acc: Buf = vec![[0.0; 2]; n];
+                for v in &l.items {
+                    add_into(&mut acc, &one(v)?, 0);
+                }
+                Ok(acc)
+            }
+            v => one(&v),
+        }
+    }
+
     /// Funktionswert mit einem Eingang aufrufen.
     fn call1(self: &Rc<Self>, f: &Value, x: Value) -> R {
         self.apply(f, vec![(ParamKey::Builtin(P::In), Src::Val(x))], &Env::default())
@@ -207,7 +327,161 @@ impl Interp {
             let y = self.need(&args, P::B)?;
             return bin(op, &x, &y);
         }
+        if matches!(
+            b,
+            B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Glätten | B::Hall | B::Echo | B::Begrenzen | B::Pan
+        ) {
+            if let Some(Value::List(l)) = self.arg(&args, P::In)? {
+                let mut out = vec![];
+                for item in &l.items {
+                    let a2: Args = args
+                        .iter()
+                        .map(|(k, s)| {
+                            if *k == ParamKey::Builtin(P::In) {
+                                (*k, Src::Val(item.clone()))
+                            } else {
+                                (*k, s.clone())
+                            }
+                        })
+                        .collect();
+                    out.push(self.builtin(b, a2, env)?);
+                }
+                return Ok(Value::list(out));
+            }
+        }
         match b {
+            B::Sinus | B::Säge | B::Dreieck => {
+                let f = rc(&self.need(&args, P::Frequenz)?)?;
+                let form = match b {
+                    B::Sinus => Form::Sin,
+                    B::Säge => Form::Saw,
+                    _ => Form::Tri,
+                };
+                Ok(mk(Au::Osc(form, f), Dim::NONE))
+            }
+            B::Rechteck => {
+                let w = self.arg(&args, P::Breite)?.and_then(|v| v.as_f64()).unwrap_or(0.5);
+                match self.arg(&args, P::Frequenz)? {
+                    Some(f) => Ok(mk(Au::Osc(Form::Rect(w), rc(&f)?), Dim::NONE)),
+                    None => Ok(Value::Form(Form::Rect(w))),
+                }
+            }
+            B::Oszillator => {
+                let f = rc(&self.need(&args, P::Frequenz)?)?;
+                let form = match self.need(&args, P::Form)? {
+                    Value::Form(f) => f,
+                    Value::Func(fv) => match &*fv {
+                        FuncV::Builtin(B::Sinus) => Form::Sin,
+                        FuncV::Builtin(B::Säge) => Form::Saw,
+                        FuncV::Builtin(B::Dreieck) => Form::Tri,
+                        FuncV::Builtin(B::Rechteck) => Form::Rect(0.5),
+                        _ => return Err("oszillator: unbekannte Form".into()),
+                    },
+                    v => return Err(format!("oszillator: Form erwartet, gefunden {}", v.kind())),
+                };
+                Ok(mk(Au::Osc(form, f), Dim::NONE))
+            }
+            B::Rauschen => Ok(mk(Au::Noise, Dim::NONE)),
+            B::Abfall => {
+                let t = rc(&self.need(&args, P::Zeit)?)?;
+                let g = match self.arg(&args, P::Tor)? {
+                    Some(g) => rc(&g)?,
+                    None => Rc::new(Au::Gate),
+                };
+                Ok(mk(Au::Abfall(t, g), Dim::NONE))
+            }
+            B::Adsr => {
+                let g = |p: P| -> R<Rc<Au>> { rc(&self.need(&args, p)?) };
+                Ok(mk(
+                    Au::Adsr { gate: g(P::Tor)?, a: g(P::An)?, d: g(P::Ab)?, s: g(P::Halten)?, r: g(P::Aus)? },
+                    Dim::NONE,
+                ))
+            }
+            B::Glätten => {
+                let t = rc(&self.need(&args, P::Zeit)?)?;
+                self.fx(&self.need(&args, P::In)?, |x| Au::Smooth(x, t))
+            }
+            B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe => {
+                let c = rc(&self.need(&args, P::Grenze)?)?;
+                let q = match self.arg(&args, P::Güte)? {
+                    Some(q) => rc(&q)?,
+                    None => Rc::new(Au::Const(0.707)),
+                };
+                let kind = match b {
+                    B::Tiefpass => FiltKind::Lp,
+                    B::Hochpass => FiltKind::Hp,
+                    B::Bandpass => FiltKind::Bp,
+                    _ => FiltKind::Notch,
+                };
+                self.fx(&self.need(&args, P::In)?, |x| Au::Filt(kind, x, c, q))
+            }
+            B::Pan => {
+                let l = rc(&self.need(&args, P::Lage)?)?;
+                self.fx(&self.need(&args, P::In)?, |x| Au::Pan(x, l))
+            }
+            B::Hall => {
+                let size = self.arg(&args, P::Größe)?.and_then(|v| v.as_f64()).unwrap_or(0.7);
+                self.fx(&self.need(&args, P::In)?, |x| Au::Hall(x, size))
+            }
+            B::Echo => {
+                let bar = self.bar_secs()?;
+                let secs = match self.arg(&args, P::Abstand)? {
+                    Some(Value::Takt(t)) => (*t.numer() as f64 / *t.denom() as f64) * bar,
+                    Some(v) => v.as_f64().ok_or("echo: Abstand erwartet eine Zeit")?,
+                    None => bar * 0.1875,
+                };
+                let fb = self.arg(&args, P::Rückgabe)?.and_then(|v| v.as_f64()).unwrap_or(0.4);
+                self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb })
+            }
+            B::Begrenzen => self.fx(&self.need(&args, P::In)?, Au::Limit),
+            B::Summe => match self.need(&args, P::In)? {
+                Value::List(l) => {
+                    if l.items.iter().all(|v| matches!(v, Value::Track(_))) && !l.items.is_empty() {
+                        let ts = l
+                            .items
+                            .iter()
+                            .map(|v| if let Value::Track(t) = v { t.clone() } else { unreachable!() })
+                            .collect();
+                        Ok(Value::Track(Rc::new(Track::Sum(ts))))
+                    } else if l.items.iter().all(|v| rc(v).is_ok() && !matches!(v, Value::Int(_) | Value::Num(..)))
+                        && !l.items.is_empty()
+                    {
+                        let nodes: R<Vec<Rc<Au>>> = l.items.iter().map(rc).collect();
+                        Ok(mk(Au::Sum(nodes?), Dim::NONE))
+                    } else {
+                        let mut acc = plain(0.0);
+                        for v in &l.items {
+                            acc = arith(Op::Add, &acc, v)?;
+                        }
+                        Ok(acc)
+                    }
+                }
+                v => Err(format!("summe braucht eine Liste, gefunden {}", v.kind())),
+            },
+            B::Auslösen => {
+                let Value::Events(p) = self.need(&args, P::In)? else {
+                    return Err("auslösen braucht Ereignisse".into());
+                };
+                let Value::Audio(k) = self.need(&args, P::Kurve)? else {
+                    return Err("auslösen braucht eine Kurve aus Klang".into());
+                };
+                let bar = self.bar_secs()?;
+                let mut proc = Proc::new(&k.node, 0.0, 1.0 / bar);
+                let table: Vec<f64> =
+                    proc.run((4.0 * SR) as usize, (4.0 * SR) as usize, None).iter().step_by(44).map(|x| x[0]).collect();
+                Ok(Value::Sig(SigV::new(move |t| {
+                    let Some(e) = p.held_at(t) else { return Some(plain(0.0)) };
+                    let tau = (t - e.start).to_f() * bar;
+                    Some(plain(table.get((tau * 1000.0) as usize).copied().unwrap_or(0.0)))
+                })))
+            }
+            B::Spielen => {
+                let Value::Events(p) = self.need(&args, P::In)? else {
+                    return Err("spielen braucht Ereignisse".into());
+                };
+                let voice = self.arg(&args, P::Stimme)?;
+                Ok(Value::Track(Rc::new(Track::Play { events: p, voice, interp: self.clone() })))
+            }
             B::Neg => lift1(&self.need(&args, P::In)?, Rc::new(neg)),
             B::Dur => Ok(Value::Scale(ScaleKind::Dur)),
             B::Moll => Ok(Value::Scale(ScaleKind::Moll)),
@@ -515,6 +789,9 @@ fn lift1(v: &Value, f: Rc<dyn Fn(&Value) -> R>) -> R {
 
 /// Regeln 1 bis 4 für Zweierverknüpfungen.
 fn bin(op: Op, a: &Value, b: &Value) -> R {
+    if matches!(a, Value::Audio(_) | Value::Track(_)) || matches!(b, Value::Audio(_) | Value::Track(_)) {
+        return audio_bin(op, a, b);
+    }
     match (a, b) {
         (Value::Events(p), _) => {
             let b = b.clone();
@@ -566,4 +843,58 @@ fn choose(l: &ListV, n: &Value) -> R {
         }
         v => Err(format!("wählen: Nummer erwartet, gefunden {}", v.kind())),
     }
+}
+
+fn mk(node: Au, dim: Dim) -> Value {
+    Value::Audio(AuV { node: Rc::new(node), dim })
+}
+
+fn au_of(v: &Value) -> Option<AuV> {
+    match v {
+        Value::Audio(a) => Some(a.clone()),
+        Value::Int(i) => Some(AuV { node: Rc::new(Au::Const(*i as f64)), dim: Dim::NONE }),
+        Value::Num(x, d) => Some(AuV { node: Rc::new(Au::Const(*x)), dim: *d }),
+        Value::Sig(s) => Some(AuV { node: Rc::new(Au::Ctl(s.clone())), dim: Dim::NONE }),
+        _ => None,
+    }
+}
+
+fn rc(v: &Value) -> R<Rc<Au>> {
+    au_of(v).map(|a| a.node).ok_or_else(|| format!("{} lässt sich nicht als Klang lesen", v.kind()))
+}
+
+/// Verknüpfung, an der Klang beteiligt ist.
+fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
+    // Spuren: Verstärken mit Zahl oder Signal, Mischen durch Summe
+    match (a, b) {
+        (Value::Track(x), Value::Track(y)) if op == Op::Add => {
+            return Ok(Value::Track(Rc::new(Track::Sum(vec![x.clone(), y.clone()]))))
+        }
+        (Value::Track(x), g) if op == Op::Mul => return Ok(Value::Track(Rc::new(Track::Gain(x.clone(), g.clone())))),
+        (g, Value::Track(y)) if op == Op::Mul => return Ok(Value::Track(Rc::new(Track::Gain(y.clone(), g.clone())))),
+        (Value::Track(_), _) | (_, Value::Track(_)) => {
+            return Err("Spuren lassen sich nur mit `*` verstärken und mit `+` mischen".into())
+        }
+        (Value::List(l), y) => {
+            let items: R<Vec<Value>> = l.items.iter().map(|x| bin(op, x, y)).collect();
+            return Ok(Value::list(items?));
+        }
+        (x, Value::List(m)) => {
+            let items: R<Vec<Value>> = m.items.iter().map(|y| bin(op, x, y)).collect();
+            return Ok(Value::list(items?));
+        }
+        _ => {}
+    }
+    let (x, y) = (
+        au_of(a).ok_or("Klang mit etwas, das kein Klang ist")?,
+        au_of(b).ok_or("Klang mit etwas, das kein Klang ist")?,
+    );
+    let dim = match op {
+        Op::Add | Op::Sub => Dim::add(x.dim, y.dim, op == Op::Add),
+        Op::Mul => Dim::times(x.dim, y.dim),
+        Op::Div => Dim::over(x.dim, y.dim),
+        _ => Some(Dim::NONE),
+    }
+    .ok_or_else(|| format!("{} und {} passen nicht zusammen", x.dim.name(), y.dim.name()))?;
+    Ok(mk(Au::Bin(op, x.node, x.dim, y.node, y.dim), dim))
 }

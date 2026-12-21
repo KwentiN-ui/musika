@@ -1,0 +1,481 @@
+#![allow(clippy::needless_range_loop)] // Kanäle werden in mehreren Feldern gleichzeitig indiziert
+//! Klang: Beschreibung eines Signalgraphen (`Au`) und sein Ablauf je Abtastwert (`Proc`).
+//! Jeder Knoten liefert ein Paar (links, rechts); einkanalige Knoten liefern zweimal denselben Wert.
+use crate::arith::Op;
+use crate::value::SigV;
+use musika_core::{Dim, Time};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub const SR: f64 = 44100.0;
+
+/// Zeit in Takten auf 2^-20 gerundet (hält die Brüche klein).
+pub fn quant(x: f64) -> Time {
+    Time::new((x * 1_048_576.0).round() as i64, 1_048_576)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Form {
+    Sin,
+    Tri,
+    Saw,
+    Rect(f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FiltKind {
+    Lp,
+    Hp,
+    Bp,
+    Notch,
+}
+
+pub enum Au {
+    Const(f64),
+    Gate,
+    /// Eingang von außen (Wirkung auf einer Spur)
+    Input,
+    /// Steuersignal in Songzeit
+    Ctl(SigV),
+    Bin(Op, Rc<Au>, Dim, Rc<Au>, Dim),
+    Neg(Rc<Au>),
+    Osc(Form, Rc<Au>),
+    Noise,
+    Abfall(Rc<Au>, Rc<Au>),
+    Adsr {
+        gate: Rc<Au>,
+        a: Rc<Au>,
+        d: Rc<Au>,
+        s: Rc<Au>,
+        r: Rc<Au>,
+    },
+    Smooth(Rc<Au>, Rc<Au>),
+    Filt(FiltKind, Rc<Au>, Rc<Au>, Rc<Au>),
+    Pan(Rc<Au>, Rc<Au>),
+    Sum(Vec<Rc<Au>>),
+    Echo {
+        x: Rc<Au>,
+        secs: f64,
+        fb: f64,
+    },
+    Hall(Rc<Au>, f64),
+    Limit(Rc<Au>),
+}
+
+#[derive(Clone)]
+pub struct AuV {
+    pub node: Rc<Au>,
+    pub dim: Dim,
+}
+
+/// Rechenvorschrift für Zahlen mit Dimension (dieselben Regeln wie `arith`, ohne Allokation).
+pub fn ar(op: Op, x: f64, dx: Dim, y: f64, dy: Dim) -> f64 {
+    match op {
+        Op::Add | Op::Sub => {
+            let s = if op == Op::Add { 1.0 } else { -1.0 };
+            match (dx, dy) {
+                (Dim::FREQ, Dim::Interval) => x * 2f64.powf(s * y / 12.0),
+                (Dim::Interval, Dim::FREQ) => y * 2f64.powf(x / 12.0),
+                _ => x + s * y,
+            }
+        }
+        Op::Mul => match (dx, dy) {
+            (Dim::Level, Dim::NONE) => 10f64.powf(x / 20.0) * y,
+            (Dim::NONE, Dim::Level) => 10f64.powf(y / 20.0) * x,
+            _ => x * y,
+        },
+        Op::Div => {
+            if y == 0.0 {
+                0.0
+            } else {
+                x / y
+            }
+        }
+        Op::Eq => (x == y) as u8 as f64,
+        Op::Ne => (x != y) as u8 as f64,
+        Op::Lt => (x < y) as u8 as f64,
+        Op::Gt => (x > y) as u8 as f64,
+        Op::Le => (x <= y) as u8 as f64,
+        Op::Ge => (x >= y) as u8 as f64,
+    }
+}
+
+type P2 = [f64; 2];
+
+enum K {
+    Const(f64),
+    Gate,
+    Input,
+    Ctl(SigV),
+    Bin(Op, usize, Dim, usize, Dim),
+    Neg(usize),
+    Osc(Form, usize),
+    Noise,
+    Abfall(usize, usize),
+    Adsr { gate: usize, a: usize, d: usize, s: usize, r: usize },
+    Smooth(usize, usize),
+    Filt(FiltKind, usize, usize, usize),
+    Pan(usize, usize),
+    Sum(Vec<usize>),
+    Echo { x: usize, fb: f64 },
+    Hall(usize),
+    Limit(usize),
+}
+
+#[derive(Default)]
+struct St {
+    phase: f64,
+    t: f64,
+    active: bool,
+    prev_gate: f64,
+    stage: u8,
+    val: f64,
+    rel_from: f64,
+    y: P2,
+    init: bool,
+    z: [[f64; 2]; 2],
+    rng: u64,
+    bufs: Vec<(Vec<f64>, usize)>,
+}
+
+pub struct Proc {
+    nodes: Vec<(K, St)>,
+    out: usize,
+    vals: Vec<P2>,
+    start_bars: f64,
+    bars_per_s: f64,
+}
+
+impl Proc {
+    /// `start_bars`: Beginn der Stimme in Songzeit; `bars_per_s`: Takte je Sekunde.
+    pub fn new(root: &Rc<Au>, start_bars: f64, bars_per_s: f64) -> Proc {
+        let mut p = Proc { nodes: vec![], out: 0, vals: vec![], start_bars, bars_per_s };
+        let mut memo = HashMap::new();
+        p.out = p.add(root, &mut memo);
+        p.vals = vec![[0.0; 2]; p.nodes.len()];
+        p
+    }
+
+    fn add(&mut self, a: &Rc<Au>, memo: &mut HashMap<*const Au, usize>) -> usize {
+        let key = Rc::as_ptr(a);
+        if let Some(i) = memo.get(&key) {
+            return *i;
+        }
+        let mut st = St {
+            rng: 0x2545_F491_4F6C_DD1D ^ (self.nodes.len() as u64).wrapping_mul(0x9E37_79B9),
+            ..Default::default()
+        };
+        let k = match &**a {
+            Au::Const(v) => K::Const(*v),
+            Au::Gate => K::Gate,
+            Au::Input => K::Input,
+            Au::Ctl(s) => K::Ctl(s.clone()),
+            Au::Bin(op, x, dx, y, dy) => K::Bin(*op, self.add(x, memo), *dx, self.add(y, memo), *dy),
+            Au::Neg(x) => K::Neg(self.add(x, memo)),
+            Au::Osc(f, x) => K::Osc(*f, self.add(x, memo)),
+            Au::Noise => K::Noise,
+            Au::Abfall(t, g) => K::Abfall(self.add(t, memo), self.add(g, memo)),
+            Au::Adsr { gate, a, d, s, r } => K::Adsr {
+                gate: self.add(gate, memo),
+                a: self.add(a, memo),
+                d: self.add(d, memo),
+                s: self.add(s, memo),
+                r: self.add(r, memo),
+            },
+            Au::Smooth(x, t) => K::Smooth(self.add(x, memo), self.add(t, memo)),
+            Au::Filt(k, x, c, q) => K::Filt(*k, self.add(x, memo), self.add(c, memo), self.add(q, memo)),
+            Au::Pan(x, l) => K::Pan(self.add(x, memo), self.add(l, memo)),
+            Au::Sum(v) => K::Sum(v.iter().map(|x| self.add(x, memo)).collect()),
+            Au::Echo { x, secs, fb } => {
+                let n = ((secs * SR) as usize).max(1);
+                st.bufs.push((vec![0.0; n * 2], 0));
+                K::Echo { x: self.add(x, memo), fb: *fb }
+            }
+            Au::Hall(x, size) => {
+                let size = size.clamp(0.1, 2.0);
+                for ms in [29.7, 37.1, 41.1, 43.7] {
+                    st.bufs.push((vec![0.0; ((ms * size / 1000.0 * SR) as usize).max(2) * 2], 0));
+                }
+                for ms in [5.0, 1.7] {
+                    st.bufs.push((vec![0.0; ((ms / 1000.0 * SR) as usize).max(2) * 2], 0));
+                }
+                K::Hall(self.add(x, memo))
+            }
+            Au::Limit(x) => K::Limit(self.add(x, memo)),
+        };
+        self.nodes.push((k, st));
+        let i = self.nodes.len() - 1;
+        memo.insert(key, i);
+        i
+    }
+
+    /// `n` Abtastwerte rechnen; das Tor ist für die ersten `gate_n` Abtastwerte an. `input` speist `Au::Input`.
+    pub fn run(&mut self, n: usize, gate_n: usize, input: Option<&[P2]>) -> Vec<P2> {
+        self.run_chunk(0, n, gate_n, input)
+    }
+
+    /// Abtastwerte `from..from+n` rechnen (der Zustand läuft zwischen den Aufrufen weiter).
+    pub fn run_chunk(&mut self, from: usize, n: usize, gate_n: usize, input: Option<&[P2]>) -> Vec<P2> {
+        let mut out = Vec::with_capacity(n);
+        for s in 0..n {
+            let gate = if from + s < gate_n { 1.0 } else { 0.0 };
+            let tsec = (from + s) as f64 / SR;
+            for i in 0..self.nodes.len() {
+                let v = self.step(i, gate, tsec, input.and_then(|b| b.get(s)).copied().unwrap_or([0.0; 2]));
+                self.vals[i] = v;
+            }
+            out.push(self.vals[self.out]);
+        }
+        out
+    }
+
+    fn step(&mut self, i: usize, gate: f64, tsec: f64, input: P2) -> P2 {
+        let vals = &self.vals;
+        let m = |j: usize| vals[j][0];
+        let (k, st) = &mut self.nodes[i];
+        match k {
+            K::Const(v) => [*v; 2],
+            K::Gate => [gate; 2],
+            K::Input => input,
+            K::Ctl(sig) => {
+                let t = quant(self.start_bars + tsec * self.bars_per_s);
+                let v = sig.at(t).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                [v; 2]
+            }
+            K::Bin(op, a, da, b, db) => {
+                [ar(*op, vals[*a][0], *da, vals[*b][0], *db), ar(*op, vals[*a][1], *da, vals[*b][1], *db)]
+            }
+            K::Neg(a) => [-vals[*a][0], -vals[*a][1]],
+            K::Osc(form, f) => {
+                let f = m(*f).abs();
+                let dt = (f / SR).min(0.5);
+                let p = st.phase;
+                st.phase = (st.phase + dt).fract();
+                let y = match form {
+                    Form::Sin => (p * std::f64::consts::TAU).sin(),
+                    Form::Tri => 4.0 * (p - 0.5).abs() - 1.0,
+                    Form::Saw => 2.0 * p - 1.0 - blep(p, dt),
+                    Form::Rect(w) => {
+                        let w = w.clamp(0.01, 0.99);
+                        (if p < w { 1.0 } else { -1.0 }) + blep(p, dt) - blep((p + 1.0 - w).fract(), dt)
+                    }
+                };
+                [y; 2]
+            }
+            K::Noise => {
+                st.rng ^= st.rng << 13;
+                st.rng ^= st.rng >> 7;
+                st.rng ^= st.rng << 17;
+                let y = (st.rng >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0;
+                [y; 2]
+            }
+            K::Abfall(time, g) => {
+                let gt = m(*g);
+                if gt >= 0.5 && st.prev_gate < 0.5 {
+                    st.t = 0.0;
+                    st.active = true;
+                }
+                st.prev_gate = gt;
+                let y = if st.active { (-4.6 * st.t / m(*time).max(1e-4)).exp() } else { 0.0 };
+                st.t += 1.0 / SR;
+                [y; 2]
+            }
+            K::Adsr { gate: g, a, d, s, r } => {
+                let gt = m(*g);
+                if gt >= 0.5 && st.prev_gate < 0.5 {
+                    st.stage = 1;
+                } else if gt < 0.5 && st.prev_gate >= 0.5 {
+                    st.stage = 4;
+                    st.rel_from = st.val;
+                }
+                st.prev_gate = gt;
+                let sus = m(*s);
+                match st.stage {
+                    1 => {
+                        st.val += 1.0 / (m(*a).max(1e-4) * SR);
+                        if st.val >= 1.0 {
+                            st.val = 1.0;
+                            st.stage = 2;
+                        }
+                    }
+                    2 => {
+                        st.val -= (1.0 - sus) / (m(*d).max(1e-4) * SR);
+                        if st.val <= sus {
+                            st.val = sus;
+                            st.stage = 3;
+                        }
+                    }
+                    3 => st.val = sus,
+                    4 => {
+                        st.val -= st.rel_from / (m(*r).max(1e-4) * SR);
+                        if st.val <= 0.0 {
+                            st.val = 0.0;
+                            st.stage = 0;
+                        }
+                    }
+                    _ => {}
+                }
+                [st.val; 2]
+            }
+            K::Smooth(x, t) => {
+                let c = (-1.0 / (m(*t).max(1e-5) * SR)).exp();
+                if !st.init {
+                    st.y = vals[*x];
+                    st.init = true;
+                }
+                for ch in 0..2 {
+                    st.y[ch] = st.y[ch] * c + vals[*x][ch] * (1.0 - c);
+                }
+                st.y
+            }
+            K::Filt(kind, x, c, q) => {
+                let fc = m(*c).clamp(10.0, SR * 0.45);
+                let q = m(*q).clamp(0.05, 30.0);
+                let w0 = std::f64::consts::TAU * fc / SR;
+                let (sn, cs) = w0.sin_cos();
+                let al = sn / (2.0 * q);
+                let (b0, b1, b2) = match kind {
+                    FiltKind::Lp => ((1.0 - cs) / 2.0, 1.0 - cs, (1.0 - cs) / 2.0),
+                    FiltKind::Hp => ((1.0 + cs) / 2.0, -(1.0 + cs), (1.0 + cs) / 2.0),
+                    FiltKind::Bp => (al, 0.0, -al),
+                    FiltKind::Notch => (1.0, -2.0 * cs, 1.0),
+                };
+                let a0 = 1.0 + al;
+                let (a1, a2) = (-2.0 * cs / a0, (1.0 - al) / a0);
+                let (b0, b1, b2) = (b0 / a0, b1 / a0, b2 / a0);
+                let mut out = [0.0; 2];
+                for ch in 0..2 {
+                    let xin = vals[*x][ch];
+                    let y = b0 * xin + st.z[ch][0];
+                    st.z[ch][0] = b1 * xin - a1 * y + st.z[ch][1];
+                    st.z[ch][1] = b2 * xin - a2 * y;
+                    out[ch] = y;
+                }
+                out
+            }
+            K::Pan(x, l) => {
+                let l = m(*l).clamp(-1.0, 1.0);
+                let ang = (l + 1.0) * std::f64::consts::FRAC_PI_4;
+                let mono = vals[*x][0];
+                [mono * ang.cos() * std::f64::consts::SQRT_2, mono * ang.sin() * std::f64::consts::SQRT_2]
+            }
+            K::Sum(v) => {
+                let mut o = [0.0; 2];
+                for j in v.iter() {
+                    o[0] += vals[*j][0];
+                    o[1] += vals[*j][1];
+                }
+                o
+            }
+            K::Echo { x, fb } => {
+                let (buf, pos) = &mut st.bufs[0];
+                let n = buf.len() / 2;
+                let mut o = [0.0; 2];
+                for ch in 0..2 {
+                    let d = buf[*pos * 2 + ch];
+                    o[ch] = vals[*x][ch] + d;
+                    buf[*pos * 2 + ch] = vals[*x][ch] + d * *fb;
+                }
+                *pos = (*pos + 1) % n;
+                o
+            }
+            K::Hall(x) => {
+                let xin = vals[*x];
+                let mut wet = [0.0; 2];
+                for b in 0..4 {
+                    let (buf, pos) = &mut st.bufs[b];
+                    let n = buf.len() / 2;
+                    for ch in 0..2 {
+                        let d = buf[*pos * 2 + ch];
+                        buf[*pos * 2 + ch] = xin[ch] + d * 0.84;
+                        wet[ch] += d * 0.04;
+                    }
+                    *pos = (*pos + 1) % n;
+                }
+                for b in 4..6 {
+                    let (buf, pos) = &mut st.bufs[b];
+                    let n = buf.len() / 2;
+                    for ch in 0..2 {
+                        let d = buf[*pos * 2 + ch];
+                        let y = -wet[ch] + d;
+                        buf[*pos * 2 + ch] = wet[ch] + d * 0.5;
+                        wet[ch] = y;
+                    }
+                    *pos = (*pos + 1) % n;
+                }
+                [xin[0] * 0.7 + wet[0] * 0.8, xin[1] * 0.7 + wet[1] * 0.8]
+            }
+            K::Limit(x) => [vals[*x][0].tanh(), vals[*x][1].tanh()],
+        }
+    }
+}
+
+fn blep(t: f64, dt: f64) -> f64 {
+    if dt <= 0.0 {
+        0.0
+    } else if t < dt {
+        let x = t / dt;
+        2.0 * x - x * x - 1.0
+    } else if t > 1.0 - dt {
+        let x = (t - 1.0) / dt;
+        x * x + 2.0 * x + 1.0
+    } else {
+        0.0
+    }
+}
+
+/// Spur: Klang über die ganze Zeit, abgetastet beim Rendern.
+pub enum Track {
+    Play {
+        events: crate::pat::Pat,
+        voice: Option<crate::value::Value>,
+        interp: Rc<crate::Interp>,
+    },
+    Gain(Rc<Track>, crate::value::Value),
+    Sum(Vec<Rc<Track>>),
+    /// Wirkung: Graph mit `Au::Input`, gespeist von der Spur
+    Fx(Rc<Track>, Rc<Au>),
+}
+
+pub type Buf = Vec<P2>;
+
+pub fn add_into(dst: &mut Buf, src: &Buf, at: usize) {
+    for (i, s) in src.iter().enumerate() {
+        if let Some(d) = dst.get_mut(at + i) {
+            d[0] += s[0];
+            d[1] += s[1];
+        }
+    }
+}
+
+impl Track {
+    /// `secs` Sekunden ab Song-Beginn; `bar_s`: Sekunden je Takt.
+    pub fn render(&self, secs: f64, bar_s: f64) -> Result<Buf, String> {
+        let n = (secs * SR) as usize;
+        match self {
+            Track::Play { events, voice, interp } => interp.render_play(events, voice.as_ref(), n, bar_s),
+            Track::Gain(t, g) => {
+                let mut b = t.render(secs, bar_s)?;
+                for (i, s) in b.iter_mut().enumerate() {
+                    let tb = quant(i as f64 / SR / bar_s);
+                    let k = crate::interp::sample(g, tb).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    s[0] *= k;
+                    s[1] *= k;
+                }
+                Ok(b)
+            }
+            Track::Sum(v) => {
+                let mut acc = vec![[0.0; 2]; n];
+                for t in v {
+                    add_into(&mut acc, &t.render(secs, bar_s)?, 0);
+                }
+                Ok(acc)
+            }
+            Track::Fx(t, g) => {
+                let b = t.render(secs, bar_s)?;
+                let mut p = Proc::new(g, 0.0, 1.0 / bar_s);
+                Ok(p.run(b.len(), b.len(), Some(&b)))
+            }
+        }
+    }
+}
