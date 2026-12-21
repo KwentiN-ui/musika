@@ -134,6 +134,16 @@ ausgewertet je Abtastwert**.
 - Ausnahme an berechneten Noten: `ersetzen(bereich, durch)`.
 - Einfrieren = Ergebnis als neue Quelle übernehmen (Ausnahmefall).
 
+## Identität: IDs, nie Namen
+
+- Jede Definition, jeder Knoten, jede Kachel, jeder Eintrag und jeder Eingang einer eigenen Funktion
+  hat eine interne ID. **Verweise speichern ausschließlich IDs.**
+- Namen sind reine Beschriftung. Umbenennen ändert nie, worauf etwas zeigt; doppelte Namen sind erlaubt
+  (Warnung, kein Fehler).
+- Ausdrücke wie `schwung * 3` speichern die ID von `schwung` und zeigen den aktuellen Namen an.
+  Die Textform löst Namen nur beim Eintippen oder Einlesen auf, danach gilt die ID.
+- Im Code gilt das auch für Eingebautes: Eingänge und Funktionen über Typen (Enums, IDs), nicht über Zeichenketten.
+
 ## Eigenschaften, die aus der Sprache folgen
 
 Parametrisch; unbegrenztes Rückgängig (Projekt ist unveränderliche Beschreibung); nahtlose Änderung
