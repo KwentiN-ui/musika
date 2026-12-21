@@ -341,3 +341,93 @@ fn selection_is_rechecked_after_the_cell_text_changes() {
     h.state_mut().commit(k);
     assert!(h.state().sel.is_none(), "{:?}", h.state().sel);
 }
+
+#[test]
+fn changing_the_bass_pattern_changes_the_sound() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let grab = |h: &Harness<'static, App>| {
+        let c = h.state().core.clone().unwrap();
+        c.play();
+        let mut out = vec![0.0f32; 2 * 44100 * 4];
+        c.fill(&mut out, 2, 44100.0);
+        c.stop();
+        out
+    };
+    let before = grab(&h);
+    let k = cell_index(h.state(), "bass_m");
+    h.state_mut().cells[k] = "bass_m = \"1 1 1 1 5 5 5 5\" - 14".into();
+    h.state_mut().commit_formatted(k);
+    wait_for_render(&mut h);
+    let c = h.state().core.clone().unwrap();
+    c.seek_secs(0.0);
+    let after = grab(&h);
+    let diff: f32 = before.iter().zip(&after).map(|(a, b)| (a - b).abs()).sum();
+    assert!(diff > 1.0, "the sound must change, diff {diff}");
+}
+
+#[test]
+fn changing_the_bass_pattern_while_playing_changes_the_sound() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let c = h.state().core.clone().unwrap();
+    let grab = || {
+        let mut out = vec![0.0f32; 2 * 44100 * 4];
+        c.fill(&mut out, 2, 44100.0);
+        out
+    };
+    c.play();
+    let _ = grab();
+    c.seek_secs(0.0);
+    let before = grab();
+    let k = cell_index(h.state(), "bass_m");
+    h.state_mut().cells[k] = "bass_m = \"1 1 1 1 5 5 5 5\" - 14".into();
+    h.state_mut().commit(k);
+    let t = Instant::now();
+    while h.state().is_busy() && t.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(50));
+        h.step();
+    }
+    h.step();
+    c.seek_secs(0.0);
+    let after = grab();
+    let diff: f32 = before.iter().zip(&after).map(|(a, b)| (a - b).abs()).sum();
+    assert!(diff > 1.0, "the sound must change while playing, diff {diff}");
+}
+
+#[test]
+fn toggling_a_bass_tile_renders_ok() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "bass_m");
+    let text = h.state().cells[k].clone();
+    let new = musika_app::tiles::toggle(&text, 0).unwrap();
+    println!("{text:?} -> {new:?}");
+    h.state_mut().cells[k] = new;
+    h.state_mut().commit(k);
+    wait_for_render(&mut h);
+    println!("status: {}", h.state().status);
+    assert!(h.state().status.starts_with("Ready"), "{}", h.state().status);
+}
+
+#[test]
+fn a_pause_in_typing_applies_a_readable_cell_by_itself() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "bass_m");
+    h.state_mut().cells[k] = "bass_m = \"1 1 1 1 5 5 5 5\" - 14".into();
+    h.state_mut().note_edit(k);
+    h.run();
+    assert!(!h.state().is_busy(), "not applied before the pause");
+    std::thread::sleep(Duration::from_millis(800));
+    h.run();
+    assert!(h.state().is_busy(), "applied after the pause: render started");
+    wait_for_render(&mut h);
+
+    // Fehlerhafter Text wird nicht übernommen
+    h.state_mut().cells[k] = "bass_m = \"1 1\" +".into();
+    h.state_mut().note_edit(k);
+    std::thread::sleep(Duration::from_millis(800));
+    h.run();
+    assert!(!h.state().is_busy());
+}
