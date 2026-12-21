@@ -397,6 +397,19 @@ impl App {
                 );
             }
         }
+        // noch nicht fertig gerechnet: Rest der Leiste dunkel mit Hinweis
+        if self.pending.is_some() && self.buf_bars > 0 && self.buf_bars < bars {
+            let x = rect.left() + self.buf_bars as f32 / bars as f32 * rect.width();
+            let rest = egui::Rect::from_min_max(egui::pos2(x, rect.top()), rect.right_bottom());
+            p.rect_filled(rest, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
+            p.text(
+                rest.center(),
+                egui::Align2::CENTER_CENTER,
+                "computing ...",
+                egui::FontId::proportional(10.0),
+                Color32::from_gray(170),
+            );
+        }
         if let Some(f) = self.playhead() {
             let x = rect.left() + f * rect.width();
             p.line_segment(

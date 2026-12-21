@@ -60,7 +60,11 @@ pub fn render_job(job: &Job) -> Result<(Samples, f64), String> {
     let secs = job.bars as f64 * bar;
     let tail = 2.0 * bar;
     // Nur Ereignisse der Schleife spielen; ihr Ausklang (`tail`) wird auf den Anfang gefaltet.
-    let buf = it.render_def_limited(target, secs + tail, secs, job.from as f64)?;
+    // Vorlauf: bis zu 2 Takte vor dem Start mitrechnen (Hall, Echo und Filter sind dann eingeschwungen)
+    let lead_bars = job.from.min(2);
+    let lead = lead_bars as f64 * bar;
+    let full = it.render_def_limited(target, lead + secs + tail, lead + secs, (job.from - lead_bars) as f64)?;
+    let buf = &full[((lead * SR) as usize).min(full.len())..];
     let n = (secs * SR) as usize;
     let mut out: Vec<[f32; 2]> = buf.iter().take(n).map(|s| [s[0] as f32, s[1] as f32]).collect();
     // Ausklang auf den Anfang falten, damit die Schleife nahtlos klingt
@@ -166,5 +170,18 @@ mod tests {
         }
         // der Abfragetakt kann die Vorschau überspringen; das Ergebnis muss aber fertig und 16 Takte lang sein
         assert_eq!(seen.last(), Some(&(16, true)));
+    }
+
+    #[test]
+    fn starting_mid_song_keeps_the_loop_length() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lib = std::fs::read_to_string(root.join("bibliothek/standard.mus")).unwrap();
+        let src = std::fs::read_to_string(root.join("stuecke/01-house-groove.mus")).unwrap();
+        let job = |from| Job { id: 1, lib: lib.clone(), src: src.clone(), def: None, bars: 2, from };
+        let (a, bar) = render_job(&job(0)).unwrap();
+        let (b, _) = render_job(&job(5)).unwrap();
+        assert_eq!(a.len(), b.len());
+        assert_eq!(a.len(), (2.0 * bar * SR) as usize);
+        assert!(b.iter().any(|s| s[0].abs() > 0.01), "not silent");
     }
 }
