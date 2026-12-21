@@ -6,6 +6,9 @@ use musika_eval::Interp;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
+/// So viele Takte werden bei langen Schleifen vorab gerechnet.
+pub const PREVIEW_BARS: i64 = 8;
+
 #[derive(Clone)]
 pub struct Job {
     pub id: u64,
@@ -20,6 +23,10 @@ pub struct Job {
 
 pub struct Done {
     pub id: u64,
+    /// Länge des gelieferten Puffers in Takten
+    pub bars: i64,
+    /// Vorschau (erste Takte) oder fertiges Ergebnis
+    pub last: bool,
     pub result: Result<(Samples, f64), String>,
 }
 
@@ -77,15 +84,41 @@ impl Worker {
         let (tx, jobs) = channel::<Job>();
         let (done_tx, rx) = channel::<Done>();
         std::thread::spawn(move || {
-            while let Ok(mut job) = jobs.recv() {
+            let mut next: Option<Job> = None;
+            loop {
+                let mut job = match next.take() {
+                    Some(j) => j,
+                    None => match jobs.recv() {
+                        Ok(j) => j,
+                        Err(_) => break,
+                    },
+                };
                 // Nur der neueste Auftrag zählt
                 while let Ok(newer) = jobs.try_recv() {
                     job = newer;
                 }
-                let id = job.id;
-                let result = std::panic::catch_unwind(|| render_job(&job))
-                    .unwrap_or_else(|_| Err("The computation crashed".into()));
-                if done_tx.send(Done { id, result }).is_err() {
+                let run = |job: &Job| {
+                    std::panic::catch_unwind(|| render_job(job))
+                        .unwrap_or_else(|_| Err("The computation crashed".into()))
+                };
+                // Lange Schleifen: zuerst die ersten Takte, damit es sofort klingt, dann das Ganze
+                if job.bars > PREVIEW_BARS {
+                    let result = run(&Job { bars: PREVIEW_BARS, ..job.clone() });
+                    let failed = result.is_err();
+                    if done_tx.send(Done { id: job.id, bars: PREVIEW_BARS, last: failed, result }).is_err() {
+                        break;
+                    }
+                    if failed {
+                        continue;
+                    }
+                    // Ein neuerer Auftrag hat Vorrang vor dem Rest dieses Auftrags
+                    if let Ok(newer) = jobs.try_recv() {
+                        next = Some(newer);
+                        continue;
+                    }
+                }
+                let result = run(&job);
+                if done_tx.send(Done { id: job.id, bars: job.bars, last: true, result }).is_err() {
                     break;
                 }
             }
@@ -107,5 +140,31 @@ impl Worker {
             last = Some(d);
         }
         last
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_loops_deliver_a_preview_first() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lib = std::fs::read_to_string(root.join("bibliothek/standard.mus")).unwrap();
+        let src = std::fs::read_to_string(root.join("stuecke/01-house-groove.mus")).unwrap();
+        let mut w = Worker::spawn();
+        let id = w.submit(&lib, &src, None, 16, 0);
+        let mut seen = vec![];
+        let t0 = std::time::Instant::now();
+        while !seen.last().is_some_and(|(_, last)| *last) && t0.elapsed().as_secs() < 120 {
+            if let Some(d) = w.poll() {
+                assert_eq!(d.id, id);
+                assert!(d.result.is_ok());
+                seen.push((d.bars, d.last));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // der Abfragetakt kann die Vorschau überspringen; das Ergebnis muss aber fertig und 16 Takte lang sein
+        assert_eq!(seen.last(), Some(&(16, true)));
     }
 }

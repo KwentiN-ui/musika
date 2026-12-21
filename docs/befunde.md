@@ -173,3 +173,7 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - Profil (callgrind, Stück 13, Release): 78 % der Zeit in `Pat::held_at` — jedes Halten eines Ereignismusters als Signal fragte je Abtastwert (44100/s) das Muster neu ab (bei `flow.feld` über alle Abschnitte). Darin dominierte Bruchrechnung (`Ratio`-Vergleiche, `reduce`).
 - Maßnahme: `held_at` merkt sich je Muster ein Fenster (Ereignis zu Beginn plus Ereignisse der nächsten 2 Takte). Ergebnis bit-identisch (Wellenvergleich), Stück 13 ganz: 205 s in 20 s (vorher 9,5 min), also etwa 10× Echtzeit auf einem Kern. Ziel „mindestens 2×“ damit erfüllt; Stimmenvorrat/Koeffizienten/blockweise Steuersignale sind vorerst nicht nötig, die Messung bleibt Maßstab (`musika render` mit Stück 13).
 - Fenster teilen sich alle Klone eines Musters (Rc); rückwärts springende Abfragen laden das Fenster neu (nur Zeit, kein Fehler).
+
+## Ganzer Song in der Werkbank
+- Schleifen über 8 Takte liefern zuerst eine Vorschau der ersten 8 Takte (Klang sofort, Wiedergabe startet), dann den ganzen Puffer; die Position bleibt beim Tausch. Neuere Aufträge unterbrechen den Rest eines alten. Taste „Whole song“ (bei einem `sequence`-Ablauf) setzt Länge auf den ganzen Song ab Takt 1; bis 512 Takte.
+- Noch nicht: Puffer je Definition (Änderung am Bass rechnet nur den Bass), Vorlauf für Hall/Echo beim Start mitten im Song, Anzeige in der Taktleiste, welcher Teil fertig ist. Bei 10× Echtzeit sind das Verfeinerungen; Stück 13 ganz braucht rund 20 s bis zum fertigen Puffer, die ersten 8 Takte unter 2 s.

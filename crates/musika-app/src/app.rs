@@ -26,6 +26,8 @@ pub struct App {
     autoplay: bool,
     pub status: String,
     pub bars: i64,
+    /// Länge des gerade eingesetzten Puffers in Takten (0 = noch keiner)
+    buf_bars: i64,
     /// erster Takt des Schleifenfensters (0-basiert)
     pub from_bar: i64,
     /// Cell to scroll into view (jump from "used by")
@@ -72,6 +74,7 @@ impl App {
             autoplay: false,
             status,
             bars: 8,
+            buf_bars: 0,
             from_bar: 0,
             scroll_to: None,
             popup: None,
@@ -158,17 +161,21 @@ impl App {
         if Some(done.id) != self.pending {
             return;
         }
-        self.pending = None;
+        if done.last {
+            self.pending = None;
+        }
         match done.result {
             Ok((buf, bar)) => {
                 self.bar_secs = bar;
+                self.buf_bars = done.bars;
                 if let Some(c) = &self.core {
                     c.set_buffer(buf);
                     c.set_looping(self.looping);
                 }
-                self.status = match &self.solo {
-                    Some(n) => format!("Ready: listening to `{n}`"),
-                    None => "Ready: output".into(),
+                self.status = match (&self.solo, done.last) {
+                    (_, false) => "Ready: first bars, computing the rest ...".into(),
+                    (Some(n), _) => format!("Ready: listening to `{n}`"),
+                    (None, _) => "Ready: output".into(),
                 };
                 if self.autoplay {
                     self.autoplay = false;
@@ -276,10 +283,23 @@ impl App {
                 }
             }
             let mut bars = self.bars;
-            if ui.add(egui::DragValue::new(&mut bars).range(1..=64).suffix(" bars")).changed() {
+            if ui.add(egui::DragValue::new(&mut bars).range(1..=512).suffix(" bars")).changed() {
                 self.bars = bars;
                 self.reanalyze();
                 self.request_render();
+            }
+            let song_bars = self.analysis.infos.iter().find_map(|i| match &i.probe {
+                Probe::Flow(f) => Some(f.total.ceil() as i64),
+                _ => None,
+            });
+            if let Some(n) = song_bars {
+                if ui.button("Whole song").on_hover_text("Loop over the whole flow, from bar 1").clicked() {
+                    self.bars = n.clamp(1, 512);
+                    self.from_bar = 0;
+                    self.seek_fraction(0.0);
+                    self.reanalyze();
+                    self.request_render();
+                }
             }
             let mut from = self.from_bar + 1;
             if ui.add(egui::DragValue::new(&mut from).range(1..=999).prefix("from bar ")).changed() {
@@ -329,6 +349,15 @@ impl App {
         }
     }
 
+    /// Takte des Puffers, der gerade läuft (während der Vorschau weniger als `bars`).
+    fn buffer_bars(&self) -> i64 {
+        if self.buf_bars > 0 {
+            self.buf_bars
+        } else {
+            self.bars
+        }
+    }
+
     /// Playhead as a fraction of the loop (0..1), if there is a player.
     pub fn playhead(&self) -> Option<f32> {
         let c = self.core.as_ref()?;
@@ -338,7 +367,9 @@ impl App {
 
     pub fn seek_fraction(&mut self, f: f32) {
         if let Some(c) = &self.core {
-            c.seek_secs(f.clamp(0.0, 1.0) as f64 * self.bars as f64 * self.bar_secs);
+            // während der Vorschau nur bis zu ihrem Ende (sonst läge die Marke hinter dem Puffer)
+            let secs = (f.clamp(0.0, 1.0) as f64 * self.bars as f64).min(self.buffer_bars() as f64 - 0.01);
+            c.seek_secs(secs * self.bar_secs);
         }
     }
 
