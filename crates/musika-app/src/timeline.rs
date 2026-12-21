@@ -63,7 +63,14 @@ pub fn layout(entries: &[EntryModel], rect: Rect) -> Geometry {
     Geometry { rect, ruler, px_per_bar, bars, entries: boxes }
 }
 
-pub fn paint(ui: &Ui, g: &Geometry, selected: Option<Id<Entry>>, playhead_bars: Option<f32>) {
+pub fn paint(
+    ui: &Ui,
+    g: &Geometry,
+    selected: Option<Id<Entry>>,
+    looped: &[Id<Entry>],
+    loop_range: Option<(f32, f32)>,
+    playhead_bars: Option<f32>,
+) {
     let p = ui.painter_at(g.rect);
     p.rect_filled(g.rect, 2.0, Color32::from_gray(28));
     for b in 0..=g.bars {
@@ -80,6 +87,13 @@ pub fn paint(ui: &Ui, g: &Geometry, selected: Option<Id<Entry>>, playhead_bars: 
             Color32::GRAY,
         );
     }
+    if let Some((a, b)) = loop_range {
+        let band = Rect::from_min_max(
+            Pos2::new(g.rect.left() + a * g.px_per_bar, g.ruler.top()),
+            Pos2::new(g.rect.left() + b * g.px_per_bar, g.ruler.bottom()),
+        );
+        p.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(255, 150, 40, 90));
+    }
     for e in &g.entries {
         let sel = selected == Some(e.id);
         p.rect_filled(e.rect, 4.0, if sel { Color32::from_rgb(70, 120, 190) } else { Color32::from_rgb(60, 85, 120) });
@@ -89,6 +103,14 @@ pub fn paint(ui: &Ui, g: &Geometry, selected: Option<Id<Entry>>, playhead_bars: 
             Stroke::new(if sel { 2.0 } else { 1.0 }, Color32::from_gray(200)),
             egui::StrokeKind::Inside,
         );
+        if looped.contains(&e.id) {
+            p.rect_stroke(
+                e.rect.shrink(1.0),
+                4.0,
+                Stroke::new(3.0, Color32::from_rgb(255, 150, 40)),
+                egui::StrokeKind::Inside,
+            );
+        }
         p.rect_filled(e.handle, 2.0, Color32::from_white_alpha(40));
         p.text(
             e.rect.left_center() + Vec2::new(6.0, 0.0),
@@ -111,6 +133,10 @@ pub fn paint(ui: &Ui, g: &Geometry, selected: Option<Id<Entry>>, playhead_bars: 
 pub struct Interaction {
     pub commands: Vec<(Command, Option<u64>)>,
     pub select: Option<Id<Entry>>,
+    /// Rechtsklick: `(Eintrag oder leer, Shift gehalten)` für den Loop-Bereich.
+    pub loop_click: Option<(Option<Id<Entry>>, bool)>,
+    /// Klick auf das Lineal: dorthin springen.
+    pub seek: Option<Time>,
 }
 
 #[derive(Clone, Copy)]
@@ -121,6 +147,18 @@ struct DragOrigin {
 
 pub fn interact(ui: &mut Ui, g: &Geometry, models: &[EntryModel]) -> Interaction {
     let mut out = Interaction::default();
+    let shift = ui.input(|i| i.modifiers.shift);
+    // Hintergrund zuerst: Einträge liegen darüber.
+    let bg = ui.interact(g.rect, egui::Id::unique("timeline-bg"), Sense::click());
+    if bg.secondary_clicked() {
+        out.loop_click = Some((None, shift));
+    }
+    let ruler = ui.interact(g.ruler, egui::Id::unique("timeline-ruler"), Sense::click_and_drag());
+    if ruler.clicked() || ruler.dragged() {
+        if let Some(pos) = ruler.interact_pointer_pos() {
+            out.seek = Some(to_time(((pos.x - g.rect.left()) / g.px_per_bar).max(0.0)));
+        }
+    }
     for (b, m) in g.entries.iter().zip(models) {
         let key = egui::Id::unique(("entry-drag", b.id.raw()));
         // Griff zuerst (liegt über dem Eintrag)
@@ -128,6 +166,9 @@ pub fn interact(ui: &mut Ui, g: &Geometry, models: &[EntryModel]) -> Interaction
         let grip = ui.interact(b.handle, key.with("grip"), Sense::drag());
         if grip.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if body.secondary_clicked() {
+            out.loop_click = Some((Some(b.id), shift));
         }
         if body.clicked() || body.drag_started() || grip.drag_started() {
             out.select = Some(b.id);

@@ -56,6 +56,11 @@ impl Tempo {
     pub fn bars_at(self, samples: u64, sample_rate: u32) -> Time {
         Ratio::new(samples as i64 * self.centi_bpm, 24_000 * sample_rate as i64)
     }
+    /// Abtastposition eines Zeitpunkts in Takten (gerundet, exakte Bruchrechnung).
+    pub fn samples_at(self, bars: Time, sample_rate: u32) -> u64 {
+        let r = bars * Ratio::new(24_000 * sample_rate as i64, self.centi_bpm);
+        r.round().to_integer().max(0) as u64
+    }
     pub fn samples_per_bar(self, sample_rate: f64) -> f64 {
         240.0 * sample_rate / self.bpm()
     }

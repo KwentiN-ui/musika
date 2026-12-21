@@ -158,3 +158,42 @@ fn timeline_drag_moves_entry_and_tile_click_selects() {
     #[cfg(target_os = "linux")]
     h.snapshot("after_undo");
 }
+
+fn right_click_at(h: &mut Harness<'static, App>, pos: egui::Pos2, mods: egui::Modifiers) {
+    h.hover_at(pos);
+    h.run();
+    for pressed in [true, false] {
+        h.event_modifiers(
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: mods },
+            mods,
+        );
+        // Einzelne Schritte: ein Klick darf nicht länger als `max_click_duration` dauern.
+        h.step();
+    }
+    h.run();
+}
+
+#[test]
+fn right_click_marks_loop_range() {
+    let t = |n| num_rational::Ratio::from_integer(n);
+    let mut h = harness();
+    h.run();
+    // Ohne Markierung: ganzer Song (Takt 0 bis 8)
+    assert_eq!(h.state().loop_range(), Some((t(0), t(8))));
+    // Zweiter Eintrag liegt bei Takt 5..8 (x ~ 450..870)
+    right_click_at(&mut h, egui::pos2(650.0, 107.0), egui::Modifiers::NONE);
+    assert_eq!(h.state().loop_range(), Some((t(4), t(8))));
+    // Shift + Rechtsklick fügt den ersten hinzu: Bereich über beide
+    right_click_at(&mut h, egui::pos2(200.0, 107.0), egui::Modifiers::SHIFT);
+    assert_eq!(h.state().loop_sel.len(), 2);
+    assert_eq!(h.state().loop_range(), Some((t(0), t(8))));
+    // Rechtsklick auf den ersten allein
+    right_click_at(&mut h, egui::pos2(200.0, 107.0), egui::Modifiers::NONE);
+    assert_eq!(h.state().loop_range(), Some((t(0), t(4))));
+    #[cfg(target_os = "linux")]
+    h.snapshot("loop_marked");
+    // Rechtsklick ins Leere hebt die Markierung auf
+    right_click_at(&mut h, egui::pos2(1000.0, 110.0), egui::Modifiers::NONE);
+    assert!(h.state().loop_sel.is_empty());
+    assert_eq!(h.state().loop_range(), Some((t(0), t(8))));
+}

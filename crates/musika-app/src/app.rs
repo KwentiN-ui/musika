@@ -6,7 +6,7 @@ use musika_audio::Engine;
 use musika_core::command::Container;
 use musika_core::{
     check, Binding, CheckedProject, Command, Entry, Expr, History, Id, Key as MKey, Project, Scale, Source, Span, Tile,
-    TileKind, Tiles,
+    TileKind, Tiles, Time,
 };
 use num_rational::Ratio;
 use std::sync::Arc;
@@ -19,6 +19,9 @@ pub struct App {
     pub engine: Option<Engine>,
     pub engine_error: Option<String>,
     pub playing: bool,
+    /// Per Rechtsklick markierte Einträge: der Loop läuft über deren Bereich (leer = ganzer Song).
+    pub loop_sel: Vec<Id<Entry>>,
+    last_loop: Option<Option<(Time, Time)>>,
     dirty_plan: bool,
 }
 
@@ -78,8 +81,18 @@ impl App {
         } else {
             (None, None)
         };
-        let mut app =
-            App { history, checked, entry: None, tile: None, engine, engine_error, playing: false, dirty_plan: true };
+        let mut app = App {
+            history,
+            checked,
+            entry: None,
+            tile: None,
+            engine,
+            engine_error,
+            playing: false,
+            loop_sel: vec![],
+            last_loop: None,
+            dirty_plan: true,
+        };
         app.select_first_entry();
         app.sync_plan();
         app
@@ -110,6 +123,27 @@ impl App {
             e.control.send_plan(musika_eval::compile(&self.checked));
         }
         self.dirty_plan = false;
+    }
+
+    /// Loop-Bereich in Takten: Hülle der markierten Einträge, sonst der ganze Song.
+    pub fn loop_range(&self) -> Option<(Time, Time)> {
+        let p = self.project();
+        let all = self.track().map(|t| entries_of(p, t)).unwrap_or_default();
+        let marked: Vec<_> = all.iter().filter(|e| self.loop_sel.contains(&e.id)).collect();
+        let used: Vec<_> = if marked.is_empty() { all.iter().collect() } else { marked };
+        let start = used.iter().map(|e| e.start).min()?;
+        let end = used.iter().map(|e| e.start + e.length).max()?;
+        Some((start, end))
+    }
+
+    fn sync_loop(&mut self) {
+        let range = self.loop_range();
+        if self.last_loop != Some(range) {
+            if let Some(e) = &mut self.engine {
+                e.control.set_loop(range);
+            }
+            self.last_loop = Some(range);
+        }
     }
 
     pub fn apply(&mut self, cmds: Cmds) {
@@ -252,13 +286,33 @@ impl App {
             let (rect, _) =
                 ui.allocate_exact_size(egui::vec2(width, timeline::ROW_H + timeline::RULER_H), egui::Sense::hover());
             let geom = timeline::layout(&models, rect);
-            timeline::paint(ui, &geom, self.entry, self.playhead_bars());
+            let f = |t: Time| *t.numer() as f32 / *t.denom() as f32;
+            let marked = !self.loop_sel.is_empty();
+            let range = self.loop_range().filter(|_| marked).map(|(a, b)| (f(a), f(b)));
+            timeline::paint(ui, &geom, self.entry, &self.loop_sel, range, self.playhead_bars());
             let i = timeline::interact(ui, &geom, &models);
             if let Some(s) = i.select {
                 if self.entry != Some(s) {
                     self.entry = Some(s);
                     self.tile = None;
                 }
+            }
+            if let Some((hit, shift)) = i.loop_click {
+                match (hit, shift) {
+                    (Some(id), true) => match self.loop_sel.iter().position(|x| *x == id) {
+                        Some(pos) => {
+                            self.loop_sel.remove(pos);
+                        }
+                        None => self.loop_sel.push(id),
+                    },
+                    (Some(id), false) => self.loop_sel = vec![id],
+                    (None, true) => {}
+                    (None, false) => self.loop_sel.clear(),
+                }
+            }
+            if let (Some(t), Some(e)) = (i.seek, &mut self.engine) {
+                let s = e.control.samples_at(t);
+                e.control.seek(s);
             }
             cmds.extend(i.commands);
         });
@@ -267,6 +321,8 @@ impl App {
             self.history.break_coalesce();
         }
         self.apply(cmds);
+        self.loop_sel.retain(|id| find_entry(self.history.current(), *id).is_some());
+        self.sync_loop();
         if self.playing {
             ctx.request_repaint();
         }
