@@ -1,0 +1,107 @@
+# Musika – Die Werkbank
+
+Stand: 2026-12-21. Entwurf 1. Die Werkbank ist die Arbeitsumgebung für die Sprache aus `sprache.md`.
+Leitgedanke: Wir kennen den Arbeitsablauf noch nicht. Also bauen wir keine Bildschirme für vermutete Abläufe,
+sondern ein allgemeines Werkzeug, in dem sich Abläufe bilden können. Vorbild im Geist: Vim, ein Oszilloskop
+und ein Notebook. Zielgruppe: Leute, die bereit sind, ein Werkzeug zu lernen.
+
+## 1. Das Blatt: Definitionen als Zellen
+
+Das Projekt erscheint als Blatt voller **Zellen**. Eine Zelle ist eine Definition.
+
+```
++- bass ------------------------------------------- Signal<Zahl> --+
+|  bass_m | wählen(tonart) | spielen(säure, stimmen: 1)            |
+|  [ Wellenform / Spektrum, läuft mit ]            (hören) (stumm) |
++------------------------------------------------------------------+
++- bass_m ------------------------------------ Ereignisse<Ganz> ---+
+|  "1 ~ 1 3 ~ 1 5 ~" - 14                                          |
+|  [ abgerollte Vorschau über 4 Takte ]                            |
++------------------------------------------------------------------+
+```
+
+- Jede Zelle zeigt: Name, Ausdruck, Typ, und ihr **Ergebnis live** (siehe Sonden).
+- Zellen hängen reaktiv zusammen wie in einer Tabellenkalkulation. Die Reihenfolge ist frei.
+- Zellen lassen sich auf **Seiten** ordnen. Seiten sind die Arbeitsbereiche, aber vom Nutzer gebildet
+  ("Schlagzeug", "Klänge", "Ablauf"), nicht vom Programm vorgegeben.
+- Eine Zelle lässt sich groß stellen. Die groß gestellte Anordnung ist die Timeline, die groß gestellte
+  Klangfunktion ist der Synth-Editor. Es sind keine eigenen Programmteile.
+
+## 2. Drei Darstellungen eines Ausdrucks
+
+Jeder Ausdruck hat dieselbe Struktur, aber drei Ansichten, je Zelle umschaltbar:
+
+| Ansicht | Stärke | Typischer Einsatz |
+|---|---|---|
+| **Text** | schnell, dicht, kopierbar | Muster, Formeln, alles Kurze |
+| **Graph** | zeigt Verzweigung und Rückkopplung | Klangfunktionen, Signalwege |
+| **Fach-Editor** | direkte Manipulation einer Quelle | Kacheln (Muster), Kurve, Liste als Tabelle, Folge als Timeline, Pult für Regler |
+
+- Der Graph ist dort, wo er das beste Werkzeug ist: bei Signalflüssen. Er ist eine Ansicht, keine eigene Datenwelt.
+  Was im Graph ein Kabel ist, ist im Text ein Name oder eine Kette.
+- Fach-Editoren gibt es nur für Quellen. Sie bearbeiten ein Literal im Ausdruck, der Rest bleibt Text oder Graph.
+- Alle Ansichten werden aus den Signaturen der Funktionen erzeugt. Eine neue Funktion braucht keine eigene Oberfläche.
+
+## 3. Sonden: alles ist sichtbar
+
+Wie man im Schaltungssimulator an jeden Knoten ein Oszilloskop hängt:
+
+- Der Cursor auf einem beliebigen Teilausdruck zeigt dessen Wert: Muster als abgerollte Vorschau,
+  Signal als Wellenform und Spektrum, Liste als Tabelle, Zahl mit Einheit.
+- Muster sind rein, ihre Vorschau ist sofort da und zeigt auch die Zukunft. Signale mit Gedächtnis laufen mit der Wiedergabe.
+- Jeder Teilausdruck lässt sich **allein anhören** (Solo auf die Sonde).
+- Typen und Einheiten stehen als blasse Hinweise im Text, Fehler direkt an der Stelle.
+
+Das ist zugleich das Lernwerkzeug: Man sieht, was jede Funktion mit dem macht, was hineingeht.
+
+## 4. Bedienung nach Art von Vim
+
+Tastatur zuerst, Maus möglich. Bearbeitet wird die **Struktur**, nicht Zeichen.
+
+- **Modi**: Normal (bewegen, Befehle), Einfügen (Text einer Stelle tippen), Auswahl, Fach-Editor.
+- **Grammatik** `Anzahl + Verb + Objekt`:
+
+| Verben | Objekte |
+|---|---|
+| ändern, löschen, kopieren, einfügen, umhüllen (mit Funktion), herauslösen (zu eigener Definition), vertauschen | Zahl, Eingang, Aufruf, Kettenglied, Kachel, Unterteilung, Takt, Zelle |
+
+  Beispiele: "ändere Eingang", "umhülle Kette mit `jede(4, ...)`", "löse Aufruf heraus als Definition",
+  "lösche 2 Kacheln", "wiederhole letzten Befehl".
+- **Befehlszeile**: jede Aktion hat einen Namen und ist dort aufrufbar; Funktionen einfügen per Tippen und Unschärfesuche.
+- **Springen**: zur Definition, zurück, alle Verwendungen, nächster Fehler.
+- **Zahlen drehen**: ein Tastenpaar erhöht und senkt die Zahl unter dem Cursor in sinnvollen Schritten
+  ihrer Einheit (Halbton, dB, Rasterwert), bei laufender Wiedergabe.
+- **Makros und Wiederholen** wie in Vim. Tastenbelegung liegt in einer Datei und ist frei änderbar.
+- **Transport** immer auf denselben Tasten: Start, Schleife, Solo der Zelle unter dem Cursor.
+
+Im Kachel-Editor gilt dieselbe Grammatik mit Kacheln als Objekten.
+
+## 5. Parametrik sichtbar machen
+
+- **Herauslösen** und **Einsetzen** sind die beiden Grundumbauten (Unterbaugruppe bilden und auflösen).
+- **Verwendungen**: Zu jeder Definition zeigt die Werkbank, wo sie benutzt wird. Beim Bearbeiten leuchten die Stellen auf.
+- **Abwandeln**: erzeugt eine neue Definition, die auf die alte verweist (`refrain | ändern(...)`).
+- **Pult**: Alle `regler(...)` des Projekts erscheinen als Bedienfläche und lassen sich Hardware-Reglern zuordnen.
+- **Varianten**: benannte Sätze von Reglerwerten (wie Konfigurationen im CAD), umschaltbar.
+- **Verlauf**: Rückgängig als Baum, nicht als Stapel. Stände lassen sich benennen.
+
+## 6. Live
+
+- Änderungen wirken ohne Unterbrechung; wahlweise erst an der nächsten Takt- oder Durchlaufgrenze.
+- Fehlerhafte Zellen schweigen, der letzte gültige Stand kann weiterklingen, bis der Fehler behoben ist.
+
+## 7. Reihenfolge, in der die Werkbank entsteht
+
+1. **Textzellen mit Sonden und Ton.** Die kleinste Umgebung, in der man mit der Sprache echte Musik machen
+   und den Arbeitsablauf kennenlernen kann. Wenig Oberfläche, voller Erkenntnisgewinn.
+2. **Fach-Editoren**: Kacheln, Kurve, Folge (Timeline), Pult.
+3. **Tastaturgrammatik** über Text hinaus auf Struktur.
+4. **Graph-Ansicht**.
+
+Erst nach Schritt 1 wissen wir, welche der späteren Schritte wirklich nötig sind und in welcher Form.
+
+## 8. Offene Fragen
+
+- Wie viel Text mutet man im ersten Schritt zu, bevor Kacheln und Kurve da sind?
+- Layout des Blatts: frei verschiebbar wie eine Pinnwand oder linear wie ein Notebook?
+- Wie zeigt der Graph lokale Definitionen und Funktionswerte, ohne unübersichtlich zu werden?

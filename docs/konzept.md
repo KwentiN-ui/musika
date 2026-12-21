@@ -1,178 +1,70 @@
-# Musika – Konzept (Entwurf 5)
+# Musika – Konzept (Entwurf 6, Übersicht)
 
-Stand: 2026-12-21. Ersetzt Entwurf 4. Anwendungsfälle in `durchspiel.md`, Bedienung in `oberflaeche.md`,
-Rückmeldungen aus dem Prototypen in `befunde.md`.
+Stand: 2026-12-21. Ersetzt Entwurf 5. Diese Datei ist die Landkarte; die Einzelheiten stehen in:
+
+| Datei | Inhalt | Status |
+|---|---|---|
+| `sprache.md` | Die Sprache: Typen, Regeln, Schreibweise, Funktionskatalog | maßgeblich |
+| `stuecke.md` | Acht Stücke auf dem Papier, mit Funden | maßgeblich, wird fortgeschrieben |
+| `werkbank.md` | Arbeitsumgebung: Zellen, Sonden, Tastaturgrammatik | maßgeblich |
+| `durchspiel.md` | Frühere Anwendungsfälle (Runden 1 bis 8) | Hintergrund |
+| `oberflaeche.md` | Arbeitsbereiche und Kartenkette (Entwurf 3) | überholt, nur der Kachel-Editor bleibt gültig |
+| `architektur-stufe1.md`, `spec-listen.md` | Umsetzung bisher | Kern gültig, Oberflächenteile ausgesetzt |
+| `befunde.md` | Rückmeldungen aus der Umsetzung | läuft weiter |
 
 ## Leitbild
 
-Musika ist eine **Programmiersprache für Musik mit grafischem Editor**, kein Nachbau einer DAW.
-Die Sprache ist klein, typisiert und allgemein; die Oberfläche macht sie einsteigerfreundlich.
-Onshape statt Blender: alles bleibt parametrisch und nachträglich änderbar.
+Musika ist eine **Programmiersprache für Musik** mit einer Werkbank drumherum, kein Nachbau einer DAW.
+Anspruch: die Freiheit von Blender Geometry Nodes, die Strenge von Rust, die Parametrik von Onshape,
+die Bedienung im Geist von Vim. Schwerpunkt Klangerzeugung und Effekte mit maximaler Kontrolle.
+Das Werkzeug darf Einarbeitung verlangen.
 
-Schwerpunkt ist **Klangerzeugung und Effekte**, sehr tief steuerbar. Aufnahmen (WAV) sind nutzbar,
-aber wie importierte STEP-Geometrie: verwendbar, nicht von innen bearbeitbar.
+## Die Sprache in einem Absatz
 
-## Die Sprache
+Ein Stück ist eine Menge benannter Definitionen; `ausgang` ist, was klingt. Es gibt Zahlen mit Einheiten,
+Listen, Bündel und Funktionen, und zwei Zeitformen: Signale und Ereignisse. Muster sind bloße Zahlenfolgen
+mit Zeitbezug und bekommen ihre Bedeutung durch `wählen` aus einer Liste (Tonart, Akkord, Kit).
+`spielen` macht aus Ereignissen Klang, eine Stimme je Ereignis; die Stimme sieht ihr Ereignis als
+Steuersignale mit Tor. Jeder Eingang nimmt ein Signal. Klang wird zeitkontinuierlich beschrieben,
+Rückkopplung ist erlaubt, wenn sie durch ein Gedächtnis läuft. Identität hängt an IDs, nie an Namen.
 
-### Vier Begriffe
-1. **Verlauf** – typisierte Funktion der Zeit. Melodie, Reglerwert, Tempo, Tonsignal: alles Verläufe.
-2. **Quelle** – von Hand gemachter Wert mit Editor: Zahl, Kurve, Kacheln, Piano Roll, Anordnung, Liste, Aufnahme.
-3. **Funktion** – nimmt Werte, liefert einen Wert. Jeder Eingang nimmt selbst einen Verlauf.
-4. **Name** – jeder Wert und jede Funktion kann benannt und überall verwendet werden.
+## Grundentscheidungen
 
-Ein Stück ist eine Menge benannter Ausdrücke.
+1. Sprache zuerst, Oberfläche zuletzt. Die Oberfläche wird aus den Signaturen erzeugt, nicht je Funktion entworfen.
+2. Wenige fest eingebaute Bausteine; die Bibliothek ist möglichst in der Sprache selbst geschrieben und öffnbar.
+3. Acht Regeln statt vieler Sonderfälle (`sprache.md`, Abschnitt 3).
+4. Musterwelt ist rein und vorausschauend, Signalwelt ist kausal. Vier Brücken verbinden sie.
+5. Beschreibung statt Abtastung, jetzt streng: zeitkontinuierliches Modell, die Abtastrate gehört dem Löser.
+6. Speicherung strukturiert mit IDs (binär, keine Rückwärtskompatibilität bis 1.0). Text ist eine Ansicht zum
+   Lesen, Schreiben, Teilen und Testen.
+7. Aufnahmen sind undurchsichtige Importe.
+8. Rust, egui, Windows + Linux, CI für MSI und AppImage.
 
-```
-motiv  = Kacheln [1 3 5 <4 6>]                       # nur Zahlen mit Zeitbezug
-melodie = motiv | wählen(aus: tonart) | synth()
-trommel = motiv | wählen(aus: kit)    | spielen()    # dasselbe Muster, andere Liste
-bass    = motiv - 7 | wählen(aus: tonart) | synth(welle: säge)
-```
+## Was sich gegenüber Entwurf 5 ändert
 
-(Schreibweise zur Erklärung und für Tests. Bedient wird grafisch.)
+- Neu: Textform als vollwertige Ansicht; Stimme als Bündel von Signalen mit Tor; Verteilen über Listen;
+  Struktur von links; Rückkopplung über `integral` und `verzögerung`; Frequenz und Pegel als affine Größen;
+  `ausgang` als Definition statt eines Mischpult-Konzepts.
+- Entfällt: Arbeitsbereiche als feste Bildschirme, Kartenkette als einzige Darstellung, die Kaskade für Vorgaben,
+  eigene Funktionen für Arpeggio, Akkord, Sidechain, LFO, Abwürgen.
+- Bleibt: vier Begriffe (Verlauf, Quelle, Funktion, Name), Listen und `wählen`, Bündel und Abschnitte,
+  Kachel-Editor als Fach-Editor für Muster, unveränderliches Projekt mit Rückgängig, Typprüfer mit sichtbaren Fehlern.
 
-### Muster sind allgemein
-Ein Muster ist eine Folge von **Zahlen mit Zeitbezug**, sonst nichts. Es weiß nicht, ob es
-eine Melodie oder ein Schlagzeug ist. Bedeutung entsteht erst durch die Funktion, die es verwendet.
-Je allgemeiner die Muster, desto mächtiger das Werkzeug: Jede Musterfunktion (umkehren, dehnen,
-rechnen, ersetzen) gilt für alles.
+## Was der bisherige Code davon schon ist
 
-### Listen und Indizieren
-- **Liste<T>** – Werte nach Nummer, gezählt ab 1. Mit Fortsetzungsregel für Nummern außerhalb:
-  *wiederholen* (Kit), *versetzt wiederholen* (Tonleiter: je Umlauf eine Oktave), *begrenzen*.
-  Eine Liste ist für die Nummer, was ein Verlauf für die Zeit ist.
-- **`wählen(muster, aus: Liste<T>)`** macht aus Zahlen Werte vom Typ T. Das ist die eine Funktion,
-  die Mustern Bedeutung gibt.
+Der Kern aus Stufe 1 und der laufende Umbau (Listen, `pick`, `play`) sind ein Ausschnitt dieser Sprache:
+Ausdrucksbaum mit IDs, reine Musterabfrage, Typprüfer, Klangplan mit nahtlosem Tausch.
+Es fehlen: Einheitenrechnung, eigene Funktionen, Verteilen, Stimme als Funktion, `integral`/`verzögerung`, Textform.
 
-| Liste | Elemente | ergibt |
-|---|---|---|
-| Tonart (`skala(grundton, art)`) | Tonhöhen | Melodie |
-| Akkord | Tonhöhen | Akkordtöne, Arpeggio |
-| Kit | Klänge | Schlagzeug |
-| Liste von Zahlen | Zahlen | Umsortieren ("1 → 3"), Reglerwerte |
-| Liste von Mustern | Muster | Mustervarianten wählen |
+## Vorgeschlagener nächster Schritt
 
-Folgen:
-- Kein eigener Typ für Stufe, Schlag, Tonart, Kit oder Akkord. Es gibt Zahlen und Listen.
-- Transponieren ist Addieren (`motiv + 2`), auch für Schlagzeug.
-- "Bezug Akkord" ist kein Modus mehr: man wählt aus der Akkordliste statt aus der Tonart.
-- Ein Akkord ist selbst eine Auswahl aus der Tonart: `wählen([1 3 5] + n, aus: tonart)`.
+Kein weiterer Ausbau der Oberfläche. Stattdessen der kleinste Stand, mit dem man die Sprache benutzen kann:
+**Textzellen mit Sonden und Ton** (`werkbank.md`, Schritt 1), über einem Sprachkern, der die Stücke 1 bis 5
+aus `stuecke.md` abspielen kann. Daran lernen wir den Arbeitsablauf, bevor wir ihn gestalten.
 
-### Drei Regeln
-1. **Behälter platzieren.** Anordnung (freie Position) und Kacheln (teilen sich die Zeit) enthalten
-   feste Werte oder Verläufe. Ein fester Wert im Behälter ist ein Ereignis.
-2. **Zeit.** Namen meinen den Verlauf in Songzeit. Behälter, `spielen` und `neu_starten` starten
-   ihren Inhalt bei null. Quellen haben eine natürliche Länge und eine Danach-Regel.
-   Ein Eintrag beendet Noten an seinem Ende, der Ausklang läuft weiter; ebenso das Schleifenende.
-   Zeit zählt in Takten als Bruchzahl.
-3. **Funktionen als Werte.** Eine Kette mit offenen, benannten Eingängen ist eine Funktion.
-   Nach außen zeigt sie ihre Eingänge (Fassade), innen lässt sie sich öffnen.
+## Fragen an Quentin
 
-### Typen
-Typ = **Inhalt** × **Zeitform**.
-
-- Inhalt: Zahl[Einheit: Hz | s | Takte | dB | Anteil | Halbton | ohne], ganze Zahl, Tonhöhe, Amplitude,
-  Klang, Liste<T>, Bündel, Funktion. Einheiten werden mitgerechnet.
-- Zeitform: **fest**, **stetig**, **Ereignisse**. Fest passt überall. Das Tonsignal ist stetige Amplitude.
-- **Bündel** = benannte Felder (struct). Ein Ereignis ist ein Bündel `{ wert, stärke, dauer, ... }`.
-- **Klang** = Funktion Ereignis → Tonsignal (eine Stimme).
-- Automatisch: fest → alles; Ereignisse → stetig durch Halten; einheitenlos → Einheit über "von–bis".
-  Sonst nur über Funktionen.
-- Die Typsicherheit sitzt hinter dem `wählen`: Ein Synth verlangt Tonhöhen, `spielen` verlangt Klänge.
-  Das Zahlenmuster davor ist absichtlich frei.
-- Eigener Typprüfer, läuft bei jeder Änderung. Fehler sind sichtbar, nichts verschwindet still.
-
-## Klang (Schwerpunkt)
-
-Ziel: maximale Kontrolle. Mittel: wenige Grundbausteine, und **jeder Eingang nimmt einen Verlauf,
-ausgewertet je Abtastwert**.
-
-- Grundbausteine: `oszillator`, `rauschen`, `filter` (mehrere Arten), `hüllkurve` (Kurve in Notenzeit),
-  `verzerrer`, `verzögerung`, `hall`, Rechnen und Mischen.
-- Was daraus ohne Zusatz folgt:
-  - LFO = langsamer Oszillator an einem Eingang.
-  - FM, AM, Ringmodulation, Filter-FM = Oszillator am Eingang eines anderen Bausteins.
-  - Additive Synthese = `oszillator(obertöne: Liste<Zahl>)`.
-  - Schlagzeugklänge = dieselben Bausteine (Kick: Oszillator mit fallender Frequenzkurve; Hi-Hat: gefiltertes Rauschen).
-- `spielen(ereignisse, stimme)` wertet die Stimme je Ereignis in Notenzeit aus und summiert.
-  Ist keine Stimme angegeben, bringt jedes Ereignis seinen eigenen Klang mit (Schlagzeug).
-  `synth` ist `spielen` mit einer mitgelieferten, öffnbaren Stimme.
-- Ein **Kit** ist eine Liste von Klängen. Mitgelieferte Kits sind berechnet, nicht aufgenommen,
-  und damit vollständig öffnbar und verstellbar.
-- Effekte in der Stimme wirken je Note, dahinter auf die Summe.
-- Beschreibung statt Abtastung: Die Abtastrate existiert nur beim Rendern (Profile *Live*, *Export*).
-
-### Aufnahmen (WAV)
-- Eine Aufnahme ist ein Klang bzw. ein Tonsignal als Quelle. Sie lässt sich abspielen, schneiden,
-  in der Tonhöhe versetzen (durch Umrechnen der Abspielgeschwindigkeit) und durch Effekte schicken.
-- Sie lässt sich nicht öffnen: keine Obertöne, keine Hüllkurve zum Anfassen. Das ist die STEP-Geometrie.
-- Eine Aufnahme kann Element einer Liste sein, also auch Teil eines Kits.
-- **Brücke in die Synthese (später, begrenzt):** `spektrum(aufnahme)` misst die Obertonstärken eines
-  gehaltenen Klangs und liefert eine Liste für `oszillator(obertöne: ...)`. Das überträgt die Klangfarbe,
-  nicht den Verlauf. Eine vollständige Zerlegung in zeitveränderliche Teiltöne wäre ein eigenes
-  Forschungsprojekt und versagt bei Schlägen und Geräuschen; sie ist nicht geplant.
-
-## Songstruktur
-
-- **Abschnitt** = Bündel mit einem Feld je Spur. `ablauf` = Anordnung von Abschnitten.
-  Jede Spur hat eine Kette über den ganzen Song und liest ihr Feld (`ablauf.bass | ...`).
-- Abwandlung = Abschnitt verwenden und Felder überschreiben. Abschnitte sind schachtelbar.
-- Einstieg ohne Abschnitte; "Abschnitt aus Auswahl bilden" baut später um.
-
-## Vorgaben und lokales Überschreiben (Vorschlag)
-
-- `tonart` und `kit` sind globale **Vorgaben**: Der Eingang `aus` von `wählen` verweist darauf, wenn nichts gesetzt ist.
-- Einträge, Abschnitte und Spuren können eine Vorgabe überschreiben. Sie geben ihren Ereignissen
-  ein Feld mit; die Funktion nimmt das Feld des Ereignisses, sonst die globale Vorgabe.
-- Reihenfolge: Eintrag vor Abschnitt vor Spur vor Projekt. Ein gesetzter Eingang gewinnt immer.
-- `tempo` ist ausgenommen (Zeitachse des Songs).
-
-## Ableiten und Ausnahmen
-
-- Ableiten = Name + Funktionen (`motiv | umkehren`, `motiv + 2`).
-- Ausnahme an handgemachten Elementen: hängt an der internen ID. Verwaiste Ausnahmen werden markiert.
-- Ausnahme an berechneten Noten: `ersetzen(bereich, durch)`.
-- Einfrieren = Ergebnis als neue Quelle übernehmen (Ausnahmefall).
-
-## Identität: IDs, nie Namen
-
-- Jede Definition, jeder Knoten, jede Kachel, jeder Eintrag und jeder Eingang einer eigenen Funktion
-  hat eine interne ID. **Verweise speichern ausschließlich IDs.**
-- Namen sind reine Beschriftung. Umbenennen ändert nie, worauf etwas zeigt; doppelte Namen sind erlaubt
-  (Warnung, kein Fehler).
-- Ausdrücke wie `schwung * 3` speichern die ID von `schwung` und zeigen den aktuellen Namen an.
-  Die Textform löst Namen nur beim Eintippen oder Einlesen auf, danach gilt die ID.
-- Im Code gilt das auch für Eingebautes: Eingänge und Funktionen über Typen (Enums, IDs), nicht über Zeichenketten.
-
-## Eigenschaften, die aus der Sprache folgen
-
-Parametrisch; unbegrenztes Rückgängig (Projekt ist unveränderliche Beschreibung); nahtlose Änderung
-bei laufender Wiedergabe; reproduzierbarer Zufall; gute Vorgaben und Vorlagen für neue Spuren.
-
-## Was es nicht gibt
-
-Eigene Typen für Stufe, Schlag, Tonart, Kit, Akkord. Bedingungen/Löser, Node-Editor, Inspektor,
-getrennte Konzepte für Variable, Clip, Automation, Instrument, Effekt, LFO, Hüllkurve, Transponieren.
-VST-Plugins. Time-Stretching und Zerlegung von Aufnahmen.
-
-## Offen
-
-- Töne außerhalb der Tonleiter (♯/♭): als zweites Feld am Ereignis oder als eigene Liste (chromatisch)?
-- Listen als gleichzeitige Werte (ein Eingang bekommt eine Liste und der Baustein vervielfacht sich,
-  z. B. verstimmte Oszillatoren): mächtig, aber eigene Semantik. Entscheidung bei der Klangtiefe.
-- Textform der Sprache: als Format für Tests und Beispiele sinnvoll, als Bedienweg nicht geplant.
-
-## Reihenfolge der Umsetzung
-
-1. **Erster Ton** (erledigt): Kern, Typprüfer, Kacheln, Synth, Wiedergabe, Rückgängig.
-2. **Listen**: Muster als Zahlen, `wählen`, Tonart und Kit als Listen, `spielen` mit berechneten Klängen. Siehe `spec-listen.md`.
-3. **Namen und Arbeitsbereiche**: jede Quelle benannt, Bereiche Muster / Klang / Song (siehe `oberflaeche.md`);
-   Wert, Name, Kurve oder Kette in jedem Eingang; Rechnen mit Mustern. Das ist die Oberfläche der Sprache.
-4. **Klangtiefe**: Stimme öffnen, Grundbausteine, Modulation je Abtastwert, Effekte, eigene Funktionen.
-5. **Songstruktur**: Abschnitte, Ablauf, Vorgaben überschreiben.
-6. **Aufnahmen**: WAV einbinden, Projektdatei, Export. Danach Einsummen.
-
-## Rahmen
-
-Rust, egui, Windows + Linux, CI für MSI und AppImage. Projektdatei binär, keine Rückwärtskompatibilität bis 1.0.
-GUI-Umsetzung testet sich selbst.
+1. Trägt die Richtung, vor allem Text als erster Zugang und der Graph nur als eine von drei Ansichten?
+2. Soll die zeitkontinuierliche Beschreibung (`integral`, Differentialgleichungen) zum Kern gehören oder als
+   spätere Ausbaustufe gelten? Sie ist das Aufwendigste am Entwurf und zugleich das Eigenständigste.
+3. Schlüsselwörter deutsch, englisch oder umschaltbar?

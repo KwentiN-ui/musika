@@ -1,5 +1,8 @@
 # Musika – Oberfläche (Entwurf 3)
 
+> **Überholt (2026-12-21).** Ersetzt durch `werkbank.md`. Gültig bleibt nur die Beschreibung des Kachel-Editors,
+> der dort als Fach-Editor für Muster weiterlebt.
+
 Stand: 2026-12-21. Baut auf `konzept.md` (Entwurf 5) auf. Ersetzt Entwurf 2.
 
 ## Grundsatz

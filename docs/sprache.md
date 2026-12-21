@@ -1,0 +1,213 @@
+# Musika – Die Sprache
+
+Stand: 2026-12-21. Entwurf 1 der Sprachdefinition. Geprüft an den Stücken in `stuecke.md`.
+Die Oberfläche (`werkbank.md`) ist ein Editor für diese Sprache; nichts hier hängt von ihr ab.
+
+## 1. Grundidee
+
+Ein Stück ist eine Menge benannter Definitionen. Eine davon heißt `ausgang` und ist das, was klingt.
+Jede Definition ist ein Ausdruck aus Quellen (von Hand gemachte Werte) und Funktionen.
+Es gibt keine Befehle und keinen Ablauf: Die Sprache beschreibt, was gilt, nicht was zu tun ist.
+
+Vorbilder, bewusst gemischt:
+
+| Vorbild | Übernommen |
+|---|---|
+| Strudel / TidalCycles | Muster als reine Funktionen der Zeit, Kurzschreibweise für Muster |
+| Funktionale reaktive Programmierung | zwei Zeitformen: Signal und Ereignisse |
+| Modularsynthesizer | jeder Eingang nimmt ein Signal; Stimme sieht Steuerwerte und Tor |
+| SuperCollider | Funktionen verteilen sich über Listen |
+| Faust, Simulink, Analogrechner | Klang als zeitkontinuierliches System, Rückkopplung nur über Gedächtnis |
+| Blender Geometry Nodes | eigene Funktionen mit freigelegten Eingängen, Zone "je Element" |
+| Rust, F# | starke Typen, Einheiten werden mitgerechnet, genaue Fehlermeldungen |
+| Unison | Identität über IDs, Namen sind nur Beschriftung |
+| Tabellenkalkulation, Notebooks | alles ist live, jede Definition zeigt ihr Ergebnis |
+
+## 2. Werte und Typen
+
+### Skalare
+- **Zahl** mit Dimension. **Ganzzahl**. **Wahrheitswert**. **Text** (nur für Beschriftungen).
+
+| Dimension | Schreibweise | Bemerkung |
+|---|---|---|
+| ohne | `0.5`, `30 %` | |
+| Zeit | `50 ms`, `1.5 s` | physikalisch |
+| Musikzeit | `1 T`, `1/8 T` | Takte, exakte Brüche; das Tempo rechnet in Sekunden um |
+| Frequenz | `440 Hz`, `2 kHz`, `a4`, `fis3` | logarithmische Größe |
+| Intervall | `7 ht`, `2 okt`, `10 cent` | Frequenz + Intervall = Frequenz |
+| Pegel | `-6 dB` | Signal * Pegel verstärkt; Pegel + Pegel addiert sich |
+
+Rechnen prüft Dimensionen (`1 / 440 Hz` ist eine Zeit, `Hz + dB` ist ein Fehler).
+Frequenz und Pegel sind affin: Man addiert Abstände, nicht Punkte.
+
+### Zusammengesetzte
+- **Liste<T>**: `[a, b, c]`, gezählt ab 1, mit Fortsetzungsregel (wiederholen, versetzt wiederholen, begrenzen).
+- **Bündel**: `{ feld: wert, ... }`, Zugriff mit Punkt, `ändern(...)` liefert eine Abwandlung.
+- **Funktion**: `x -> ausdruck` oder benannt `f(x, y: vorgabe) = ausdruck`.
+
+### Zeitformen
+Jeder Wert hat eine von zwei Zeitformen; ein fester Wert passt in beide.
+
+| Zeitform | Bedeutung | Beispiele |
+|---|---|---|
+| **Signal<T>** | zu jedem Zeitpunkt ein Wert | Tonsignal, Reglerfahrt, LFO, aktuelle Tonart |
+| **Ereignisse<T>** | einzelne Vorkommnisse mit Beginn, Dauer und Wert | Noten, Schläge, Akkordwechsel |
+
+Ein Ereignis ist ein Bündel: mindestens `wert` und `stärke`, dazu beliebige Felder. Beginn und Dauer gehören zum Ereignis.
+Das Tonsignal ist ein Signal<Zahl>; Stereo ist eine Liste aus zwei Signalen.
+
+## 3. Die acht Regeln
+
+1. **Fest passt überall.** Wo ein Signal oder Ereignisse erwartet werden, darf ein fester Wert stehen.
+2. **Halten.** Wo ein Signal erwartet wird, dürfen Ereignisse stehen: Es gilt der Wert des letzten Ereignisses.
+3. **Struktur von links.** Verknüpft man Ereignisse mit etwas anderem (`a + b`, `mit(...)`), bestimmt die linke
+   Seite, wann etwas passiert. Die rechte Seite wird am Beginn jedes Ereignisses abgelesen.
+4. **Verteilen.** Bekommt eine Funktion eine Liste, wo sie einen Einzelwert erwartet, läuft sie je Element
+   und liefert eine Liste. Mehrere Listen laufen parallel, Einzelwerte gelten für alle.
+5. **Lokale Zeit.** Namen meinen den Verlauf in Songzeit. In einem Behälter (Kachel, Eintrag einer Folge)
+   und in einer Stimme beginnt die Zeit bei null.
+6. **Kein Kreis ohne Gedächtnis.** Eine Definition darf auf sich selbst verweisen, wenn der Kreis durch
+   `integral` oder `verzögerung` läuft. Sonst ist es ein Fehler.
+7. **Bedeutung je Abtastwert.** Jeder Eingang wird gedanklich zu jedem Zeitpunkt ausgewertet.
+   Was sich langsam oder gar nicht ändert, rechnet der Übersetzer von sich aus seltener. Es gibt keine Raten in der Sprache.
+8. **Identität über IDs.** Gespeichert werden Verweise auf IDs. Namen, auch die der eingebauten Funktionen,
+   sind Beschriftung. Umbenennen bricht nichts; die Bibliothek ist dadurch auch übersetzbar.
+
+## 4. Zwei Welten und ihre Brücken
+
+| | Musterwelt | Signalwelt |
+|---|---|---|
+| Inhalt | Ereignisse und daraus gehaltene Werte | Tonsignale und alles mit Gedächtnis |
+| Auswertung | rein: jede Zeitspanne direkt abfragbar, auch die Zukunft | kausal: von vorne nach hinten |
+| Erlaubt | Vorschau, Springen, Vorausschauen (`binden`, `abschneiden`) | Filter, Verzögerung, Rückkopplung |
+| Zufall | Funktion von Zeit und Startwert | Rauschen mit Startwert |
+
+Brücken:
+- `spielen` (Ereignisse → Signal, eine Stimme je Ereignis),
+- `auslösen(kurve)` (Ereignisse → Signal, jede Auslösung startet eine Kurve),
+- Halten (Regel 2) und Ablesen (Regel 3),
+- `erkennen...` (Signal → Ereignisse, mit Verzögerung; für Aufnahmen und Einsummen).
+
+Signale, die nur aus reinen Funktionen bestehen (Kurven, gehaltene Muster, Oszillator mit fester Frequenz),
+bleiben direkt abfragbar und lassen sich ohne Simulation zeichnen.
+
+## 5. Muster
+
+### Kurzschreibweise (eine Quelle; grafisch der Kachel-Editor)
+`"1 3 [5 5] <4 6> ~ 1@3 1*2 1(3,8) 1?"`
+
+| Zeichen | Bedeutung |
+|---|---|
+| Leerzeichen | Folge, teilt sich einen Durchlauf |
+| `[ ]` | Unterteilung |
+| `< >` | Wechsel je Durchlauf |
+| `,` in Klammern | gleichzeitig |
+| `~` | Pause |
+| `@n` | Gewicht |
+| `*n`, `/n` | schneller, langsamer |
+| `(k,n)` | euklidische Verteilung |
+| `?` | fällt zufällig aus |
+
+Die Werte sind Zahlen (oder Namen). Ein Muster weiß nicht, wofür es verwendet wird.
+
+### Bedeutung geben
+`wählen(muster, aus: Liste<T>)` macht aus Zahlen Werte. Die Liste darf sich über die Zeit ändern.
+Gebrochene Nummern mischen benachbarte Elemente, sofern T mischbar ist (Zahlen, Kurven).
+
+Tonart: `skala(grundton, art)` ist eine Liste von Frequenzen mit Oktav-Fortsetzung.
+Akkord: `stufe + [0, 2, 4]`. Kit: Liste von Klängen. Umsortieren: Liste von Zahlen.
+
+### Rechnen
+Operatoren und Vergleiche wirken auf den Wert; Regel 3 bestimmt die Struktur.
+In Ausdrücken über Ereignisse sind deren Felder direkt sichtbar (`wo(stärke > 0.5)`).
+
+## 6. Klang
+
+### Stimme
+`spielen(ereignisse, stimme, stimmen: 16)`
+
+- Die Stimme ist eine Funktion `e -> Signal`. `e` ist das Ereignis als **Bündel von Signalen**:
+  seine Felder, dazu `e.tor` (1, solange die Note dauert), `e.dauer`, `e.verlauf` (0 bis 1 über die Note).
+- Je Ereignis wird eine Stimme belegt; die Zeit läuft in ihr ab null (Regel 5).
+- `stimmen: 1` ergibt einen einstimmigen Klang: Die Stimme bleibt bestehen, die Felder springen von Note zu Note.
+- Ohne `stimme` wird der Wert des Ereignisses als Stimme verwendet (Schlagzeug aus einem Kit).
+- Ist der Wert eine Liste, klingt jedes Element (Akkord).
+- Eine Stimme endet nach Ablauf ihres Tors, sobald ihr Ausgang still geworden ist.
+
+### Zeitkontinuierliche Beschreibung
+Ein Klang ist ein System in physikalischen Einheiten. Die Abtastrate kommt in der Sprache nicht vor.
+`integral(x, start)` und `verzögerung(x, zeit)` sind die beiden Bausteine mit Gedächtnis; aus ihnen
+lassen sich Filter, Resonatoren, Echos und physikalische Modelle schreiben (Regel 6).
+Der Löser gehört zum Render-Profil: *Live* rechnet einfach, *Export* fein und mit Überabtastung.
+
+## 7. Schreibweise
+
+```
+name = ausdruck                         # Definition; Reihenfolge ist egal
+f(x, zeit: 50 ms) = ausdruck            # Funktion mit Vorgabe
+f(e) =                                  # Block: lokale Definitionen, letzte Zeile ist das Ergebnis
+    a = ...
+    a * 2
+x | f(y) | g                            # Kette: x wird erster Eingang von f, das Ergebnis geht in g
+m -> m | schnell(2)                     # Funktion als Wert
+```
+
+`|` bindet am schwächsten. Kommentare mit `#`. Die Textform ist eine Darstellung:
+Beim Einlesen werden Namen zu IDs aufgelöst, beim Anzeigen wieder eingesetzt.
+
+## 8. Funktionskatalog (erste Fassung)
+
+Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschrieben und damit öffnbar sein.
+
+**Quellen**: Zahl°, Liste°, Bündel°, Muster° (Kurzschreibweise / Kacheln), `kurve(punkte)`°, `folge(liste)`° (Anordnung),
+`aufnahme(datei)`°, `regler(vorgabe)`°.
+
+**Muster, zeitlich**: `schnell`°, `langsam`, `versetzen`°, `umkehren`°, `ausschnitt`°, `stapeln`°, `folge`°,
+`jede(n, f)`, `manchmal(p, f)`, `manchmal_weg(p)`, `wo(bedingung)`°, `euklid(k, n)`, `schwung(anteil)`,
+`vermenschlichen(zeit, stärke)`, `echo(n, abstand, f)`, `raster(teilung)`, `binden(feld)`°, `abschneiden(gruppe)`°.
+
+**Muster, Werte**: `+ - * /`°, Vergleiche°, `wählen(aus)`°, `mit(feld: ...)`°, `runden`, `bereich(von, bis)`,
+`zufall(saat)`°, `rampe(von, bis)`, `sonst(vorgabe)`.
+
+**Listen und Bündel**: `summe`, `mittel`, `drehen(n)`, `umsortieren`, `länge`, `ändern(feld: ...)`°, `skala(grundton, art)`.
+
+**Erzeuger**: `phase(frequenz)`°, `oszillator(frequenz, form)` (Form = Kurve oder eingebaute Form: `sinus`, `säge`,
+`rechteck(breite)`, `dreieck`), Kurzformen `sinus(f)`, `säge(f)`, `rauschen(farbe)`°.
+
+**Formen und Steuern**: `integral`°, `verzögerung`°, `abfall(zeit, tor)`, `adsr(tor, an, ab, halten, aus)`,
+`hüllkurve(tor, kurve)`, `auslösen(kurve)`°, `glätten(zeit)`, `pegel(signal, an, ab)`, `mal(x)`.
+
+**Filter**: `tiefpass`, `hochpass`, `bandpass`, `kerbe`, `allpass`, `kamm`, `equalizer` (alle mit `grenze`, `güte`).
+
+**Verformen**: `sättigen(form)`, `verzerren(antrieb)`, `falten`, `begrenzen`, `stufen(anzahl)`, `abtastrate(frequenz)`.
+
+**Raum und Dynamik**: `hall`, `echo`, `chor`, `phaser`, `pan(lage)`, `breite`, `kompressor`.
+
+**Brücken**: `spielen`°, `tonhöhe_erkennen`°, `einsätze_erkennen`°, `spektrum(aufnahme)`°.
+
+## 9. Fehler
+
+Fehler sind Teil der Sprache, im Stil des Rust-Compilers: genaue Stelle, erwarteter und gefundener Typ, Vorschlag.
+
+```
+Fehler: tiefpass erwartet für `grenze` eine Frequenz, gefunden: Zeit (50 ms)
+  bass = ... | tiefpass(grenze: 50 ms)
+                               ^^^^^ meintest du `1 / 50 ms` (= 20 Hz)?
+```
+
+Eine fehlerhafte Definition schweigt, alles andere klingt weiter.
+
+## 10. Bewusste Grenzen
+
+- Aufnahmen sind undurchsichtig (wie importierte STEP-Geometrie): abspielen, schneiden, filtern ja; öffnen nein.
+- Kein Time-Stretching. Kein VST. Keine Rückkopplung ohne Gedächtnis.
+- Keine Schleifen und keine Zuweisungen: Wiederholung entsteht durch Muster und Listen.
+
+## 11. Offene Sprachfragen
+
+1. Löser für `integral`: Welche Verfahren, wie viel Überabtastung, wie stabil bei hohen Frequenzen?
+2. Wie viel der Bibliothek lässt sich wirklich in der Sprache schreiben, ohne dass es zu langsam wird?
+   (Später möglich: Übersetzung in Maschinencode.)
+3. Verteilen über Listen in Stimmen: Wo wird summiert, wo bleibt die Liste (Stereo) erhalten?
+4. Felder-Sichtbarkeit in Ereignis-Ausdrücken: bequem, aber zweideutig, wenn ein Feld wie eine Definition heißt.
+5. Sprache der Schlüsselwörter: deutsch wie hier, englisch, oder umschaltbar (wegen Regel 8 möglich).

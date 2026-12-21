@@ -1,5 +1,8 @@
 # Musika – Spec Stufe 2: Listen und Schlagzeug
 
+> **Teilweise ausgesetzt (2026-12-21).** Gültig sind die Abschnitte core und eval (Zuschnitt 1 und 2).
+> Alles zur App (Zuschnitt 3 und 4) ruht, bis über die Werkbank entschieden ist. Siehe `konzept.md`.
+
 Stand: 2026-12-21. Grundlage: `konzept.md` (Entwurf 5). Baut auf dem Code von Stufe 1 auf.
 Die Prototyp-Vorgabe aus `architektur-stufe1.md` gilt weiter (Kern sorgfältig, GUI grob).
 
