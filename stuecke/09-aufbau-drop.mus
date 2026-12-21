@@ -1,5 +1,6 @@
 # Stück 9: Aufbau und Drop
 # Abgeschrieben aus docs/stuecke.md.
+#! stage1: buildup drop flow speed
 
 # aus Stück 1 und 5
 key = scale(a3, minor)

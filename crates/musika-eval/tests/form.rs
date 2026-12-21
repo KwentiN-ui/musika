@@ -1,0 +1,93 @@
+//! Lange Form: Bündel, Abschnitte hintereinander (`sequence`), Felder über die Songzeit.
+use musika_core::Span;
+use musika_eval::{Interp, Value};
+use musika_text::{parse_project, parse_with_library};
+use num_rational::Ratio;
+
+fn value(src: &str, name: &str) -> Value {
+    let lib =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bibliothek/standard.mus"))
+            .unwrap();
+    let p = parse_with_library(&lib, src);
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let id = p.project.defs.iter().find(|d| d.name == name && !d.library).unwrap().id;
+    Interp::new(p.project).def_value(id).unwrap()
+}
+
+fn events(src: &str, name: &str, from: i64, to: i64) -> Vec<String> {
+    let Value::Events(p) = value(src, name) else { panic!("expected events") };
+    p.query(Span::new(Ratio::from_integer(from), Ratio::from_integer(to)))
+        .iter()
+        .map(|e| format!("{}@{}", e.value, musika_eval::value::fmt_time(e.start)))
+        .collect()
+}
+
+fn at(src: &str, name: &str, t: Ratio<i64>) -> Option<String> {
+    let Value::Sig(s) = value(src, name) else { panic!("expected signal") };
+    s.at(t).map(|v| v.to_string())
+}
+
+const SONG: &str = "
+a = { length: 2 bar, m: \"1 2\", level: 10 }
+b = { length: 2 bar, m: \"3 4\", extra: 5 }
+flow = sequence([s1: a, s2: b])
+";
+
+#[test]
+fn bundle_functions() {
+    let p =
+        parse_project("a = { x: 1, y: 2, z: 3 }\nb = a | change(y: 20, w: 4)\nc = b | only(y, w)\nd = b | without(y)");
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let show = |n: &str| {
+        let id = p.project.defs.iter().find(|d| d.name == n).unwrap().id;
+        let Value::Bundle(b) = Interp::new(p.project.clone()).def_value(id).unwrap() else { panic!() };
+        b.iter().map(|(_, v)| v.to_string()).collect::<Vec<_>>().join(",")
+    };
+    assert_eq!(show("b"), "1,20,3,4");
+    assert_eq!(show("c"), "20,4");
+    assert_eq!(show("d"), "1,3,4");
+}
+
+#[test]
+fn flow_puts_pattern_fields_on_the_song_time() {
+    let src = format!("{SONG}m = flow.m");
+    assert_eq!(events(&src, "m", 0, 4), ["1@0", "2@1/2", "1@1", "2@3/2", "3@2", "4@5/2", "3@3", "4@7/2"]);
+    // Sektionen: Beginn, Ende, Länge
+    let Value::Takt(t) = value(&format!("{SONG}x = flow.s2.start"), "x") else { panic!() };
+    assert_eq!(t, Ratio::from_integer(2));
+    let Value::Takt(t) = value(&format!("{SONG}x = flow.length"), "x") else { panic!() };
+    assert_eq!(t, Ratio::from_integer(4));
+}
+
+#[test]
+fn flow_fixed_fields_are_signals_and_missing_is_undefined() {
+    let src = format!("{SONG}lv = flow.level\nex = flow.extra | fallback(0)\nraw = flow.extra");
+    assert_eq!(at(&src, "lv", Ratio::new(1, 2)).as_deref(), Some("10"));
+    assert_eq!(at(&src, "lv", Ratio::from_integer(3)), None, "section b has no level");
+    assert_eq!(at(&src, "ex", Ratio::from_integer(1)).as_deref(), Some("0"));
+    assert_eq!(at(&src, "ex", Ratio::from_integer(3)).as_deref(), Some("5"));
+}
+
+#[test]
+fn ramp_runs_over_the_length_of_its_section() {
+    let src = "a = { length: 8 bar, speed: ramp(0, 1) }\nb = { length: 4 bar, speed: 1 }\nflow = sequence([a, b])\nsp = flow.speed";
+    assert_eq!(at(src, "sp", Ratio::from_integer(0)).as_deref(), Some("0"));
+    assert_eq!(at(src, "sp", Ratio::from_integer(4)).as_deref(), Some("0.5"));
+    assert_eq!(at(src, "sp", Ratio::from_integer(8)).as_deref(), Some("1"));
+}
+
+#[test]
+fn song_with_sections_changes_key_and_chords() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../stuecke/04-song-abschnitte.mus");
+    let src = std::fs::read_to_string(root).unwrap();
+    // die dritte Strophe (Takt 16) hat den Hook-Akkordgang 4 5 6 6
+    let ch = events(&format!("{src}\nx = flow.chords"), "x", 16, 20);
+    assert_eq!(ch.first().map(String::as_str), Some("4@16"), "{ch:?}");
+    // vor dem Schluss gilt die Vorgabe d3 moll, im Schluss e3 moll
+    let k = |bar: i64| {
+        let Value::Sig(s) = value(&src, "key") else { panic!() };
+        s.at(Ratio::from_integer(bar)).map(|v| v.to_string())
+    };
+    let (before, after) = (k(3).unwrap(), k(41).unwrap());
+    assert_ne!(before, after, "key changes in the ending: {before} / {after}");
+}

@@ -2,7 +2,7 @@
 use crate::arith::{arith, neg, op_of, plain, to_ratio, Op, R};
 use crate::audio::{add_into, Au, AuV, Buf, FiltKind, Form, Proc, Track, SR};
 use crate::pat::{floor_t, hash01, one, Pat};
-use crate::value::{Event, FuncV, ListV, ScaleKind, SigV, Value};
+use crate::value::{Event, FlowV, FuncV, ListV, ScaleKind, Sect, SigV, Value};
 use musika_core::{
     BuiltinField, BuiltinId, BuiltinParam as P, Dim, Expr, FieldKey, Id, Lit, Local, Node, ParamKey, Project, Span,
     Time, Unit,
@@ -42,13 +42,20 @@ pub struct Interp {
     project: Project,
     cache: RefCell<HashMap<Id<musika_core::Def>, Value>>,
     active: RefCell<Vec<Id<musika_core::Def>>>,
+    /// Länge des Behälters (Abschnitts), in dem gerade Felder gerechnet werden: `ramp` läuft darüber.
+    ambient_len: RefCell<Option<Time>>,
 }
 
 type Args = Vec<(ParamKey, Src)>;
 
 impl Interp {
     pub fn new(project: Project) -> Rc<Interp> {
-        Rc::new(Interp { project, cache: RefCell::new(HashMap::new()), active: RefCell::new(vec![]) })
+        Rc::new(Interp {
+            project,
+            cache: RefCell::new(HashMap::new()),
+            active: RefCell::new(vec![]),
+            ambient_len: RefCell::new(None),
+        })
     }
 
     pub fn project(&self) -> &Project {
@@ -83,10 +90,26 @@ impl Interp {
                 Ok(Value::list(v?))
             }
             Expr::Bundle(fs) => {
+                // `length` zuerst: Verläufe (`ramp`) laufen über die Länge des Behälters
+                let len_key = FieldKey::Builtin(BuiltinField::Länge);
                 let mut out = vec![];
-                for (k, v) in fs {
-                    out.push((*k, self.eval(v, env)?));
+                let mut len = None;
+                if let Some((k, v)) = fs.iter().find(|(k, _)| *k == len_key) {
+                    let lv = self.eval(v, env)?;
+                    len = section_len(&lv);
+                    out.push((*k, lv));
                 }
+                let saved = self.ambient_len.replace(len);
+                let res: R<()> = (|| {
+                    for (k, v) in fs.iter().filter(|(k, _)| *k != len_key) {
+                        out.push((*k, self.eval(v, env)?));
+                    }
+                    Ok(())
+                })();
+                *self.ambient_len.borrow_mut() = saved;
+                res?;
+                // Reihenfolge wie geschrieben
+                out.sort_by_key(|(k, _)| fs.iter().position(|(x, _)| x == k));
                 Ok(Value::Bundle(Rc::new(out)))
             }
             Expr::Def(id) => self.def_value(*id),
@@ -113,7 +136,8 @@ impl Interp {
                     .find(|(k, _)| k == field)
                     .map(|(_, v)| v.clone())
                     .ok_or_else(|| "Field missing".to_string()),
-                v => Err(format!("Feld von {}", v.kind())),
+                Value::Flow(fl) => flow_field(&fl, *field),
+                v => Err(format!("Field of {}", v.kind())),
             },
             Expr::EventField(k) => {
                 let e = env.ev.as_ref().ok_or("Kein Ereignis im Blick")?;
@@ -497,6 +521,19 @@ impl Interp {
                     return Err("spielen braucht Ereignisse".into());
                 };
                 let voice = self.arg(&args, P::Stimme)?;
+                // ein Akkord (Liste) spielt jedes Element als eigene Stimme
+                let p = Pat::new(move |span, out| {
+                    for e in p.query(span) {
+                        match &e.value {
+                            Value::List(l) => out.extend(l.items.iter().map(|x| {
+                                let mut e2 = e.clone();
+                                e2.value = x.clone();
+                                e2
+                            })),
+                            _ => out.push(e),
+                        }
+                    }
+                });
                 Ok(Value::Track(Rc::new(Track::Play { events: p, voice, interp: self.clone() })))
             }
             B::Neg => lift1(&self.need(&args, P::In)?, Rc::new(neg)),
@@ -520,8 +557,13 @@ impl Interp {
             B::Rampe => {
                 let (v, w) = (self.need(&args, P::Von)?, self.need(&args, P::Bis)?);
                 let (v, w) = (v.as_f64().ok_or("ramp needs numbers")?, w.as_f64().ok_or("ramp needs numbers")?);
+                let len = *self.ambient_len.borrow();
                 Ok(Value::Sig(SigV::new(move |t| {
-                    let frac = (t - Ratio::from_integer(floor_t(t))).to_f();
+                    let frac = match len {
+                        // über die Länge des Abschnitts, danach gehalten
+                        Some(l) if l > Ratio::from_integer(0) => (t.to_f() / l.to_f()).clamp(0.0, 1.0),
+                        _ => (t - Ratio::from_integer(floor_t(t))).to_f(),
+                    };
                     Some(plain(v + (w - v) * frac))
                 })))
             }
@@ -556,11 +598,33 @@ impl Interp {
             }
             B::Wählen => {
                 let n = self.need(&args, P::Nummer)?;
-                let Value::List(l) = self.need(&args, P::Aus)? else { return Err("pick needs a list".into()) };
-                lift1(&n, Rc::new(move |v| choose(&l, v)))
+                match self.need(&args, P::Aus)? {
+                    Value::List(l) => lift1(&n, Rc::new(move |v| choose_any(&l, v))),
+                    // zeitveränderliche Liste (Tonart im Ablauf): gelesen wird zur Zeit der Nummer
+                    held @ (Value::Sig(_) | Value::Events(_)) => lift_t(
+                        &n,
+                        Rc::new(move |v, t| {
+                            let Some(Value::List(l)) = sample(&held, t) else {
+                                return Err("no list at this time".into());
+                            };
+                            choose_any(&l, v)
+                        }),
+                    ),
+                    _ => Err("pick needs a list".into()),
+                }
             }
             B::Folge => {
                 let Value::List(l) = self.need(&args, P::Liste)? else { return Err("sequence needs a list".into()) };
+                if l.items.first().is_some_and(|v| matches!(v, Value::Bundle(_))) {
+                    let labels: Vec<Option<FieldKey>> = match Self::raw(&args, P::Liste) {
+                        Some(Src::Node(n, _)) => match &n.expr {
+                            Expr::List(items) => items.iter().map(|i| i.label).collect(),
+                            _ => vec![],
+                        },
+                        _ => vec![],
+                    };
+                    return build_flow(&l.items, &labels);
+                }
                 let parts: Vec<Pat> = l.items.iter().map(to_pat).collect::<R<_>>()?;
                 let n = parts.len() as i64;
                 Ok(Value::Events(Pat::new(move |span, out| {
@@ -706,6 +770,37 @@ impl Interp {
                     }
                 })))
             }
+            B::Ändern => {
+                let Value::Bundle(b) = self.need(&args, P::In)? else { return Err("change needs a bundle".into()) };
+                let mut out: Vec<(FieldKey, Value)> = (*b).clone();
+                for (k, s) in &args {
+                    if let ParamKey::Field(f) = k {
+                        let v = self.src(s)?;
+                        match out.iter_mut().find(|(x, _)| x == f) {
+                            Some(slot) => slot.1 = v,
+                            None => out.push((*f, v)),
+                        }
+                    }
+                }
+                Ok(Value::Bundle(Rc::new(out)))
+            }
+            B::Nur | B::Ohne => {
+                let Value::Bundle(bun) = self.need(&args, P::In)? else {
+                    return Err("only/without need a bundle".into());
+                };
+                let mut named = vec![];
+                for (k, s) in &args {
+                    if *k == ParamKey::Builtin(P::Felder) {
+                        if let Src::Node(n, _) = s {
+                            if let Expr::FieldName(f) = &n.expr {
+                                named.push(*f);
+                            }
+                        }
+                    }
+                }
+                let keep = bun.iter().filter(|(k, _)| named.contains(k) == (b == B::Nur)).cloned().collect();
+                Ok(Value::Bundle(Rc::new(keep)))
+            }
             B::Mit => {
                 let Value::Events(p) = self.need(&args, P::In)? else { return Err("mit braucht Ereignisse".into()) };
                 let mut fields = vec![];
@@ -842,6 +937,30 @@ fn bin(op: Op, a: &Value, b: &Value) -> R {
 }
 
 /// Element aus einer Liste; gebrochene Nummern mischen die Nachbarn.
+fn choose_any(l: &ListV, n: &Value) -> R {
+    match n {
+        Value::List(ns) => Ok(Value::list(ns.items.iter().map(|x| choose(l, x)).collect::<R<Vec<_>>>()?)),
+        n => choose(l, n),
+    }
+}
+
+/// Wie `lift1`, aber die Funktion kennt die Zeit (Beginn des Ereignisses oder Zeitpunkt des Signals).
+type TimedFn = dyn Fn(&Value, Time) -> R;
+
+fn lift_t(v: &Value, f: Rc<TimedFn>) -> R {
+    match v {
+        Value::Events(p) => Ok(Value::Events(p.clone().map_events(move |mut e| {
+            e.value = f(&e.value, e.start).ok()?;
+            Some(e)
+        }))),
+        Value::Sig(s) => {
+            let s = s.clone();
+            Ok(Value::Sig(SigV::new(move |t| f(&s.at(t)?, t).ok())))
+        }
+        v => f(v, Ratio::from_integer(0)),
+    }
+}
+
 fn choose(l: &ListV, n: &Value) -> R {
     match n {
         Value::Int(i) => l.get(*i).ok_or_else(|| "empty list".to_string()),
@@ -952,4 +1071,79 @@ fn plain_num(v: &Value, what: &str) -> R<f64> {
         Value::Num(x, Dim::NONE) => Ok(*x),
         v => Err(format!("`{what}` expects a number without unit, found {}", v.kind())),
     }
+}
+
+fn section_len(v: &Value) -> Option<Time> {
+    match v {
+        Value::Takt(t) => Some(*t),
+        Value::Int(i) => Some(Ratio::from_integer(*i)),
+        _ => None,
+    }
+}
+
+fn build_flow(items: &[Value], labels: &[Option<FieldKey>]) -> R {
+    let mut sections = vec![];
+    let mut at = Ratio::from_integer(0);
+    let len_key = FieldKey::Builtin(BuiltinField::Länge);
+    for (i, v) in items.iter().enumerate() {
+        let Value::Bundle(b) = v else { return Err("sequence mixes bundles and other values".into()) };
+        let len = b
+            .iter()
+            .find(|(k, _)| *k == len_key)
+            .and_then(|(_, v)| section_len(v))
+            .ok_or("A section needs a `length`, e.g. `length: 8 bar`")?;
+        let fields = b.iter().filter(|(k, _)| *k != len_key).cloned().collect();
+        sections.push(Sect { label: labels.get(i).copied().flatten(), start: at, len, fields });
+        at += len;
+    }
+    Ok(Value::Flow(Rc::new(FlowV { sections })))
+}
+
+/// `flow.field`: Ereignisfelder werden zu einem Muster über die Songzeit, alles andere zu einem Signal
+/// (in jedem Abschnitt in dessen lokaler Zeit; wo das Feld fehlt, ist es nicht definiert).
+fn flow_field(fl: &Rc<FlowV>, k: FieldKey) -> R {
+    let fk = |f| FieldKey::Builtin(f);
+    let takt = |t: Time| Value::Takt(t);
+    if k == fk(BuiltinField::Beginn) {
+        return Ok(takt(Ratio::from_integer(0)));
+    }
+    if k == fk(BuiltinField::Ende) || k == fk(BuiltinField::Länge) {
+        return Ok(takt(fl.total()));
+    }
+    if let Some(s) = fl.sections.iter().find(|s| s.label == Some(k)) {
+        let mut b = vec![
+            (fk(BuiltinField::Beginn), takt(s.start)),
+            (fk(BuiltinField::Ende), takt(s.start + s.len)),
+            (fk(BuiltinField::Länge), takt(s.len)),
+        ];
+        b.extend(s.fields.iter().cloned());
+        return Ok(Value::Bundle(Rc::new(b)));
+    }
+    let has = |s: &Sect| s.fields.iter().any(|(x, _)| *x == k);
+    if !fl.sections.iter().any(has) {
+        return Err("No section has this field".into());
+    }
+    let any_events = fl.sections.iter().any(|s| s.fields.iter().any(|(x, v)| *x == k && matches!(v, Value::Events(_))));
+    let fl = fl.clone();
+    if any_events {
+        return Ok(Value::Events(Pat::new(move |span, out| {
+            for s in &fl.sections {
+                let Some((_, Value::Events(p))) = s.fields.iter().find(|(x, _)| *x == k) else { continue };
+                let (a, z) = (span.start.max(s.start), span.end.min(s.start + s.len));
+                if a >= z {
+                    continue;
+                }
+                let mut tmp = vec![];
+                (p.clone().shift(s.start).0)(Span::new(a, z), &mut tmp);
+                out.extend(tmp);
+            }
+        })));
+    }
+    Ok(Value::Sig(SigV::new(move |t| {
+        let s = fl.sections.iter().find(|s| t >= s.start && t < s.start + s.len)?;
+        match &s.fields.iter().find(|(x, _)| *x == k)?.1 {
+            Value::Sig(g) => g.at(t - s.start),
+            v => Some(v.clone()),
+        }
+    })))
 }

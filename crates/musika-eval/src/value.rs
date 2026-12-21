@@ -53,6 +53,24 @@ impl ListV {
     }
 }
 
+/// Ein Abschnitt im Ablauf: Beginn und Länge in Takten der Songzeit.
+pub struct Sect {
+    pub label: Option<FieldKey>,
+    pub start: Time,
+    pub len: Time,
+    pub fields: Vec<(FieldKey, Value)>,
+}
+
+pub struct FlowV {
+    pub sections: Vec<Sect>,
+}
+
+impl FlowV {
+    pub fn total(&self) -> Time {
+        self.sections.last().map_or(Time::from_integer(0), |s| s.start + s.len)
+    }
+}
+
 #[derive(Clone)]
 pub enum FuncV {
     Builtin(musika_core::BuiltinId),
@@ -92,6 +110,8 @@ pub enum Value {
     Audio(crate::audio::AuV),
     /// Klang über die ganze Zeit (Ergebnis von `spielen`, Summen, Wirkungen)
     Track(Rc<crate::audio::Track>),
+    /// Abschnitte hintereinander (`sequence` über Bündel)
+    Flow(Rc<FlowV>),
     /// Schwingungsform als Wert (`rechteck(0.3)`)
     Form(crate::audio::Form),
 }
@@ -132,6 +152,7 @@ impl Value {
             Value::Scale(_) => "scale kind",
             Value::List(_) => "list",
             Value::Bundle(_) => "bundle",
+            Value::Flow(_) => "flow",
             Value::Func(_) => "function",
             Value::Events(_) => "events",
             Value::Sig(_) => "signal",
@@ -178,6 +199,7 @@ impl fmt::Display for Value {
                 write!(f, "]")
             }
             Value::Bundle(_) => write!(f, "<bundle>"),
+            Value::Flow(_) => write!(f, "<flow>"),
             Value::Func(_) => write!(f, "<function>"),
             Value::Events(_) => write!(f, "<Ereignisse>"),
             Value::Sig(_) => write!(f, "<Signal>"),
