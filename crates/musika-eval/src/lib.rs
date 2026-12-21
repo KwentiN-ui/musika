@@ -1,6 +1,7 @@
 //! Auswertung: Ereignisabfrage und Klangberechnung. Rein, ohne Gerät.
 
 pub mod consts;
+pub mod drums;
 pub mod plan;
 pub mod query;
 pub mod synth;

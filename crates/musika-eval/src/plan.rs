@@ -98,6 +98,9 @@ fn node_for(p: &Arc<Project>, e: &Expr, depth: u32) -> Option<Box<dyn AudioNode>
             let db = number_input(p, e, InputId::Level);
             Some(Box::new(GainNode { id: *id, inner, target: db_to_lin(db), current: None }))
         }
+        Expr::Call { id, func: FuncId::Play, .. } => {
+            Some(Box::new(crate::drums::PlayNode::new(*id, p.clone(), e.input(MAIN_INPUT)?.clone(), e)))
+        }
         Expr::Call { id, func: FuncId::Synth, .. } => Some(Box::new(SynthNode::new(
             *id,
             p.clone(),
