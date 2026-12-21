@@ -114,7 +114,7 @@ enum Dim { None, Time, MusicTime, Freq, Interval, Level }
 
 | Stufe | Inhalt | Fertig, wenn |
 |---|---|---|
-| **1 Sprachgerüst** | core und text neu; reine Auswertung; Muster-Funktionen: Rechnen, Vergleiche, `wählen`, `mit`, `stapeln`, `schnell`, `langsam`, `versetzen`, `umkehren`, `wo`, `jede`, `zufall`, `runden`, `skala`, `sonst`, `wenn`; CLI `pruefe` und `ereignisse` | Die Musterteile der Stücke 1, 3, 5, 8 liefern die erwarteten Ereignisse; Fehlerfälle 1, 2, 6, 7, 9, 10, 12 aus `fehler.md` als Tests |
+| **1 Sprachgerüst** | core und text neu; reine Auswertung; Muster-Funktionen: Rechnen, Vergleiche, `wählen`, `mit`, `stapeln`, `folge` (einfach), `schnell`, `langsam`, `versetzen`, `umkehren`, `wo`, `jede`, `abschneiden`, `manchmal_weg` und `?`, `zufall`, `rampe`, `runden`, `skala`, `sonst`, `wenn`, `regler` (als fester Wert); CLI `pruefe` und `ereignisse` | Die Musterteile der Stücke 1, 3, 5, 8 liefern die erwarteten Ereignisse; Fehlerfälle 1, 2, 6, 7, 9, 10, 12 aus `fehler.md` als Tests |
 | **2 Klang** | Klangübersetzer; `oszillator` mit Formen, `rauschen`, `abfall`, `adsr`, `auslösen`, `glätten`, `pegel`, `tiefpass`/`hochpass`/`bandpass`, `mal`, `summe`, `pan`, `begrenzen`, einfaches `echo` und `hall`; `spielen` mit Funktionswert und `stimmen`; `ausgang`, `tempo`; `standard.mus` mit Kit und zwei Klängen; CLI `render` und `spiele` | Stücke 1, 2, 3, 5 und die Glocke aus 6 klingen; Eigenschaftstests im Offline-Render |
 | **3 Werkbank 1** | App neu: Blatt mit Textzellen, Typ im Kopf, Meldungen an der Stelle, Sonden (Vorschau für Muster, Wellenform für Signale), "zum Ausgang", Solo, Transport mit Schleife, Übernehmen beim Verlassen der Zelle, Zahl unter dem Cursor drehen | Stück 1 lässt sich in der App von Null schreiben und bei laufender Wiedergabe ändern |
 | **4 Lange Form** | Bündel-Funktionen (`ändern`, `nur`, `ohne`, `am_ende`), `folge` mit benannten Elementen, `ablauf.feld`, `anordnung`/`bei`, `ersetzen`, `überlagern`, Marken, `kurve`, `rampe`, `zwischen`, `noten(...)` in Textform; Ablaufleiste und Gesamtansicht (nur lesend) | Stücke 4, 9, 13, 14 klingen; Springen und Schleife über Abschnitte |
@@ -123,6 +123,18 @@ enum Dim { None, Time, MusicTime, Freq, Interval, Level }
 
 Jede Stufe in mehreren Pull Requests. Review für Prüfer, Klangübersetzer und Stimmen; Kleines ohne.
 Nach Stufe 2 und nach Stufe 3 probiert Quentin aus, bevor es weitergeht.
+
+## Abgestimmt mit dem Umsetzungs-Thread (2026-12-21)
+
+- Zuschnitt Stufe 1 in fünf PRs: Gerüst, Muster-Kurzschreibweise, Prüfer (Review), Auswertung 1, Auswertung 2 mit Stücken und CI.
+- Argumente werden als aufgelöste Parameter-IDs gespeichert; Haupt-, Zweit- und benannte Eingänge sind reine Schreibweise.
+- `Dim` als Exponentenstruktur plus logarithmische Arten statt fester Tabelle. Erlaubt bleibt, was `sprache.md` erlaubt.
+- Anpassungen des Prüfers (Halten, Ablesen, Verteilen) als zusätzliche `Expr`-Varianten statt eines zweiten Baumtyps.
+- Offene Feldmengen nur bei eingebauten Funktionen; eigene Funktionen werden an der Aufrufstelle geprüft.
+- Notennamen immer mit Oktave. `skala(a3, moll)`.
+- Akkorde: `Ereignisse<Liste<T>>` (Regel 4, "Zeit außen, Liste innen").
+- Stücke enthalten Klang: `pruefe` arbeitet je Definition; eine Kopfzeile `#! stufe1: <Definitionen>` nennt, was in CI scharf ist.
+- Drucker bei doppelten Namen: `#2` anhängen.
 
 ## Bewusst offen gelassen
 

@@ -34,7 +34,7 @@ Vorbilder, bewusst gemischt:
 | ohne | `0.5`, `30 %` | |
 | Zeit | `50 ms`, `1.5 s` | physikalisch |
 | Musikzeit | `1 T`, `1/8 T` | Takte, exakte Brüche; das Tempo rechnet in Sekunden um |
-| Frequenz | `440 Hz`, `2 kHz`, `a4`, `fis3` | logarithmische Größe |
+| Frequenz | `440 Hz`, `2 kHz`, `a4`, `fis3`, `es2` | logarithmische Größe; Notennamen immer mit Oktave (sonst wären `a`, `d`, `e`, `h` keine freien Namen mehr) |
 | Intervall | `7 ht`, `2 okt`, `10 cent` | Frequenz + Intervall = Frequenz |
 | Pegel | `-6 dB` | Signal * Pegel verstärkt; Pegel + Pegel addiert sich |
 
@@ -67,6 +67,11 @@ Das Tonsignal ist ein Signal<Zahl>; Stereo ist eine Liste aus zwei Signalen.
    Seite, wann etwas passiert. Die rechte Seite wird am Beginn jedes Ereignisses abgelesen.
 4. **Verteilen.** Bekommt eine Funktion eine Liste, wo sie einen Einzelwert erwartet, läuft sie je Element
    und liefert eine Liste. Mehrere Listen laufen parallel, Einzelwerte gelten für alle.
+   **Zeit außen, Liste innen:** Trifft ein zeitlicher Wert auf eine Liste (`muster + [0, 2, 4]`), entsteht
+   *ein* zeitlicher Wert, dessen Inhalt eine Liste ist (`Ereignisse<Liste<T>>`: ein Ereignis, drei Töne),
+   nie eine Liste getrennter Ereignisfolgen. Eine Liste von Folgen entsteht nur, wenn man sie so hinschreibt
+   (`[a, b] | f`). Bei Signalen sind beide Formen gleichwertig, solange die Länge feststeht; der Übersetzer
+   wandelt `Signal<Liste<T>>` nach Bedarf in eine Liste von Signalen.
 5. **Lokale Zeit.** Namen meinen den Verlauf in Songzeit. In einem Behälter (Kachel, Eintrag einer Folge)
    und in einer Stimme beginnt die Zeit bei null.
 6. **Kein Kreis ohne Gedächtnis.** Eine Definition darf auf sich selbst verweisen, wenn der Kreis durch
@@ -135,7 +140,8 @@ Nicht alles ist eine Schleife. Neben dem zyklischen Muster gibt es:
 die Liste darf sich über die Zeit ändern.
 Gebrochene Nummern mischen benachbarte Elemente, sofern T mischbar ist (Zahlen, Kurven).
 
-Tonart: `skala(grundton, art)` ist eine Liste von Frequenzen mit Oktav-Fortsetzung.
+Tonart: `skala(grundton, art)` ist eine Liste von Frequenzen mit Oktav-Fortsetzung. Der Grundton ist eine
+Frequenz mit Oktave (`skala(a3, moll)`); Nummer 1 ist genau dieser Ton.
 `tonhöhe(tonart)` ist `wählen(tonart)` plus Vorzeichen (`3#`, `7b` setzen ein Feld `versatz`).
 Akkorde außerhalb der Tonart: Grundton wählen, dann eine Liste von Intervallen addieren (`[0, 4, 7, 10] * 1 ht`).
 Akkord: `stufe + [0, 2, 4]`. Kit: Liste von Klängen. Umsortieren: Liste von Zahlen.
@@ -190,7 +196,7 @@ Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschri
 `jede(n, f)`, `manchmal(p, f)`, `manchmal_weg(p)`, `wo(bedingung)`°, `euklid(k, n)`, `schwung(anteil)`, `schrittweite(dauer)`,
 `vermenschlichen(zeit, stärke)`, `überblenden(a, b, anteil)`, `zwischen(von, bis)`, `echo(n, abstand, f)`, `raster(teilung)`, `binden(feld)`°, `abschneiden(gruppe)`°.
 
-**Muster, Werte**: `+ - * /`°, Vergleiche°, `wählen(aus)`°, `mit(feld: ...)`°, `runden`, `bereich(von, bis)`,
+**Muster, Werte**: `+ - * /`° (in Ketten auch `plus`, `minus`, `mal`, `durch`), Vergleiche°, `wählen(aus)`°, `mit(feld: ...)`°, `runden`, `bereich(von, bis)`,
 `zufall(saat)`°, `rampe(von, bis)`, `sonst(vorgabe)`, `wenn(bedingung, dann, sonst)`°.
 
 **Listen und Bündel**: `summe`, `mittel`, `drehen(n)`, `umsortieren`, `länge`, `ändern(feld: ...)`°, `skala(grundton, art)`.

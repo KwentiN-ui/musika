@@ -8,7 +8,7 @@ Die Schreibweise ist die Textform der Sprache (siehe dort).
 
 ```
 tempo  = 124
-tonart = skala(a, moll)
+tonart = skala(a3, moll)
 
 kick_m = "1 1 1 1"
 hut_m  = "~ 3 ~ 3"
@@ -57,7 +57,7 @@ Funde:
 ## 3. Generatives Ambient mit Phasenverschiebung
 
 ```
-tonart = skala(d, pentatonik_moll)
+tonart = skala(d3, pentatonik_moll)
 
 würfel  = zufall(saat: 7) * 9 + 1 | runden          # Signal, jederzeit auswertbar
 tupfer  = "1*8" | manchmal_weg(0.6, saat: 3) | mit(wert: würfel)
@@ -92,11 +92,11 @@ refrain = strophe | ändern(
     akkorde: "4 5 6 6" | langsam(4),
     melodie: "8 8 7 5 6 ~ 5 ~",
 )
-schluss = refrain | ändern(tonart: skala(e, moll))
+schluss = refrain | ändern(tonart: skala(e3, moll))
 
 ablauf = folge([strophe, strophe, refrain, strophe, refrain, schluss])
 
-tonart   = ablauf.tonart | sonst(skala(d, moll))
+tonart   = ablauf.tonart | sonst(skala(d3, moll))
 dreiklang = (ablauf.akkorde + [0, 2, 4]) | wählen(tonart)     # Liste von drei Frequenzen, wechselt je Akkord
 
 bass    = ablauf.bass + (ablauf.akkorde - 1) - 7 | wählen(tonart) | spielen(säge_bass)   # 1 = Akkordgrundton
@@ -279,7 +279,7 @@ Form: Intro 8, Strophe 16, Refrain 16, Strophe 16, Refrain 16, Brücke 8, Refrai
 
 ```
 tempo  = 124
-tonart = ablauf.tonart | sonst(skala(a, moll))
+tonart = ablauf.tonart | sonst(skala(a3, moll))
 
 # --- Material ---------------------------------------------------------------
 riff   = "1 ~ 1 3 ~ 1 5 ~"                                   # ein Takt, wiederholt sich
@@ -300,7 +300,7 @@ s2 = strophe | ändern(
         bass:    riff | jede(4, umkehren),
         melodie: gesang | ersetzen(ab: 12 T, durch: "5 6 8 ~ | 9 ~ ~ ~ | 8 ~ 7 ~ | 5 ~ ~ ~"))   # anderer Schluss
 r2 = refrain | ändern(trommeln: stapeln(grund, "~ 4 ~ 4"))
-r3 = refrain | ändern(tonart: skala(h, moll))                                                  # Rückung
+r3 = refrain | ändern(tonart: skala(h3, moll))                                                  # Rückung
 
 ablauf = folge([intro, s1: strophe, r1: refrain, s2, r2, brücke, r3, outro])
        | jeder(a -> a | am_ende(1 T, trommeln: wirbel))      # Wirbel vor jedem Wechsel
@@ -374,7 +374,7 @@ trommeln = stapeln(kick, hüte, klick) | wählen(kit) | spielen
 fünfer  = "1 4 3 6 5" | schrittweite(1/16 T)                 # verschiebt sich gegen den Takt
 siebener = "8 6 9 6 11 6 9" | schrittweite(1/16 T)
 linie   = überblenden(fünfer, siebener, anteil: dichte, saat: 2)
-ton     = linie | wählen(skala(f, dorisch)) | spielen(zupfen)
+ton     = linie | wählen(skala(f3, dorisch)) | spielen(zupfen)
         | tiefpass(300 Hz + 5 okt * dichte) | echo(abstand: 3/16 T, rückgabe: 0.3 + 0.4 * dichte)
 
 ausgang = [trommeln, ton] | summe | begrenzen
@@ -393,7 +393,7 @@ Funde:
 
 ```
 tempo  = 72 * (1 - 0.35 * (ablauf.schluss.verlauf | sonst(0)))      # wird im Schluss langsamer
-tonart = skala(c, dur)
+tonart = skala(c3, dur)
 
 moll7 = [0, 3, 7, 10] * 1 ht
 dom7  = [0, 4, 7, 10] * 1 ht
