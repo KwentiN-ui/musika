@@ -7,6 +7,7 @@ pub mod lexer;
 pub mod parser;
 pub mod pattern;
 pub mod print;
+pub mod rename;
 pub mod render;
 pub mod resolve;
 
@@ -19,6 +20,8 @@ pub struct Parsed {
     pub errors: Vec<ParseError>,
     /// Zeilen der Form `#! stage1: a b c`: (Schlüssel, Werte)
     pub headers: Vec<(String, Vec<String>)>,
+    /// Alle Namensstellen mit Bindung (für Umbenennen)
+    pub occurrences: Vec<resolve::Occ>,
 }
 
 pub fn parse_project(src: &str) -> Parsed {
@@ -40,10 +43,10 @@ pub fn parse_with_library(lib: &str, src: &str) -> Parsed {
             defs.push(d);
         }
     }
-    let (project, resolve_errs) = resolve::resolve_file(defs);
+    let (project, resolve_errs, occurrences) = resolve::resolve_file(defs);
     errors.extend(resolve_errs);
     errors.sort_by_key(|e| (e.file, e.line, e.col));
-    Parsed { project, errors, headers: headers(src) }
+    Parsed { project, errors, headers: headers(src), occurrences }
 }
 
 fn headers(src: &str) -> Vec<(String, Vec<String>)> {

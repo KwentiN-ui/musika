@@ -197,3 +197,9 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 
 ## Teilweise rechnen (Quentin 17:46)
 - Lange Schleifen rechnen in Teilen von 8 Takten (`render_parts`): nach jedem Teil geht der bisherige Puffer an den Player, der am Pufferende still wartet (`Core::set_growing`) statt von vorn zu beginnen; erst der letzte Teil faltet den Ausklang auf den Schleifenanfang. Jeder Teil rechnet bis zu 2 Takte davor mit (Vorlauf) und verwirft seinen eigenen Ausklang (der nächste Teil bringt ihn über seinen Vorlauf mit). Grenze: Klänge, die länger als 2 Takte vor dem Teilbeginn anfingen, fehlen an der Teilgrenze.
+
+## Stufe 6a: Umbenennen nach Bindung
+- Der Auflöser merkt sich für jede Namensstelle Position und Bindung (`Parsed::occurrences`: Definition, Eingang/lokaler Name, Feld). Dafür tragen Listenbeschriftungen, Bündelfelder und `.feld` jetzt ihre Position im Oberflächenbaum. `musika_text::rename::rename` ersetzt alle Stellen derselben Bindung und prüft danach, dass das Stück nicht schlechter lesbar ist (neue Fehler = Ablehnung); bibliotheksgebundene Namen, eingebaute Namen und doppelte Namen werden abgelehnt.
+- Werkbank: F2 auf einem Namen öffnet den Dialog mit Vorschau der betroffenen Zeilen, Enter übernimmt (alle Zellen sofort neu gelesen und neu gerechnet). Voraussetzung: alle Zellen sind übernommen.
+- Felder haben eine ID je Name (eine Feldtabelle): Umbenennen eines Feldes trifft alle Bündel, in denen dieses Feld steht, nicht nur die eines Ablaufs (E2b verlangt die Einschränkung auf denselben Ablauf; siehe offen). Gleichnamige Definition und Feld (`drum_parts` in Stück 13) werden getrennt behandelt.
+- Offen aus 6a: Fach-Editoren und Alt+Auf/Ab über Knotenbereiche statt "erstes Literal der Zelle" (kommt mit 6d, wenn die Knoten unter der Marke ausgewählt werden); Feld-Umbenennen eingeschränkt auf denselben Ablauf; Positionen in Klammerausdrücken (Name direkt hinter `(`) werden als "nicht schlicht geschrieben" abgelehnt statt falsch ersetzt.

@@ -48,6 +48,16 @@ pub struct App {
     /// Meldungen der Schnellprüfung je Zelle für den aktuellen Text
     pub lint: Vec<Vec<String>>,
     lint_src: String,
+    /// Offener Umbenennen-Dialog (F2)
+    rename: Option<RenameState>,
+}
+
+struct RenameState {
+    line: usize,
+    col: usize,
+    old: String,
+    new: String,
+    first: bool,
 }
 
 impl App {
@@ -84,6 +94,7 @@ impl App {
             dismissed: None,
             lint: vec![],
             lint_src: String::new(),
+            rename: None,
             looping: true,
             solo: None,
             path: None,
@@ -124,6 +135,121 @@ impl App {
             self.reanalyze();
         }
         self.request_render();
+    }
+
+    /// Zeile des Zellenanfangs im zusammengesetzten Quelltext (1-basiert).
+    fn cell_first_line(&self, k: usize) -> usize {
+        1 + self.committed.iter().take(k).map(|c| c.trim_end().split('\n').count() + 1).sum::<usize>()
+    }
+
+    /// F2: Umbenennen für den Namen am Cursor (Zeichenindex in der Zelle) vorbereiten.
+    pub fn start_rename(&mut self, k: usize, cursor: usize) {
+        self.commit(k);
+        if self.cells != self.committed {
+            self.status = "Rename: apply the other cells first (Ctrl+Enter)".into();
+            return;
+        }
+        let cell = &self.cells[k];
+        let before: String = cell.chars().take(cursor).collect();
+        let line_in_cell = before.matches('\n').count();
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        let (line, col) = (self.cell_first_line(k) + line_in_cell, col);
+        let src = join_cells(&self.committed);
+        let parsed = musika_text::parse_with_library(&self.lib, &src);
+        match musika_text::rename::plan(&parsed, &src, line, col) {
+            Ok(p) => {
+                self.rename = Some(RenameState { line, col, old: p.old.clone(), new: p.old, first: true });
+            }
+            Err(e) => self.status = format!("Rename: {e}"),
+        }
+    }
+
+    /// Text im offenen Umbenennen-Dialog setzen (für Tests).
+    pub fn set_rename_text(&mut self, t: &str) {
+        if let Some(r) = self.rename.as_mut() {
+            r.new = t.to_string();
+        }
+    }
+
+    pub fn rename_open(&self) -> bool {
+        self.rename.is_some()
+    }
+
+    /// Dialog zum Umbenennen mit Vorschau der betroffenen Stellen.
+    fn rename_window(&mut self, ui: &mut Ui) {
+        let Some(mut st) = self.rename.take() else { return };
+        let src = join_cells(&self.committed);
+        let result = musika_text::rename::rename(&self.lib, &src, st.line, st.col, &st.new);
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new(format!("Rename `{}`", st.old)).collapsible(false).resizable(true).show(ui.ctx(), |ui| {
+            let te = ui.add(egui::TextEdit::singleline(&mut st.new).desired_width(240.0));
+            if st.first {
+                te.request_focus();
+                st.first = false;
+            }
+            match &result {
+                Ok((out, plan)) => {
+                    ui.label(format!("{} place(s) bound to this name:", plan.edits.len()));
+                    let lines: Vec<&str> = out.split('\n').collect();
+                    egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                        let mut seen = vec![];
+                        for e in &plan.edits {
+                            if seen.contains(&e.line) {
+                                continue;
+                            }
+                            seen.push(e.line);
+                            let text = lines.get(e.line - 1).copied().unwrap_or("");
+                            ui.label(RichText::new(format!("{:>4}  {}", e.line, text.trim())).monospace().weak());
+                        }
+                    });
+                }
+                Err(m) if st.new == st.old => {
+                    let _ = m;
+                    ui.weak("Type the new name; Enter renames, Esc cancels");
+                }
+                Err(m) => {
+                    ui.label(RichText::new(m).color(Color32::from_rgb(220, 110, 110)));
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui.add_enabled(result.is_ok(), egui::Button::new("Rename")).clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+            if ui.input(|i| i.key_pressed(Key::Enter)) && result.is_ok() {
+                apply = true;
+            }
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                cancel = true;
+            }
+        });
+        if apply {
+            if let Ok((out, plan)) = result {
+                self.apply_rename(&out, &plan, &st.new);
+            }
+        } else if !cancel {
+            self.rename = Some(st);
+        }
+    }
+
+    fn apply_rename(&mut self, out: &str, plan: &musika_text::rename::Plan, new: &str) {
+        let cells = split_cells(out);
+        if cells.len() != self.cells.len() {
+            self.status = "Rename: the cells would change; nothing was renamed".into();
+            return;
+        }
+        if plan.kind == musika_text::rename::Kind::Def && self.solo.as_deref() == Some(plan.old.as_str()) {
+            self.solo = Some(new.to_string());
+        }
+        self.cells = cells;
+        self.committed = self.cells.clone();
+        self.reanalyze();
+        self.request_render();
+        self.status = format!("Renamed `{}` to `{new}` ({} places)", plan.old, plan.edits.len());
     }
 
     /// Länge des Ablaufs in Takten, wenn ein Blatt einen hat.
@@ -279,6 +405,7 @@ impl App {
                 }
             });
         });
+        self.rename_window(ui);
         if self.scrub.is_some() && !ui.input(|i| i.pointer.any_down()) {
             self.scrub = None;
             if let Some(c) = &self.core {
@@ -510,8 +637,12 @@ impl App {
             let focused = ui.ctx().memory(|m| m.has_focus(id));
             let mut commit = false;
             let mut bump = None;
+            let mut want_rename = false;
             if focused {
                 ui.input_mut(|i| {
+                    if i.consume_key(Modifiers::NONE, Key::F2) {
+                        want_rename = true;
+                    }
                     if i.consume_key(Modifiers::COMMAND, Key::Enter) {
                         commit = true;
                     }
@@ -568,7 +699,12 @@ impl App {
                     commit = true;
                 }
             }
-            if out.response.lost_focus() {
+            if want_rename {
+                if let Some(range) = out.cursor_range {
+                    self.start_rename(k, range.primary.index.0);
+                }
+            }
+            if out.response.lost_focus() && self.rename.is_none() {
                 commit = true;
             }
             // Vorschläge für die Stelle am Cursor

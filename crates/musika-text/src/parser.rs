@@ -384,7 +384,7 @@ impl Parser {
                 let Tok::Ident(f) = self.bump().tok else {
                     return Err(ParseError::at(pos.line, pos.col, pos.len, "Field name expected after `.`"));
                 };
-                e = A { pos: e.pos, kind: AK::Field(Box::new(e), f) };
+                e = A { pos: e.pos, kind: AK::Field(Box::new(e), f, pos) };
             } else {
                 return Ok(e);
             }
@@ -498,9 +498,10 @@ impl Parser {
                     let label = match (self.peek(), self.peek_at(1)) {
                         (Tok::Ident(n), Tok::Sym(":")) => {
                             let n = n.clone();
+                            let lpos = self.pos();
                             self.bump();
                             self.bump();
-                            Some(n)
+                            Some((n, lpos))
                         }
                         _ => None,
                     };
@@ -522,7 +523,7 @@ impl Parser {
                     };
                     self.expect_sym(":")?;
                     let e = self.expr()?;
-                    fields.push((n, e));
+                    fields.push((n, fpos, e));
                     if !self.eat_sym(",") {
                         break;
                     }
