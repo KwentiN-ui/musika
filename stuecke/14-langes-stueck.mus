@@ -2,19 +2,19 @@
 # Abgeschrieben aus docs/stuecke.md.
 
 tempo = 128
-marken = { einstieg: 16 T, höhepunkt: 96 T, abbau: 128 T, ende: 160 T }
+marks = { einstieg: 16 bar, höhepunkt: 96 bar, abbau: 128 bar, end: 160 bar }
 
-dichte = kurve([0 T: 0, marken.einstieg: 0.3, marken.höhepunkt: 1, marken.abbau: 0.5, marken.ende: 0])
+density = curve([0 bar: 0, marks.einstieg: 0.3, marks.höhepunkt: 1, marks.abbau: 0.5, marks.end: 0])
 
-kick  = "1*4" | zwischen(marken.einstieg, marken.abbau)
-hüte  = "3*16" | manchmal_weg(1 - dichte, saat: 4) | mit(stärke: 0.4 + 0.6 * zufall(saat: 9))
-klick = euklid(k: 3 + 8 * dichte | runden, n: 16) | mal_wert(4)
-trommeln = stapeln(kick, hüte, klick) | wählen(kit) | spielen
+kick  = "1*4" | between(marks.einstieg, marks.abbau)
+hats  = "3*16" | drop_sometimes(1 - density, seed: 4) | with(strength: 0.4 + 0.6 * random(seed: 9))
+click = euclid(k: 3 + 8 * density | round, n: 16) | mal_wert(4)
+drum_parts = stack(kick, hats, click) | pick(kit) | play
 
-fünfer  = "1 4 3 6 5" | schrittweite(1/16 T)                 # verschiebt sich gegen den Takt
-siebener = "8 6 9 6 11 6 9" | schrittweite(1/16 T)
-linie   = überblenden(fünfer, siebener, anteil: dichte, saat: 2)
-ton     = linie | wählen(skala(f3, dorisch)) | spielen(zupfen)
-        | tiefpass(300 Hz + 5 okt * dichte) | echo(abstand: 3/16 T, rückgabe: 0.3 + 0.4 * dichte)
+fives  = "1 4 3 6 5" | step(1/16 bar)                 # verschiebt sich gegen den Takt
+sevens = "8 6 9 6 11 6 9" | step(1/16 bar)
+line   = crossfade(fives, sevens, amount: density, seed: 2)
+tone     = line | pick(scale(f3, dorisch)) | play(pluck)
+        | lowpass(300 Hz + 5 oct * density) | echo(spacing: 3/16 bar, feedback: 0.3 + 0.4 * density)
 
-ausgang = [trommeln, ton] | summe | begrenzen
+output = [drum_parts, tone] | sum | limit

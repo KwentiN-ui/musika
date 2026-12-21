@@ -23,24 +23,24 @@ macro_rules! label_enum {
 label_enum!(
     /// Eingang einer eingebauten Funktion.
     BuiltinParam {
-        In "in", B "b", Faktor "faktor", Um "um", Von "von", Bis "bis", Elemente "elemente", Liste "liste",
-        Bedingung "bedingung", N "n", F "f", Saat "saat", P "p", Aus "aus", Nummer "nummer", Art "art",
-        Grundton "grundton", Form "form", Breite "breite", Frequenz "frequenz", Zeit "zeit", Tor "tor",
-        An "an", Ab "ab", Halten "halten", Kurve "kurve", Start "start", Grenze "grenze", Güte "güte",
-        Pegel "pegel", Antrieb "antrieb", Anzahl "anzahl", Größe "größe", Lage "lage", Stimme "stimme",
-        Stimmen "stimmen", Vorgabe "vorgabe", Dann "dann", Sonst "sonst", Felder "felder", Feld "feld",
-        Gruppe "gruppe", Dauer "dauer", Anteil "anteil", Stärke "stärke", Abstand "abstand",
-        Rückgabe "rückgabe", Teilung "teilung", Durch "durch", Punkte "punkte", Datei "datei",
-        Aufnahme "aufnahme", Tempo "tempo", Verlauf "verlauf", Farbe "farbe", Wert "wert", Tonart "tonart",
-        K "k", A "a", Mitte "mitte",
+        In "in", B "b", Faktor "factor", Um "by", Von "from", Bis "to", Elemente "items", Liste "list",
+        Bedingung "condition", N "n", F "f", Saat "seed", P "p", Aus "of", Nummer "index", Art "kind",
+        Grundton "root", Form "shape", Breite "width", Frequenz "freq", Zeit "time", Tor "gate",
+        An "attack", Ab "decay", Halten "sustain", Kurve "curve", Start "start", Grenze "cutoff", Güte "q",
+        Pegel "level", Antrieb "drive", Anzahl "count", Größe "size", Lage "position", Stimme "voice",
+        Stimmen "voices", Vorgabe "default", Dann "then", Sonst "else", Felder "fields", Feld "field",
+        Gruppe "group", Dauer "duration", Anteil "amount", Stärke "strength", Abstand "spacing",
+        Rückgabe "feedback", Teilung "division", Durch "replacement", Punkte "points", Datei "file",
+        Aufnahme "recording", Tempo "tempo", Verlauf "progress", Farbe "color", Wert "value", Tonart "key",
+        K "k", A "a", Mitte "center", Release "release",
     }
 );
 
 label_enum!(
     /// Eingebautes Feld eines Ereignisses oder Bündels.
     BuiltinField {
-        Wert "wert", Stärke "stärke", Beginn "beginn", Dauer "dauer", Ende "ende", Länge "länge",
-        Tor "tor", Verlauf "verlauf", Versatz "versatz", Exemplar "exemplar", Auftakt "auftakt",
+        Wert "value", Stärke "strength", Beginn "start", Dauer "duration", Ende "end", Länge "length",
+        Tor "gate", Verlauf "progress", Versatz "offset", Exemplar "instance", Auftakt "pickup",
     }
 );
 
@@ -48,7 +48,7 @@ label_enum!(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamKind {
     Value,
-    /// Ausdruck über Ereignisse: Feldnamen sind direkt sichtbar (`wo(stärke > 0.5)`).
+    /// Ausdruck über Ereignisse: Feldnamen sind direkt sichtbar (`wo(strength > 0.5)`).
     Event,
     /// Bloßer Feldname (`binden(feld: bindung)`, `nur(akkorde, bass)`).
     FieldName,
@@ -106,50 +106,50 @@ builtin_enum! {
     Add "+" "in b", Sub "-" "in b", Mul "*" "in b", Div "/" "in b", Neg "neg" "in",
     Eq "==" "in b", Ne "!=" "in b", Lt "<" "in b", Gt ">" "in b", Le "<=" "in b", Ge ">=" "in b",
     // Konstanten
-    Dur "dur" "", Moll "moll" "", PentatonikDur "pentatonik_dur" "", PentatonikMoll "pentatonik_moll" "", Pi "pi" "",
+    Dur "major" "", Moll "minor" "", PentatonikDur "major_pentatonic" "", PentatonikMoll "minor_pentatonic" "", Pi "pi" "",
     // Quellen
-    Kurve "kurve" "punkte", Folge "folge" "liste", Aufnahme "aufnahme" "$datei", Regler "regler" "vorgabe",
-    Noten "noten" "elemente...", Anordnung "anordnung" "liste", Bei "bei" "zeit wert",
+    Kurve "curve" "points", Folge "sequence" "list", Aufnahme "recording" "$file", Regler "knob" "default",
+    Noten "notes" "items...", Anordnung "arrangement" "list", Bei "at" "time value",
     // Muster, zeitlich
-    Schnell "schnell" "in faktor", Langsam "langsam" "in faktor", Versetzen "versetzen" "in um",
-    Umkehren "umkehren" "in", Ausschnitt "ausschnitt" "in von bis", Stapeln "stapeln" "elemente...",
-    Wo "wo" "in @bedingung", Jede "jede" "in n f", Manchmal "manchmal" "in p f saat?",
-    ManchmalWeg "manchmal_weg" "in p saat?", Euklid "euklid" "k n", Schwung "schwung" "in anteil",
-    Schrittweite "schrittweite" "in dauer", Vermenschlichen "vermenschlichen" "in zeit? stärke? saat?",
-    Überblenden "überblenden" "a b anteil", Zwischen "zwischen" "in von bis", Raster "raster" "in teilung",
-    Binden "binden" "in #feld", Abschneiden "abschneiden" "in @gruppe",
+    Schnell "fast" "in factor", Langsam "slow" "in factor", Versetzen "shift" "in by",
+    Umkehren "reverse" "in", Ausschnitt "slice" "in from to", Stapeln "stack" "items...",
+    Wo "where" "in @condition", Jede "every" "in n f", Manchmal "sometimes" "in p f seed?",
+    ManchmalWeg "drop_sometimes" "in p seed?", Euklid "euclid" "k n", Schwung "swing" "in amount",
+    Schrittweite "step" "in duration", Vermenschlichen "humanize" "in time? strength? seed?",
+    Überblenden "crossfade" "a b amount", Zwischen "between" "in from to", Raster "grid" "in division",
+    Binden "tie" "in #field", Abschneiden "choke" "in @group",
     // Muster, Werte
-    Runden "runden" "in", Bereich "bereich" "in von bis", Mit "mit" "in ..", Zufall "zufall" "saat",
-    Rampe "rampe" "von bis", Sonst "sonst" "in vorgabe", Wenn "wenn" "bedingung dann sonst",
-    Wählen "wählen" "nummer aus", Skala "skala" "grundton art", Tonhöhe "tonhöhe" "nummer tonart",
+    Runden "round" "in", Bereich "range" "in from to", Mit "with" "in ..", Zufall "random" "seed",
+    Rampe "ramp" "from to", Sonst "fallback" "in default", Wenn "if" "condition then else",
+    Wählen "pick" "index of", Skala "scale" "root kind", Tonhöhe "pitch" "index key",
     // Listen und Bündel
-    Summe "summe" "in", Mittel "mittel" "in", Drehen "drehen" "in n", Umsortieren "umsortieren" "in nummer",
-    Länge "länge" "in", Ändern "ändern" "in ..", Nur "nur" "in #felder...", Ohne "ohne" "in #felder...",
-    AmEnde "am_ende" "in dauer ..", AmAnfang "am_anfang" "in dauer ..", Jeder "jeder" "in f",
-    Ersetzen "ersetzen" "in ab bis durch", Überlagern "überlagern" "in b",
+    Summe "sum" "in", Mittel "mean" "in", Drehen "rotate" "in n", Umsortieren "reorder" "in index",
+    Länge "length" "in", Ändern "change" "in ..", Nur "only" "in #fields...", Ohne "without" "in #fields...",
+    AmEnde "at_end" "in duration ..", AmAnfang "at_start" "in duration ..", Jeder "each" "in f",
+    Ersetzen "replace" "in from to replacement", Überlagern "overlay" "in b",
     // Erzeuger
-    Phase "phase" "frequenz", Oszillator "oszillator" "frequenz form", Sinus "sinus" "frequenz",
-    Säge "säge" "frequenz", Dreieck "dreieck" "frequenz", Rechteck "rechteck" "breite? frequenz?",
-    Rauschen "rauschen" "farbe?",
+    Phase "phase" "freq", Oszillator "oscillator" "freq shape", Sinus "sine" "freq",
+    Säge "saw" "freq", Dreieck "triangle" "freq", Rechteck "square" "width? freq?",
+    Rauschen "noise" "color?",
     // Formen und Steuern
-    Integral "integral" "in start?", Verzögerung "verzögerung" "in zeit", Abfall "abfall" "zeit tor?",
-    Adsr "adsr" "tor an ab halten aus", Hüllkurve "hüllkurve" "tor kurve", Auslösen "auslösen" "in kurve",
-    Glätten "glätten" "in zeit", PegelFn "pegel" "in an? ab?",
+    Integral "integral" "in start?", Verzögerung "delay" "in time", Abfall "decay" "time gate?",
+    Adsr "adsr" "gate attack decay sustain release", Hüllkurve "envelope" "gate curve", Auslösen "trigger" "in curve",
+    Glätten "smooth" "in time", PegelFn "level" "in attack? decay?",
     // Filter
-    Tiefpass "tiefpass" "in grenze güte?", Hochpass "hochpass" "in grenze güte?",
-    Bandpass "bandpass" "in grenze güte?", Kerbe "kerbe" "in grenze güte?", Allpass "allpass" "in grenze güte?",
-    Kamm "kamm" "in grenze güte?", Equalizer "equalizer" "in grenze güte? pegel?",
+    Tiefpass "lowpass" "in cutoff q?", Hochpass "highpass" "in cutoff q?",
+    Bandpass "bandpass" "in cutoff q?", Kerbe "notch" "in cutoff q?", Allpass "allpass" "in cutoff q?",
+    Kamm "comb" "in cutoff q?", Equalizer "equalizer" "in cutoff q? level?",
     // Verformen
-    Sättigen "sättigen" "in form", Verzerren "verzerren" "in antrieb", Falten "falten" "in",
-    Begrenzen "begrenzen" "in", Stufen "stufen" "in anzahl", Abtastrate "abtastrate" "in frequenz",
+    Sättigen "saturate" "in shape", Verzerren "distort" "in drive", Falten "fold" "in",
+    Begrenzen "limit" "in", Stufen "crush" "in count", Abtastrate "resample" "in freq",
     // Raum und Dynamik
-    Hall "hall" "in größe?", Echo "echo" "in n? abstand? rückgabe? f?", Chor "chor" "in", Phaser "phaser" "in",
-    Pan "pan" "in lage", Breite "breite" "in", Kompressor "kompressor" "in",
+    Hall "reverb" "in size?", Echo "echo" "in n? spacing? feedback? f?", Chor "chorus" "in", Phaser "phaser" "in",
+    Pan "pan" "in position", Breite "width" "in", Kompressor "compressor" "in",
     // Aufnahmen
-    Abspielen "abspielen" "aufnahme ab? tempo?", Scheiben "scheiben" "in n", Fenster "fenster" "verlauf",
+    Abspielen "play_sample" "recording decay? tempo?", Scheiben "chop" "in n", Fenster "window" "progress",
     // Brücken
-    Spielen "spielen" "in stimme? stimmen?", TonhöheErkennen "tonhöhe_erkennen" "in",
-    EinsätzeErkennen "einsätze_erkennen" "in", Spektrum "spektrum" "in",
+    Spielen "play" "in voice? voices?", TonhöheErkennen "detect_pitch" "in",
+    EinsätzeErkennen "detect_onsets" "in", Spektrum "spectrum" "in",
 }
 
 fn build() -> Vec<BuiltinInfo> {
@@ -178,7 +178,7 @@ fn build() -> Vec<BuiltinInfo> {
                 let t = t.trim_end_matches("...");
                 let optional = t.ends_with('?');
                 let t = t.trim_end_matches('?');
-                let pid = BuiltinParam::from_label(t).unwrap_or_else(|| panic!("Eingang `{t}` fehlt für {id:?}"));
+                let pid = BuiltinParam::from_label(t).unwrap_or_else(|| panic!("Input `{t}` is missing for {id:?}"));
                 params.push(ParamInfo { id: pid, kind, optional, variadic });
             }
             BuiltinInfo { id, name: id.name(), params, open_fields }
@@ -196,8 +196,8 @@ pub fn lookup(name: &str) -> Option<BuiltinId> {
     Some(match name {
         "plus" => BuiltinId::Add,
         "minus" => BuiltinId::Sub,
-        "mal" => BuiltinId::Mul,
-        "durch" => BuiltinId::Div,
+        "times" => BuiltinId::Mul,
+        "over" => BuiltinId::Div,
         "neg" | "+" | "-" | "*" | "/" | "==" | "!=" | "<" | ">" | "<=" | ">=" => return None,
         _ => return BuiltinId::ALL.iter().copied().find(|b| b.name() == name),
     })
@@ -208,11 +208,11 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
         .iter()
         .map(|b| b.name())
         .filter(|n| n.chars().next().is_some_and(char::is_alphabetic))
-        .chain(["plus", "minus", "mal", "durch"])
+        .chain(["plus", "minus", "times", "over"])
 }
 
 impl BuiltinId {
-    /// Infix-Operator: Zeichen und Bindungsstärke (höher bindet stärker).
+    /// Infix-Operator: Zeichen und Bindungsstrength (höher bindet strengthr).
     pub fn infix(self) -> Option<(&'static str, u8)> {
         Some(match self {
             BuiltinId::Eq => ("==", 1),
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn lookup_aliases() {
         assert_eq!(lookup("plus"), Some(BuiltinId::Add));
-        assert_eq!(lookup("tiefpass"), Some(BuiltinId::Tiefpass));
-        assert_eq!(lookup("tiefpas"), None);
+        assert_eq!(lookup("lowpass"), Some(BuiltinId::Tiefpass));
+        assert_eq!(lookup("lowpas"), None);
     }
 }

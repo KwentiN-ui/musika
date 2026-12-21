@@ -116,7 +116,7 @@ pub struct Output {
 impl Output {
     pub fn start() -> Result<Output, String> {
         let host = cpal::default_host();
-        let device = host.default_output_device().ok_or("Kein Ausgabegerät gefunden")?;
+        let device = host.default_output_device().ok_or("No output device found")?;
         let default = device.default_output_config().map_err(|e| e.to_string())?;
         let config = default.config();
         let (channels, rate) = (config.channels as usize, config.sample_rate as f64);
@@ -144,7 +144,7 @@ impl Output {
                     None,
                 )
             }
-            other => return Err(format!("Nicht unterstütztes Sampleformat: {other:?}")),
+            other => return Err(format!("Unsupported sample format: {other:?}")),
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
@@ -172,11 +172,11 @@ mod tests {
         assert_eq!(out, [0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0]);
         let mut big = [0.0f32; 40];
         c.fill(&mut big, 2, SOURCE_RATE);
-        assert!(c.is_playing(), "Schleife läuft weiter");
+        assert!(c.is_playing(), "loop keeps running");
         c.set_looping(false);
         c.seek_secs(5.0 / SOURCE_RATE);
         c.fill(&mut big, 2, SOURCE_RATE);
-        assert!(!c.is_playing(), "ohne Schleife hält es am Ende an");
+        assert!(!c.is_playing(), "without loop it stops at the end");
     }
 
     #[test]

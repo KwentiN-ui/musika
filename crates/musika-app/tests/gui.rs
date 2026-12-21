@@ -18,7 +18,7 @@ fn wait_for_render(h: &mut Harness<'static, App>) {
         std::thread::sleep(Duration::from_millis(50));
         h.run();
     }
-    assert!(!h.state().is_busy(), "Rechnen dauert zu lange");
+    assert!(!h.state().is_busy(), "Computation takes too long");
     h.run();
 }
 
@@ -33,7 +33,7 @@ fn startup_shows_cells_types_and_probes() {
     let a = &h.state().analysis;
     assert!(!a.has_errors, "{:?}", a.infos.iter().flat_map(|i| i.messages.clone()).collect::<Vec<_>>());
     let k = cell_index(h.state(), "kick_m");
-    assert_eq!(a.infos[k].ty.as_deref(), Some("Ereignisse (ganze Zahl)"));
+    assert_eq!(a.infos[k].ty.as_deref(), Some("events (integer)"));
     assert!(matches!(a.infos[k].probe, musika_app::analysis::Probe::Events(ref e) if e.len() == 16));
     h.get_by_label("kick_m");
     wait_for_render(&mut h);
@@ -45,7 +45,7 @@ fn startup_shows_cells_types_and_probes() {
 fn render_arrives_in_the_player_buffer() {
     let mut h = harness();
     wait_for_render(&mut h);
-    assert!(h.state().status.starts_with("Bereit"), "{}", h.state().status);
+    assert!(h.state().status.starts_with("Ready"), "{}", h.state().status);
     // 8 Takte bei 124 BPM
     let secs = 8.0 * 240.0 / 124.0;
     let c = h.state().core.clone().unwrap();
@@ -65,8 +65,8 @@ fn editing_a_cell_changes_type_and_error_shows_in_cell() {
     h.state_mut().cells[k] = "kick_m = \"1 ~ 1 ~\"".into();
     h.state_mut().commit(k);
     h.run();
-    assert_eq!(h.state().analysis.infos[k].ty.as_deref(), Some("Ereignisse (ganze Zahl)"));
-    // Fehler: Einheit passt nicht
+    assert_eq!(h.state().analysis.infos[k].ty.as_deref(), Some("events (integer)"));
+    // Error: Einheit passt nicht
     h.state_mut().cells[k] = "kick_m = \"1 1\" + 3 Hz".into();
     h.state_mut().commit(k);
     h.run();
@@ -76,7 +76,7 @@ fn editing_a_cell_changes_type_and_error_shows_in_cell() {
     let kick = cell_index(h.state(), "kick");
     assert!(h.state().analysis.infos[kick].ty.is_none());
     wait_for_render(&mut h);
-    assert!(h.state().status.contains("schweigt") || h.state().status.contains("Zelle"), "{}", h.state().status);
+    assert!(h.state().status.contains("silent") || h.state().status.contains("Cell"), "{}", h.state().status);
     #[cfg(target_os = "linux")]
     h.snapshot("error_in_cell");
 }
@@ -87,12 +87,12 @@ fn live_edit_keeps_old_sound_until_new_one_is_ready() {
     wait_for_render(&mut h);
     let c = h.state().core.clone().unwrap();
     let before = c.position_secs();
-    let k = cell_index(h.state(), "hut_m");
-    h.state_mut().cells[k] = "hut_m = \"3 3 3 3\"".into();
+    let k = cell_index(h.state(), "hat_m");
+    h.state_mut().cells[k] = "hat_m = \"3 3 3 3\"".into();
     h.state_mut().commit(k);
     assert!(h.state().is_busy());
     wait_for_render(&mut h);
-    assert!(h.state().status.starts_with("Bereit"));
+    assert!(h.state().status.starts_with("Ready"));
     assert!((c.position_secs() - before).abs() < 1.0, "Position bleibt");
 }
 
@@ -150,6 +150,6 @@ fn open_and_save_files_roundtrip() {
     h.state_mut().save_file(&out);
     assert!(std::fs::read_to_string(&out).unwrap().contains("1 2 3"));
     h.state_mut().open_file(&dir.join("missing.mus"));
-    assert!(h.state().status.starts_with("Laden"), "{}", h.state().status);
+    assert!(h.state().status.starts_with("Loading"), "{}", h.state().status);
     std::fs::remove_dir_all(&dir).ok();
 }

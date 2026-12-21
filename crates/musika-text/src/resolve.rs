@@ -122,7 +122,7 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>) {
         if d.name == "tempo" && r.project.tempo.is_none() {
             r.project.tempo = Some(id);
         }
-        if d.name == "ausgang" && r.project.output.is_none() {
+        if d.name == "output" && r.project.output.is_none() {
             r.project.output = Some(id);
         }
         r.project.defs.push(Arc::new(Def {
@@ -273,8 +273,8 @@ impl Resolver {
             return match (ids.len(), nth) {
                 (1, None) => Ok(Found::Def(ids[0])),
                 (_, Some(k)) if k >= 1 && k <= ids.len() => Ok(Found::Def(ids[k - 1])),
-                (n, None) => Err(perr(pos, format!("`{name}` ist mehrdeutig: {n} Definitionen heißen so"))
-                    .hint("mit `name~2` die zweite wählen")),
+                (n, None) => Err(perr(pos, format!("`{name}` is ambiguous: {n} definitions have this name"))
+                    .hint("use `name~2` to pick the second")),
                 (_, Some(_)) => Err(perr(pos, format!("Keine solche Definition `{name}`"))),
             };
         }
@@ -289,9 +289,9 @@ impl Resolver {
             .map(|c| (levenshtein(name, c), c))
             .filter(|(d, c)| *d <= 2 && *d * 2 <= c.chars().count().max(2))
             .min_by_key(|(d, c)| (*d, (*c).clone()));
-        let mut e = perr(pos, format!("Unbekannter Name `{name}`"));
+        let mut e = perr(pos, format!("Unknown name `{name}`"));
         if let Some((_, c)) = best {
-            e = e.hint(format!("Ähnlich: `{c}`. Meintest du das?"));
+            e = e.hint(format!("Similar: `{c}`. Did you mean that?"));
         }
         Err(e)
     }
@@ -366,7 +366,7 @@ impl Resolver {
                 return match &r.kind {
                     AK::Name(_) => self.call(r, Some(main), &[]),
                     AK::Call(f, args) => self.call(f, Some(main), args),
-                    _ => Err(perr(r.pos, "Rechts von `|` muss eine Funktion stehen")),
+                    _ => Err(perr(r.pos, "A function must follow `|`")),
                 };
             }
             AK::Binary(op, l, r) => {
@@ -418,7 +418,7 @@ impl Resolver {
                 _ => None,
             };
             if scope.insert(l.name.clone(), LocalInfo { id, sig: sig.clone() }).is_some() {
-                return Err(perr(l.pos, format!("`{}` ist im Block doppelt definiert", l.name)));
+                return Err(perr(l.pos, format!("`{}` is defined twice in the block", l.name)));
             }
             ids.push((id, sig));
         }
@@ -447,7 +447,7 @@ impl Resolver {
                 let sig = self.sig_of(&f);
                 (self.found_node(&f), sig, n.clone())
             }
-            _ => (self.expr(callee)?, Sig::Unknown, "diese Funktion".to_string()),
+            _ => (self.expr(callee)?, Sig::Unknown, "this function".to_string()),
         };
         let mut out: Vec<Arg> = vec![];
         let params: Vec<(ParamKey, String, ParamKind, bool, bool)> = match &sig {
@@ -467,7 +467,7 @@ impl Resolver {
         // Haupteingang aus der Kette
         if let Some(m) = main {
             let Some(first) = params.first() else {
-                return Err(perr(callee.pos, format!("`{fname}` nimmt keinen Eingang aus einer Kette")));
+                return Err(perr(callee.pos, format!("`{fname}` takes no input from a chain")));
             };
             out.push(Arg { key: first.0, value: m });
             filled[0] = true;
@@ -477,7 +477,7 @@ impl Resolver {
             let Some((name, npos)) = &a.name else { continue };
             if let Some(ix) = params.iter().position(|p| &p.1 == name) {
                 if filled[ix] && !params[ix].3 {
-                    return Err(perr(*npos, format!("Eingang `{name}` ist schon belegt")));
+                    return Err(perr(*npos, format!("Input `{name}` is already given")));
                 }
                 filled[ix] = true;
                 let v = self.arg_value(params[ix].2, &a.value)?;
@@ -488,12 +488,12 @@ impl Resolver {
                 out.push(Arg { key: ParamKey::Field(k), value: v });
             } else {
                 let valid: Vec<&str> = params.iter().map(|p| p.1.as_str()).collect();
-                let e = perr(*npos, format!("`{fname}` hat keinen Eingang `{name}`"));
+                let e = perr(*npos, format!("`{fname}` has no input `{name}`"));
                 return Err(if valid.is_empty() {
                     e
                 } else {
                     e.hint(format!(
-                        "Vorhanden: {}",
+                        "Available: {}",
                         valid.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", ")
                     ))
                 });
@@ -507,9 +507,9 @@ impl Resolver {
             }
             if next >= params.len() {
                 let msg = if params.is_empty() {
-                    format!("Von `{fname}` ist die Signatur nicht bekannt; Eingänge müssen dann fehlen")
+                    format!("The signature of `{fname}` is unknown; inputs must then be omitted")
                 } else {
-                    format!("`{fname}` hat nur {} Eingänge, aber mehr Argumente", params.len())
+                    format!("`{fname}` has only {} inputs, but more arguments", params.len())
                 };
                 return Err(perr(a.value.pos, msg));
             }
@@ -541,7 +541,7 @@ impl Resolver {
             },
             ParamKind::Text => match &a.kind {
                 AK::Str(s) => Ok(self.node(Expr::Lit(Lit::Text(s.clone())))),
-                _ => Err(perr(a.pos, "Hier steht ein Text in Anführungszeichen")),
+                _ => Err(perr(a.pos, "A quoted text stands here")),
             },
         }
     }
@@ -565,7 +565,7 @@ impl Resolver {
             if let Ok(v) = text.parse::<f64>() {
                 return Ok(self.node(Expr::Lit(Lit::Num(v, Unit::None))));
             }
-            return Err(perr(pos, format!("`{text}` ist keine Zahl")));
+            return Err(perr(pos, format!("`{text}` is not a number")));
         }
         if let Some(n) = crate::parser::note_value(text) {
             return Ok(self.node(Expr::Lit(Lit::Note(n))));

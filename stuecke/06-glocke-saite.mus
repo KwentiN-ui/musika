@@ -1,11 +1,11 @@
 # Stück 6: Glocke (FM) und gezupfte Saite (Rückkopplung)
 # Abgeschrieben aus docs/stuecke.md.
 
-glocke(e) =
-    mod = sinus(e.wert * 3.5) * 800 Hz * abfall(2 s)
-    sinus(e.wert + mod) | mal(abfall(4 s))
+bell(e) =
+    mod = sine(e.value * 3.5) * 800 Hz * decay(2 s)
+    sine(e.value + mod) | times(decay(4 s))
 
-saite(e) =
-    anregung = rauschen * abfall(4 ms)
-    y = anregung + verzögerung(y | tiefpass(5 kHz) | mal(0.995), 1 / e.wert)
+string(e) =
+    excitation = noise * decay(4 ms)
+    y = excitation + delay(y | lowpass(5 kHz) | times(0.995), 1 / e.value)
     y

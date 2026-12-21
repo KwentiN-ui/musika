@@ -13,7 +13,7 @@ fn checked_type_matches_evaluated_kind() {
         let src = std::fs::read_to_string(&path).unwrap();
         let p = parse_with_library(&lib, &src);
         let names: Vec<String> =
-            p.headers.iter().filter(|(k, _)| k.starts_with("stufe1")).flat_map(|(_, v)| v.clone()).collect();
+            p.headers.iter().filter(|(k, _)| k.starts_with("stage1")).flat_map(|(_, v)| v.clone()).collect();
         if names.is_empty() {
             continue;
         }
@@ -27,11 +27,11 @@ fn checked_type_matches_evaluated_kind() {
         for ((name, id), ty) in ids.iter().zip(types) {
             let v = it.def_value(*id).unwrap_or_else(|e| panic!("{}: {name}: {e}", path.display()));
             let ok = match &v {
-                Value::Events(_) => ty.starts_with("Ereignisse"),
-                Value::Sig(_) => ty.starts_with("Signal"),
-                Value::List(_) => ty.starts_with("Liste"),
-                Value::Func(_) => ty == "Funktion",
-                _ => !ty.starts_with("Ereignisse") && !ty.starts_with("Signal") && !ty.starts_with("Liste"),
+                Value::Events(_) => ty.starts_with("events"),
+                Value::Sig(_) => ty.starts_with("signal"),
+                Value::List(_) => ty.starts_with("list"),
+                Value::Func(_) => ty == "function",
+                _ => !ty.starts_with("events") && !ty.starts_with("signal") && !ty.starts_with("list"),
             };
             assert!(ok, "{}: {name}: geprüft `{ty}`, ausgewertet {}", path.display(), v.kind());
             n += 1;

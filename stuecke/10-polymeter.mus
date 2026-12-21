@@ -2,12 +2,12 @@
 # Abgeschrieben aus docs/stuecke.md.
 
 # aus Stück 9 (verkürzt)
-ablauf = folge([{ länge: 8 T, fahrt: rampe(0, 1) }])
-bass   = "1 ~ 1 3" | wählen(skala(a3, moll)) | spielen(säge_bass)
+flow = sequence([{ length: 8 bar, speed: ramp(0, 1) }])
+bass   = "1 ~ 1 3" | pick(scale(a3, minor)) | play(saw_bass)
 
-fünf_gegen_vier = stapeln("1*5", "2*4") | wählen(kit) | spielen
-dreier = "1 2 3" | schrittweite(1/8 T)                      # Durchlauf dauert 3/8 Takt, verschiebt sich gegen den Takt
-hüte   = "3*8" | schwung(60 %) | vermenschlichen(zeit: 8 ms, stärke: 0.15, saat: 2)
+five_against_four = stack("1*5", "2*4") | pick(kit) | play
+threes = "1 2 3" | step(1/8 bar)                      # Durchlauf dauert 3/8 Takt, verschiebt sich gegen den Takt
+hats   = "3*8" | swing(60 %) | humanize(time: 8 ms, strength: 0.15, seed: 2)
 
-tempo  = 120 + 8 * (ablauf.fahrt | sonst(0))                # zieht im Aufbau an
-echo_bass = bass | echo(abstand: 3/16 T, rückgabe: 0.4)     # Echozeit folgt dem Tempo
+tempo  = 120 + 8 * (flow.speed | fallback(0))                # zieht im Aufbau an
+echo_bass = bass | echo(spacing: 3/16 bar, feedback: 0.4)     # Echozeit folgt dem Tempo

@@ -36,15 +36,15 @@ pub fn render_job(job: &Job) -> Result<(Samples, f64), String> {
             .find(|d| &d.name == n && !d.library)
             .map(|d| d.id)
             .ok_or(format!("Keine Definition `{n}`"))?,
-        None => parsed.project.output.ok_or("Das Stück hat keinen `ausgang`")?,
+        None => parsed.project.output.ok_or("The piece has no `output`")?,
     };
     if checked.silent.contains(&target) {
         let why = diags
             .iter()
             .find(|d| d.def == target)
             .map(|d| d.message.clone())
-            .unwrap_or_else(|| "hängt von einer fehlerhaften Zelle ab".into());
-        return Err(format!("Zelle schweigt: {why}"));
+            .unwrap_or_else(|| "depends on a cell with errors".into());
+        return Err(format!("Cell is silent: {why}"));
     }
     let it = Interp::new(parsed.project);
     let bar = it.bar_secs()?;
@@ -82,7 +82,7 @@ impl Worker {
                 }
                 let id = job.id;
                 let result = std::panic::catch_unwind(|| render_job(&job))
-                    .unwrap_or_else(|_| Err("Die Berechnung ist abgestürzt".into()));
+                    .unwrap_or_else(|_| Err("The computation crashed".into()));
                 if done_tx.send(Done { id, result }).is_err() {
                     break;
                 }

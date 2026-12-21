@@ -60,9 +60,9 @@ impl Interp {
             return Ok(v.clone());
         }
         if self.active.borrow().contains(&id) {
-            return Err("Kreis ohne Gedächtnis".into());
+            return Err("Cycle without memory".into());
         }
-        let d = self.project.def(id).ok_or("Definition fehlt")?.clone();
+        let d = self.project.def(id).ok_or("Definition missing")?.clone();
         self.active.borrow_mut().push(id);
         let v = self.eval(&d.body, &Env::default());
         self.active.borrow_mut().pop();
@@ -97,7 +97,7 @@ impl Interp {
                 .rev()
                 .find(|(i, _)| i == id)
                 .map(|(_, v)| v.clone())
-                .ok_or_else(|| "Name nicht gebunden".to_string()),
+                .ok_or_else(|| "Name not bound".to_string()),
             Expr::Lambda { .. } => Ok(Value::Func(Rc::new(FuncV::Closure(n.clone(), env.clone())))),
             Expr::Block { lets, result } => {
                 let mut e = env.clone();
@@ -108,16 +108,18 @@ impl Interp {
                 self.eval(result, &e)
             }
             Expr::Field { of, field } => match self.eval(of, env)? {
-                Value::Bundle(b) => {
-                    b.iter().find(|(k, _)| k == field).map(|(_, v)| v.clone()).ok_or_else(|| "Feld fehlt".to_string())
-                }
+                Value::Bundle(b) => b
+                    .iter()
+                    .find(|(k, _)| k == field)
+                    .map(|(_, v)| v.clone())
+                    .ok_or_else(|| "Field missing".to_string()),
                 v => Err(format!("Feld von {}", v.kind())),
             },
             Expr::EventField(k) => {
                 let e = env.ev.as_ref().ok_or("Kein Ereignis im Blick")?;
-                event_field(e, *k).ok_or_else(|| "Feld fehlt".to_string())
+                event_field(e, *k).ok_or_else(|| "Field missing".to_string())
             }
-            Expr::FieldName(_) => Err("Feldname als Wert".into()),
+            Expr::FieldName(_) => Err("Field name as value".into()),
             Expr::Invalid(m) => Err(m.clone()),
             Expr::Call { func, args } => {
                 let a: Args = args.iter().map(|a| (a.key, Src::Node(a.value.clone(), env.clone()))).collect();
@@ -133,7 +135,7 @@ impl Interp {
     }
 
     fn apply(self: &Rc<Self>, f: &Value, args: Args, env: &Env) -> R {
-        let Value::Func(fv) = f else { return Err(format!("{} lässt sich nicht aufrufen", f.kind())) };
+        let Value::Func(fv) = f else { return Err(format!("{} cannot be called", f.kind())) };
         match &**fv {
             FuncV::Builtin(b) => self.builtin(*b, args, env),
             FuncV::Def(id) => {
@@ -141,7 +143,7 @@ impl Interp {
                 self.apply(&v, args, env)
             }
             FuncV::Closure(node, cenv) => {
-                let Expr::Lambda { params, body } = &node.expr else { return Err("keine Lambda".into()) };
+                let Expr::Lambda { params, body } = &node.expr else { return Err("not a lambda".into()) };
                 let mut e = cenv.clone();
                 e.ev = env.ev.clone().or(e.ev);
                 let mut positional = args.iter().filter(|(k, _)| matches!(k, ParamKey::Builtin(P::In)));
@@ -155,7 +157,7 @@ impl Interp {
                         Some((_, s)) => self.src(s)?,
                         None => match &p.default {
                             Some(d) => self.eval(d, &e)?,
-                            None => return Err(format!("Eingang `{}` fehlt", p.name)),
+                            None => return Err(format!("Input `{}` is missing", p.name)),
                         },
                     };
                     e = e.with(p.id, v);
@@ -168,7 +170,7 @@ impl Interp {
     /// Sekunden je Takt (4/4), aus `tempo` in Schlägen je Minute.
     pub fn bar_secs(self: &Rc<Self>) -> R<f64> {
         let bpm = match self.project.tempo {
-            Some(id) => self.def_value(id)?.as_f64().ok_or("tempo muss eine Zahl sein")?,
+            Some(id) => self.def_value(id)?.as_f64().ok_or("tempo must be a number")?,
             None => 120.0,
         };
         Ok(240.0 / bpm)
@@ -179,7 +181,7 @@ impl Interp {
         match input {
             Value::Track(t) => Ok(Value::Track(Rc::new(Track::Fx(t.clone(), Rc::new(f(Rc::new(Au::Input))))))),
             v => {
-                let a = au_of(v).ok_or_else(|| format!("{} lässt sich nicht als Klang lesen", v.kind()))?;
+                let a = au_of(v).ok_or_else(|| format!("{} cannot be read as sound", v.kind()))?;
                 Ok(Value::Audio(AuV { node: Rc::new(f(a.node)), dim: a.dim }))
             }
         }
@@ -207,9 +209,7 @@ impl Interp {
             let f = match (voice, &e.value) {
                 (Some(v), _) => v.clone(),
                 (None, v @ Value::Func(_)) => v.clone(),
-                (None, v) => {
-                    return Err(format!("spielen ohne Stimme braucht Funktionen als Werte, gefunden {}", v.kind()))
-                }
+                (None, v) => return Err(format!("play without a voice needs functions as values, found {}", v.kind())),
             };
             let mut fields = vec![
                 (FieldKey::Builtin(F::Wert), e.value.clone()),
@@ -257,7 +257,7 @@ impl Interp {
 
     /// Den Ausgang des Stücks über `secs` Sekunden rendern.
     pub fn render_output(self: &Rc<Self>, secs: f64) -> Result<Buf, String> {
-        let id = self.project.output.ok_or("Das Stück hat keinen `ausgang`")?;
+        let id = self.project.output.ok_or("The piece has no `output`")?;
         self.render_def(id, secs)
     }
 
@@ -273,7 +273,7 @@ impl Interp {
         let one = |v: &Value| -> R<Buf> {
             match v {
                 Value::Track(t) => t.render(secs, limit, bar),
-                v => Err(format!("`ausgang` enthält {}, erwartet war eine Spur", v.kind())),
+                v => Err(format!("`output` holds {}, a track was expected", v.kind())),
             }
         };
         match self.def_value(id)? {
@@ -312,7 +312,7 @@ impl Interp {
     }
 
     fn need(self: &Rc<Self>, args: &Args, p: P) -> R {
-        self.arg(args, p)?.ok_or_else(|| format!("Eingang `{}` fehlt", p.label()))
+        self.arg(args, p)?.ok_or_else(|| format!("Input `{}` is missing", p.label()))
     }
 
     fn raw(args: &Args, p: P) -> Option<&Src> {
@@ -388,7 +388,7 @@ impl Interp {
                         FuncV::Builtin(B::Rechteck) => Form::Rect(0.5),
                         _ => return Err("oszillator: unbekannte Form".into()),
                     },
-                    v => return Err(format!("oszillator: Form erwartet, gefunden {}", v.kind())),
+                    v => return Err(format!("oscillator: shape expected, found {}", v.kind())),
                 };
                 Ok(mk(Au::Osc(form, f), Dim::NONE))
             }
@@ -404,7 +404,7 @@ impl Interp {
             B::Adsr => {
                 let g = |p: P| -> R<Rc<Au>> { rc(&self.need(&args, p)?) };
                 Ok(mk(
-                    Au::Adsr { gate: g(P::Tor)?, a: g(P::An)?, d: g(P::Ab)?, s: g(P::Halten)?, r: g(P::Aus)? },
+                    Au::Adsr { gate: g(P::Tor)?, a: g(P::An)?, d: g(P::Ab)?, s: g(P::Halten)?, r: g(P::Release)? },
                     Dim::NONE,
                 ))
             }
@@ -432,7 +432,7 @@ impl Interp {
             }
             B::Hall => {
                 let size = match self.arg(&args, P::Größe)? {
-                    Some(v) => plain_num(&v, "größe")?,
+                    Some(v) => plain_num(&v, "size")?,
                     None => 0.7,
                 };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Hall(x, size))
@@ -473,14 +473,14 @@ impl Interp {
                         Ok(acc)
                     }
                 }
-                v => Err(format!("summe braucht eine Liste, gefunden {}", v.kind())),
+                v => Err(format!("sum needs a list, found {}", v.kind())),
             },
             B::Auslösen => {
                 let Value::Events(p) = self.need(&args, P::In)? else {
-                    return Err("auslösen braucht Ereignisse".into());
+                    return Err("trigger needs events".into());
                 };
                 let Value::Audio(k) = self.need(&args, P::Kurve)? else {
-                    return Err("auslösen braucht eine Kurve aus Klang".into());
+                    return Err("trigger needs a curve made of sound".into());
                 };
                 let bar = self.bar_secs()?;
                 let mut proc = Proc::new(&k.node, 0.0, 1.0 / bar);
@@ -508,18 +508,18 @@ impl Interp {
             B::Regler => self.need(&args, P::Vorgabe),
             B::Skala => {
                 let g = self.need(&args, P::Grundton)?;
-                let Value::Scale(k) = self.need(&args, P::Art)? else { return Err("Skalenart erwartet".into()) };
-                let Value::Num(f, Dim::FREQ) = g else { return Err("Grundton muss eine Frequenz sein".into()) };
+                let Value::Scale(k) = self.need(&args, P::Art)? else { return Err("Scale kind expected".into()) };
+                let Value::Num(f, Dim::FREQ) = g else { return Err("Grundton muss a frequency sein".into()) };
                 let items = k.intervals().iter().map(|s| Value::Num(f * 2f64.powf(s / 12.0), Dim::FREQ)).collect();
                 Ok(Value::List(Rc::new(ListV { items, step_semitones: Some(12.0) })))
             }
             B::Zufall => {
-                let seed = self.need(&args, P::Saat)?.as_f64().ok_or("Saat muss eine Zahl sein")? as u64;
+                let seed = self.need(&args, P::Saat)?.as_f64().ok_or("seed must be a number")? as u64;
                 Ok(Value::Sig(SigV::new(move |t| Some(plain(hash01(seed, t, 0))))))
             }
             B::Rampe => {
                 let (v, w) = (self.need(&args, P::Von)?, self.need(&args, P::Bis)?);
-                let (v, w) = (v.as_f64().ok_or("rampe braucht Zahlen")?, w.as_f64().ok_or("rampe braucht Zahlen")?);
+                let (v, w) = (v.as_f64().ok_or("ramp needs numbers")?, w.as_f64().ok_or("ramp needs numbers")?);
                 Ok(Value::Sig(SigV::new(move |t| {
                     let frac = (t - Ratio::from_integer(floor_t(t))).to_f();
                     Some(plain(v + (w - v) * frac))
@@ -551,16 +551,16 @@ impl Interp {
                         Value::Bool(true) => sample(&d, t),
                         _ => sample(&s, t),
                     }))),
-                    v => Err(format!("wenn braucht einen Wahrheitswert, gefunden: {}", v.kind())),
+                    v => Err(format!("if needs a truth value, found: {}", v.kind())),
                 }
             }
             B::Wählen => {
                 let n = self.need(&args, P::Nummer)?;
-                let Value::List(l) = self.need(&args, P::Aus)? else { return Err("wählen braucht eine Liste".into()) };
+                let Value::List(l) = self.need(&args, P::Aus)? else { return Err("pick needs a list".into()) };
                 lift1(&n, Rc::new(move |v| choose(&l, v)))
             }
             B::Folge => {
-                let Value::List(l) = self.need(&args, P::Liste)? else { return Err("folge braucht eine Liste".into()) };
+                let Value::List(l) = self.need(&args, P::Liste)? else { return Err("sequence needs a list".into()) };
                 let parts: Vec<Pat> = l.items.iter().map(to_pat).collect::<R<_>>()?;
                 let n = parts.len() as i64;
                 Ok(Value::Events(Pat::new(move |span, out| {
@@ -580,9 +580,9 @@ impl Interp {
             }
             B::Schnell | B::Langsam => {
                 let x = self.need(&args, P::In)?;
-                let f = self.need(&args, P::Faktor)?.as_f64().ok_or("Faktor muss eine Zahl sein")?;
+                let f = self.need(&args, P::Faktor)?.as_f64().ok_or("factor must be a number")?;
                 if f <= 0.0 {
-                    return Err("Faktor muss größer als null sein".into());
+                    return Err("factor must be greater than zero".into());
                 }
                 let f = if b == B::Schnell { to_ratio(f) } else { to_ratio(f).recip() };
                 match x {
@@ -596,7 +596,7 @@ impl Interp {
                 let u = self.need(&args, P::Um)?;
                 let u = match u {
                     Value::Takt(t) => t,
-                    v => to_ratio(v.as_f64().ok_or("versetzen braucht eine Zahl oder Musikzeit")?),
+                    v => to_ratio(v.as_f64().ok_or("shift needs a number or musical time")?),
                 };
                 match x {
                     Value::Events(p) => Ok(Value::Events(p.shift(u))),
@@ -619,7 +619,7 @@ impl Interp {
             }
             B::Wo => {
                 let Value::Events(p) = self.need(&args, P::In)? else { return Err("wo braucht Ereignisse".into()) };
-                let cond = Self::raw(&args, P::Bedingung).ok_or("Bedingung fehlt")?.clone();
+                let cond = Self::raw(&args, P::Bedingung).ok_or("Condition missing")?.clone();
                 let me = self.clone();
                 Ok(Value::Events(p.map_events(move |e| match me.at_event(&cond, &e) {
                     Ok(Value::Bool(true)) => Some(e),
@@ -628,7 +628,7 @@ impl Interp {
             }
             B::Jede => {
                 let Value::Events(p) = self.need(&args, P::In)? else { return Err("jede braucht Ereignisse".into()) };
-                let n = self.need(&args, P::N)?.as_f64().ok_or("n muss eine Zahl sein")? as i64;
+                let n = self.need(&args, P::N)?.as_f64().ok_or("n must be a number")? as i64;
                 if n < 1 {
                     return Err("n muss mindestens 1 sein".into());
                 }
@@ -652,7 +652,7 @@ impl Interp {
                 let Value::Events(p) = self.need(&args, P::In)? else {
                     return Err("manchmal_weg braucht Ereignisse".into());
                 };
-                let pr = self.need(&args, P::P)?.as_f64().ok_or("p muss eine Zahl sein")?;
+                let pr = self.need(&args, P::P)?.as_f64().ok_or("p must be a number")?;
                 let seed = self.arg(&args, P::Saat)?.and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
                 Ok(Value::Events(p.map_events(move |e| (hash01(seed, e.start, 7) >= pr).then_some(e))))
             }
@@ -725,7 +725,7 @@ impl Interp {
                     Some(e)
                 })))
             }
-            _ => Err(format!("`{}` ist in dieser Fassung noch nicht eingebaut", b.name())),
+            _ => Err(format!("`{}` is not built in yet in this version", b.name())),
         }
     }
 }
@@ -844,21 +844,21 @@ fn bin(op: Op, a: &Value, b: &Value) -> R {
 /// Element aus einer Liste; gebrochene Nummern mischen die Nachbarn.
 fn choose(l: &ListV, n: &Value) -> R {
     match n {
-        Value::Int(i) => l.get(*i).ok_or_else(|| "leere Liste".to_string()),
+        Value::Int(i) => l.get(*i).ok_or_else(|| "empty list".to_string()),
         Value::Num(x, Dim::NONE) => {
             let (lo, f) = (x.floor(), x.fract());
-            let a = l.get(lo as i64).ok_or("leere Liste")?;
+            let a = l.get(lo as i64).ok_or("empty list")?;
             if f == 0.0 {
                 return Ok(a);
             }
-            let b = l.get(lo as i64 + 1).ok_or("leere Liste")?;
+            let b = l.get(lo as i64 + 1).ok_or("empty list")?;
             match (&a, &b) {
                 (Value::Num(p, d), Value::Num(q, _)) if *d == Dim::FREQ => Ok(Value::Num(p * (q / p).powf(f), *d)),
                 (Value::Num(p, d), Value::Num(q, _)) => Ok(Value::Num(p + (q - p) * f, *d)),
                 _ => Ok(a),
             }
         }
-        v => Err(format!("wählen: Nummer erwartet, gefunden {}", v.kind())),
+        v => Err(format!("pick: index expected, found {}", v.kind())),
     }
 }
 
@@ -877,12 +877,12 @@ fn au_of(v: &Value) -> Option<AuV> {
 }
 
 fn rc(v: &Value) -> R<Rc<Au>> {
-    au_of(v).map(|a| a.node).ok_or_else(|| format!("{} lässt sich nicht als Klang lesen", v.kind()))
+    au_of(v).map(|a| a.node).ok_or_else(|| format!("{} cannot be read as sound", v.kind()))
 }
 
 /// Verknüpfung, an der Klang beteiligt ist.
 fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
-    // Spuren: Verstärken mit Zahl oder Signal, Mischen durch Summe
+    // Spuren: Verstrengthn mit Zahl oder Signal, Mischen durch Summe
     match (a, b) {
         (Value::Track(x), Value::Track(y)) if op == Op::Add => {
             return Ok(Value::Track(Rc::new(Track::Sum(vec![x.clone(), y.clone()]))))
@@ -901,7 +901,7 @@ fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
             return Ok(Value::Track(Rc::new(Track::Gain(x.clone(), g.clone()))));
         }
         (Value::Track(_), _) | (_, Value::Track(_)) => {
-            return Err("Spuren lassen sich nur mit `*` verstärken und mit `+` mischen".into())
+            return Err("Tracks can only be amplified with `*` and mixed with `+`".into())
         }
         (Value::List(l), y) => {
             let items: R<Vec<Value>> = l.items.iter().map(|x| bin(op, x, y)).collect();
@@ -914,8 +914,8 @@ fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
         _ => {}
     }
     let (x, y) = (
-        au_of(a).ok_or("Klang mit etwas, das kein Klang ist")?,
-        au_of(b).ok_or("Klang mit etwas, das kein Klang ist")?,
+        au_of(a).ok_or("Sound combined with something that is not sound")?,
+        au_of(b).ok_or("Sound combined with something that is not sound")?,
     );
     let dim = match op {
         Op::Add | Op::Sub => Dim::add(x.dim, y.dim, op == Op::Add),
@@ -923,17 +923,17 @@ fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
         Op::Div => Dim::over(x.dim, y.dim),
         _ => Some(Dim::NONE),
     }
-    .ok_or_else(|| format!("{} und {} passen nicht zusammen", x.dim.name(), y.dim.name()))?;
+    .ok_or_else(|| format!("{} and {} do not fit together", x.dim.name(), y.dim.name()))?;
     Ok(mk(Au::Bin(op, x.node, x.dim, y.node, y.dim), dim))
 }
 
-/// Verstärkung als Faktor: Zahl ohne Einheit gilt linear, Pegel in dB wird umgerechnet.
+/// Verstärkung als Faktor: number without unit gilt linear, Pegel in dB wird umgerechnet.
 pub fn to_gain(v: &Value) -> R<f64> {
     match v {
         Value::Int(i) => Ok(*i as f64),
         Value::Num(x, Dim::NONE) => Ok(*x),
         Value::Num(x, Dim::Level) => Ok(10f64.powf(x / 20.0)),
-        v => Err(format!("Verstärkung erwartet eine Zahl oder einen Pegel, gefunden {}", v.kind())),
+        v => Err(format!("Gain expects a number or a level, found {}", v.kind())),
     }
 }
 
@@ -942,7 +942,7 @@ fn to_secs(v: &Value, bar: f64) -> R<f64> {
     match v {
         Value::Num(x, Dim::TIME) => Ok(*x),
         Value::Takt(t) => Ok((*t.numer() as f64 / *t.denom() as f64) * bar),
-        v => Err(format!("Eine Zeit mit Einheit (`200 ms`) oder Musikzeit (`1/8 T`) erwartet, gefunden {}", v.kind())),
+        v => Err(format!("A time with unit (`200 ms`) or musical time (`1/8 bar`) expected, found {}", v.kind())),
     }
 }
 
@@ -950,6 +950,6 @@ fn plain_num(v: &Value, what: &str) -> R<f64> {
     match v {
         Value::Int(i) => Ok(*i as f64),
         Value::Num(x, Dim::NONE) => Ok(*x),
-        v => Err(format!("`{what}` erwartet eine Zahl ohne Einheit, gefunden {}", v.kind())),
+        v => Err(format!("`{what}` expects a number without unit, found {}", v.kind())),
     }
 }

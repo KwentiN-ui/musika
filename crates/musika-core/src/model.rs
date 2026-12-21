@@ -30,7 +30,7 @@ impl Unit {
             Unit::Hz => "Hz",
             Unit::KHz => "kHz",
             Unit::Ht => "ht",
-            Unit::Okt => "okt",
+            Unit::Okt => "oct",
             Unit::Cent => "cent",
             Unit::Db => "dB",
         }
@@ -43,7 +43,7 @@ impl Unit {
             "Hz" => Unit::Hz,
             "kHz" => Unit::KHz,
             "ht" => Unit::Ht,
-            "okt" => Unit::Okt,
+            "oct" => Unit::Okt,
             "cent" => Unit::Cent,
             "dB" => Unit::Db,
             _ => return None,

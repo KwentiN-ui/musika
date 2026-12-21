@@ -96,7 +96,7 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<ParseError>) {
                     let b: String = cs[ds..j].iter().collect();
                     match (a.parse::<i64>(), b.parse::<i64>()) {
                         (Ok(a), Ok(b)) if b != 0 => push(Tok::Frac(a, b), j - start, &mut toks),
-                        _ => errs.push(ParseError::at(line_no, col, j - start, "Bruch nicht lesbar")),
+                        _ => errs.push(ParseError::at(line_no, col, j - start, "Fraction not readable")),
                     }
                     i = j;
                     continue;
@@ -106,7 +106,7 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<ParseError>) {
                 } else {
                     match text.parse::<i64>() {
                         Ok(n) => push(Tok::Int(n), i - start, &mut toks),
-                        Err(_) => errs.push(ParseError::at(line_no, col, i - start, "Zahl zu groß")),
+                        Err(_) => errs.push(ParseError::at(line_no, col, i - start, "Number too large")),
                     }
                 }
                 continue;
@@ -117,7 +117,7 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<ParseError>) {
                     j += 1;
                 }
                 if j >= cs.len() {
-                    errs.push(ParseError::at(line_no, col, cs.len() - i, "Text nicht geschlossen"));
+                    errs.push(ParseError::at(line_no, col, cs.len() - i, "Text not closed"));
                     i = cs.len();
                     continue;
                 }
@@ -147,7 +147,7 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<ParseError>) {
                 i += sym.len();
                 continue;
             }
-            errs.push(ParseError::at(line_no, col, 1, format!("Unbekanntes Zeichen `{c}`")));
+            errs.push(ParseError::at(line_no, col, 1, format!("Unknown character `{c}`")));
             i += 1;
         }
         if depth == 0 {

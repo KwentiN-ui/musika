@@ -40,7 +40,7 @@ impl App {
         let (core, out, status) = if audio {
             match Output::start() {
                 Ok(o) => (Some(o.core.clone()), Some(o), String::new()),
-                Err(e) => (None, None, format!("Kein Ton: {e}")),
+                Err(e) => (None, None, format!("No sound: {e}")),
             }
         } else {
             (Some(Core::new()), None, String::new())
@@ -149,8 +149,8 @@ impl App {
                     c.set_looping(self.looping);
                 }
                 self.status = match &self.solo {
-                    Some(n) => format!("Bereit: hört `{n}`"),
-                    None => "Bereit: Ausgang".into(),
+                    Some(n) => format!("Ready: listening to `{n}`"),
+                    None => "Ready: output".into(),
                 };
                 if self.autoplay {
                     self.autoplay = false;
@@ -169,7 +169,7 @@ impl App {
                 self.status = format!("{} geladen", p.display());
                 self.path = Some(p.to_path_buf());
             }
-            Err(e) => self.status = format!("Laden: {e}"),
+            Err(e) => self.status = format!("Loading: {e}"),
         }
     }
 
@@ -179,7 +179,7 @@ impl App {
                 self.path = Some(p.to_path_buf());
                 format!("{} gespeichert", p.display())
             }
-            Err(e) => format!("Speichern: {e}"),
+            Err(e) => format!("Saving: {e}"),
         };
     }
 
@@ -224,7 +224,7 @@ impl App {
                     self.cell(ui, k);
                     ui.add_space(6.0);
                 }
-                if ui.button("+ Zelle").clicked() {
+                if ui.button("+ Cell").clicked() {
                     self.cells.push("neu = 1".into());
                     self.committed.push("neu = 1".into());
                     self.reanalyze();
@@ -240,58 +240,58 @@ impl App {
     fn transport(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let playing = self.core.as_ref().is_some_and(|c| c.is_playing());
-            if ui.button(if playing { "Stopp" } else { "Spielen" }).clicked() {
+            if ui.button(if playing { "Stop" } else { "Play" }).clicked() {
                 if playing {
                     self.stop();
                 } else {
                     self.play();
                 }
             }
-            if ui.checkbox(&mut self.looping, "Schleife").changed() {
+            if ui.checkbox(&mut self.looping, "Loop").changed() {
                 if let Some(c) = &self.core {
                     c.set_looping(self.looping);
                 }
             }
             let mut bars = self.bars;
-            if ui.add(egui::DragValue::new(&mut bars).range(1..=64).suffix(" Takte")).changed() {
+            if ui.add(egui::DragValue::new(&mut bars).range(1..=64).suffix(" bars")).changed() {
                 self.bars = bars;
                 self.request_render();
             }
             let hearing = match &self.solo {
-                Some(n) => format!("hört: {n}"),
-                None => "hört: Ausgang".into(),
+                Some(n) => format!("listening: {n}"),
+                None => "listening: output".into(),
             };
             ui.label(hearing);
-            if self.solo.is_some() && ui.button("Ausgang").clicked() {
+            if self.solo.is_some() && ui.button("Output").clicked() {
                 self.hear(None);
             }
             if let Some(c) = &self.core {
                 let bar = c.position_secs() / self.bar_secs;
-                ui.label(format!("Takt {:.2}", bar + 1.0));
+                ui.label(format!("Bar {:.2}", bar + 1.0));
             }
             ui.separator();
             ui.label(&self.status);
         });
         ui.horizontal(|ui| {
-            if ui.button("Öffnen...").clicked() {
+            if ui.button("Open...").clicked() {
                 self.ask(false);
             }
-            if ui.button("Speichern").clicked() {
+            if ui.button("Save").clicked() {
                 match self.path.clone() {
                     Some(p) => self.save_file(&p),
                     None => self.ask(true),
                 }
             }
-            if ui.button("Speichern unter...").clicked() {
+            if ui.button("Save as...").clicked() {
                 self.ask(true);
             }
             ui.label(
                 self.path
                     .as_ref()
                     .and_then(|p| p.file_name())
-                    .map_or_else(|| "(ohne Datei)".to_string(), |n| n.to_string_lossy().into_owned()),
+                    .map_or_else(|| "(no file)".to_string(), |n| n.to_string_lossy().into_owned()),
             );
-            ui.weak("Strg+Enter übernimmt eine Zelle, Alt+Pfeil hoch/runter dreht die Zahl am Cursor");
+            ui.weak("Ctrl+Enter applies a cell, Alt+Up/Down turns the number at the cursor");
         });
     }
 
@@ -304,11 +304,11 @@ impl App {
                 ui.label(RichText::new(&name).strong());
                 match info.as_ref().and_then(|i| i.ty.clone()) {
                     Some(t) => ui.label(RichText::new(t).weak()),
-                    None => ui.label(RichText::new("schweigt").color(Color32::from_rgb(200, 90, 90))),
+                    None => ui.label(RichText::new("silent").color(Color32::from_rgb(200, 90, 90))),
                 };
                 if info.as_ref().is_some_and(|i| i.sound) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Hören").clicked() {
+                        if ui.button("Listen").clicked() {
                             self.hear(Some(name.clone()));
                         }
                     });

@@ -1,19 +1,19 @@
 # Stück 1: House-Groove mit Sidechain
 # Abgeschrieben aus docs/stuecke.md.
-#! stufe1: kick_m hut_m klatsch_m bass_m
+#! stage1: kick_m hat_m clap_m bass_m
 
 tempo  = 124
-tonart = skala(a3, moll)
+key = scale(a3, minor)
 
 kick_m = "1 1 1 1"
-hut_m  = "~ 3 ~ 3"
-klatsch_m = "~ 2 ~ 2"
+hat_m  = "~ 3 ~ 3"
+clap_m = "~ 2 ~ 2"
 
-kick    = kick_m | wählen(kit) | spielen
-beiwerk = stapeln(hut_m, klatsch_m) | wählen(kit) | spielen
+kick    = kick_m | pick(kit) | play
+extras = stack(hat_m, clap_m) | pick(kit) | play
 
 bass_m = "1 ~ 1 3 ~ 1 5 ~" - 14
-bass   = bass_m | wählen(tonart) | spielen(säge_bass)
+bass   = bass_m | pick(key) | play(saw_bass)
 
-ducken = 1 - 0.8 * (kick_m | auslösen(abfall(180 ms)))
-ausgang = [kick, beiwerk, bass * ducken] | summe | begrenzen
+duck = 1 - 0.8 * (kick_m | trigger(decay(180 ms)))
+output = [kick, extras, bass * duck] | sum | limit

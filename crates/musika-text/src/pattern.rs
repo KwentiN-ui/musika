@@ -21,7 +21,7 @@ pub fn parse_pattern(src: &str) -> Result<Tiles<Leaf>, PatError> {
     let t = p.bars()?;
     p.ws();
     if p.i < p.cs.len() {
-        return Err(p.err(format!("Unerwartetes Zeichen `{}`", p.cs[p.i])));
+        return Err(p.err(format!("Unexpected character `{}`", p.cs[p.i])));
     }
     Ok(t)
 }
@@ -116,11 +116,11 @@ impl P {
                     self.i += 1;
                     let k = self.int()?;
                     if !self.eat(',') {
-                        return Err(self.err("`,` erwartet"));
+                        return Err(self.err("`,` expected"));
                     }
                     let n = self.int()?;
                     if !self.eat(')') {
-                        return Err(self.err("`)` erwartet"));
+                        return Err(self.err("`)` expected"));
                     }
                     if n <= 0 || k < 0 || k > n {
                         return Err(self.err("Euklidisch: 0 <= k <= n und n > 0 verlangt"));
@@ -134,7 +134,7 @@ impl P {
     }
 
     fn atom(&mut self) -> Result<Tiles<Leaf>, PatError> {
-        let Some(c) = self.peek() else { return Err(self.err("Element erwartet")) };
+        let Some(c) = self.peek() else { return Err(self.err("Element expected")) };
         match c {
             '~' => {
                 self.i += 1;
@@ -144,7 +144,7 @@ impl P {
                 self.i += 1;
                 let t = self.stack()?;
                 if !self.eat(']') {
-                    return Err(self.err("`]` erwartet"));
+                    return Err(self.err("`]` expected"));
                 }
                 // `[a b]` ist eine eigene Folge, `[a, b]` ein Stapel
                 Ok(t)
@@ -158,7 +158,7 @@ impl P {
                     }
                     let st = self.step()?;
                     if st.weight != Ratio::from_integer(1) {
-                        return Err(self.err("Gewicht `@` gilt nicht in `< >`"));
+                        return Err(self.err("Weight `@` does not apply inside `< >`"));
                     }
                     items.push(st.tile);
                 }
@@ -182,7 +182,7 @@ impl P {
                 let text: String = self.cs[start..self.i].iter().collect();
                 Ok(Tiles::Atom(Leaf { text, offset: start }))
             }
-            c => Err(self.err(format!("Unerwartetes Zeichen `{c}`"))),
+            c => Err(self.err(format!("Unexpected character `{c}`"))),
         }
     }
 
@@ -193,7 +193,7 @@ impl P {
             self.i += 1;
         }
         let t: String = self.cs[s..self.i].iter().collect();
-        t.parse().map_err(|_| self.err("Ganzzahl erwartet"))
+        t.parse().map_err(|_| self.err("Integer expected"))
     }
 
     /// Zahl ohne Vorzeichen, Dezimalbruch wird exakt.
@@ -205,7 +205,7 @@ impl P {
         let mut den = 1i64;
         let mut num: i64 = {
             let t: String = self.cs[s..self.i].iter().collect();
-            t.parse().map_err(|_| self.err("Zahl erwartet"))?
+            t.parse().map_err(|_| self.err("Number expected"))?
         };
         if self.cs.get(self.i) == Some(&'.') && self.cs.get(self.i + 1).is_some_and(|c| c.is_ascii_digit()) {
             self.i += 1;
@@ -213,8 +213,8 @@ impl P {
                 num = num
                     .checked_mul(10)
                     .and_then(|n| n.checked_add(d as i64))
-                    .ok_or_else(|| self.err("Zahl zu groß"))?;
-                den = den.checked_mul(10).ok_or_else(|| self.err("Zahl zu genau"))?;
+                    .ok_or_else(|| self.err("Number too large"))?;
+                den = den.checked_mul(10).ok_or_else(|| self.err("Number too precise"))?;
                 self.i += 1;
             }
         }

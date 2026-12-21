@@ -78,8 +78,8 @@ fn probe_of(v: &Value, bars: i64) -> Probe {
                     .collect(),
             )
         }
-        Value::Track(_) => Probe::Text("Klang: mit der Taste Hören abspielen".into()),
-        Value::Func(_) => Probe::Text("Funktion".into()),
+        Value::Track(_) => Probe::Text("Sound: play it with the Listen button".into()),
+        Value::Func(_) => Probe::Text("function".into()),
         v => Probe::Text(v.to_string()),
     }
 }
@@ -136,7 +136,7 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64) -> Analysis {
                         infos[k].sound = matches!(v, Value::Track(_));
                         infos[k].probe = probe_of(&v, probe_bars);
                     }
-                    Err(m) => infos[k].messages.push(format!("Laufzeit: {m}")),
+                    Err(m) => infos[k].messages.push(format!("Runtime: {m}")),
                 }
             }
             _ => infos[k].ty = None,

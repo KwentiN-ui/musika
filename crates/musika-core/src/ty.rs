@@ -9,7 +9,7 @@ use std::sync::Arc;
 /// Intervall und Pegel sind logarithmische Größen mit eigener Rechnung.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Dim {
-    /// `s^s * T^t`; `Phys { s: 0, t: 0 }` ist die Zahl ohne Einheit.
+    /// `s^s * T^t`; `Phys { s: 0, t: 0 }` ist die number without unit.
     Phys {
         s: i8,
         t: i8,
@@ -62,13 +62,13 @@ impl Dim {
     /// Name für Meldungen, mit Artikel-freier Form.
     pub fn name(self) -> String {
         match self {
-            Dim::NONE => "Zahl ohne Einheit".into(),
-            Dim::TIME => "Zeit".into(),
-            Dim::BARS => "Musikzeit".into(),
-            Dim::FREQ => "Frequenz".into(),
-            Dim::Interval => "Intervall".into(),
-            Dim::Level => "Pegel".into(),
-            Dim::Phys { s, t } => format!("Größe mit s^{s} und T^{t}"),
+            Dim::NONE => "number without unit".into(),
+            Dim::TIME => "time".into(),
+            Dim::BARS => "musical time".into(),
+            Dim::FREQ => "frequency".into(),
+            Dim::Interval => "interval".into(),
+            Dim::Level => "level".into(),
+            Dim::Phys { s, t } => format!("quantity with s^{s} and bar^{t}"),
         }
     }
 }
@@ -93,7 +93,7 @@ impl PartialEq for FuncRef {
     }
 }
 
-/// Ereignisse: Wert, dazu weitere benannte Felder (`stärke` ist immer da).
+/// Ereignisse: Wert, dazu weitere benannte Felder (`strength` ist immer da).
 #[derive(Clone, Debug, PartialEq)]
 pub struct EvTy {
     pub value: Ty,
@@ -131,25 +131,25 @@ impl Ty {
     /// Kurzname für Meldungen.
     pub fn name(&self) -> String {
         match self {
-            Ty::Int => "ganze Zahl".into(),
-            Ty::Bool => "Wahrheitswert".into(),
-            Ty::Text => "Text".into(),
-            Ty::ScaleKind => "Skalenart".into(),
+            Ty::Int => "integer".into(),
+            Ty::Bool => "truth value".into(),
+            Ty::Text => "text".into(),
+            Ty::ScaleKind => "scale kind".into(),
             Ty::Num(d) => d.name(),
-            Ty::List(t) => format!("Liste von {}", t.name_plural()),
-            Ty::Bundle(_) => "Bündel".into(),
-            Ty::Func(_) => "Funktion".into(),
-            Ty::Sig(t) => format!("Signal ({})", t.name()),
-            Ty::Events(e) => format!("Ereignisse ({})", e.value.name()),
+            Ty::List(t) => format!("list of {}", t.name_plural()),
+            Ty::Bundle(_) => "bundle".into(),
+            Ty::Func(_) => "function".into(),
+            Ty::Sig(t) => format!("signal ({})", t.name()),
+            Ty::Events(e) => format!("events ({})", e.value.name()),
         }
     }
 
     fn name_plural(&self) -> String {
         match self {
-            Ty::Int => "ganzen Zahlen".into(),
-            Ty::Num(Dim::FREQ) => "Frequenzen".into(),
-            Ty::Num(Dim::TIME) => "Zeiten".into(),
-            Ty::Func(_) => "Funktionen".into(),
+            Ty::Int => "integers".into(),
+            Ty::Num(Dim::FREQ) => "frequencies".into(),
+            Ty::Num(Dim::TIME) => "times".into(),
+            Ty::Func(_) => "functions".into(),
             t => t.name(),
         }
     }

@@ -44,7 +44,7 @@ fn num_dim(v: &Value) -> Option<(f64, Dim)> {
     }
 }
 
-/// Zahl ohne Einheit, ganzzahlig wenn möglich.
+/// number without unit, ganzzahlig wenn möglich.
 pub fn plain(x: f64) -> Value {
     Value::Num(x, Dim::NONE)
 }
@@ -56,7 +56,7 @@ pub fn arith(op: Op, a: &Value, b: &Value) -> R {
             let n = l.items.len().max(m.items.len()) as i64;
             let mut out = vec![];
             for i in 1..=n {
-                out.push(arith(op, &l.get(i).ok_or("leere Liste")?, &m.get(i).ok_or("leere Liste")?)?);
+                out.push(arith(op, &l.get(i).ok_or("empty list")?, &m.get(i).ok_or("empty list")?)?);
             }
             return Ok(Value::List(Rc::new(ListV { items: out, step_semitones: l.step_semitones })));
         }
@@ -75,12 +75,12 @@ pub fn arith(op: Op, a: &Value, b: &Value) -> R {
         (Value::Bool(x), Value::Bool(y)) => match op {
             Eq => Ok(Value::Bool(x == y)),
             Ne => Ok(Value::Bool(x != y)),
-            _ => Err("Wahrheitswerte lassen sich nicht rechnen".into()),
+            _ => Err("Truth values cannot be used in arithmetic".into()),
         },
         (Value::Text(x), Value::Text(y)) => match op {
             Eq => Ok(Value::Bool(x == y)),
             Ne => Ok(Value::Bool(x != y)),
-            _ => Err("Texte lassen sich nicht rechnen".into()),
+            _ => Err("Texts cannot be used in arithmetic".into()),
         },
         (Value::Takt(x), Value::Takt(y)) => Ok(match op {
             Add => Value::Takt(x + y),
@@ -92,7 +92,7 @@ pub fn arith(op: Op, a: &Value, b: &Value) -> R {
             Gt => Value::Bool(x > y),
             Le => Value::Bool(x <= y),
             Ge => Value::Bool(x >= y),
-            Mul => return Err("Musikzeit mal Musikzeit ist nicht definiert".into()),
+            Mul => return Err("Musical time times musical time is not defined".into()),
         }),
         (Value::Takt(x), y) if num_dim(y).is_some_and(|(_, d)| d == Dim::NONE) && matches!(op, Mul | Div) => {
             let k = to_ratio(num_dim(y).unwrap().0);
@@ -103,8 +103,8 @@ pub fn arith(op: Op, a: &Value, b: &Value) -> R {
         }
         _ => {
             let ((x, dx), (y, dy)) = (
-                num_dim(a).ok_or_else(|| format!("{} lässt sich nicht rechnen", a.kind()))?,
-                num_dim(b).ok_or_else(|| format!("{} lässt sich nicht rechnen", b.kind()))?,
+                num_dim(a).ok_or_else(|| format!("{} cannot be used in arithmetic", a.kind()))?,
+                num_dim(b).ok_or_else(|| format!("{} cannot be used in arithmetic", b.kind()))?,
             );
             let both_int = matches!((a, b), (Value::Int(_), Value::Int(_)));
             match op {
@@ -124,7 +124,7 @@ pub fn arith(op: Op, a: &Value, b: &Value) -> R {
                 Add | Sub => {
                     let add = op == Add;
                     let d = Dim::add(dx, dy, add)
-                        .ok_or_else(|| format!("{} und {} lassen sich nicht addieren", dx.name(), dy.name()))?;
+                        .ok_or_else(|| format!("{} and {} cannot be added", dx.name(), dy.name()))?;
                     let s = if add { 1.0 } else { -1.0 };
                     let v = match (dx, dy) {
                         (Dim::FREQ, Dim::Interval) => x * 2f64.powf(s * y / 12.0),
@@ -139,7 +139,7 @@ pub fn arith(op: Op, a: &Value, b: &Value) -> R {
                 }
                 Mul => {
                     let d = Dim::times(dx, dy)
-                        .ok_or_else(|| format!("{} mal {} ist nicht definiert", dx.name(), dy.name()))?;
+                        .ok_or_else(|| format!("{} times {} is not defined", dx.name(), dy.name()))?;
                     let v = match (dx, dy) {
                         (Dim::Level, Dim::NONE) => 10f64.powf(x / 20.0) * y,
                         (Dim::NONE, Dim::Level) => 10f64.powf(y / 20.0) * x,
@@ -152,8 +152,8 @@ pub fn arith(op: Op, a: &Value, b: &Value) -> R {
                     }
                 }
                 Div => {
-                    let d = Dim::over(dx, dy)
-                        .ok_or_else(|| format!("{} durch {} ist nicht definiert", dx.name(), dy.name()))?;
+                    let d =
+                        Dim::over(dx, dy).ok_or_else(|| format!("{} over {} is not defined", dx.name(), dy.name()))?;
                     if y == 0.0 {
                         return Err("Teilung durch null".into());
                     }
@@ -195,6 +195,6 @@ pub fn neg(a: &Value) -> R {
             let items: R<Vec<Value>> = l.items.iter().map(neg).collect();
             Ok(Value::list(items?))
         }
-        v => Err(format!("Vorzeichen auf {} ist nicht definiert", v.kind())),
+        v => Err(format!("Sign on {} is not defined", v.kind())),
     }
 }

@@ -23,7 +23,7 @@ impl ParseError {
 
     /// Meldung im Stil des Rust-Compilers, mit Quellzeile.
     pub fn render(&self, src: &str) -> String {
-        let mut s = format!("Fehler: {}\n", self.message);
+        let mut s = format!("Error: {}\n", self.message);
         if let Some(l) = src.lines().nth(self.line - 1) {
             let pad = " ".repeat(self.col - 1);
             let marks = "^".repeat(self.len.min(l.chars().count().saturating_sub(self.col - 1)).max(1));

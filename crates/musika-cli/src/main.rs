@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("Aufruf:\n  musika render <datei.mus> <aus.wav> [sekunden] [name]  rechnet den Ausgang in eine WAV-Datei\n  musika ereignisse <datei.mus> <name> [takte]  zeigt die Ereignisse einer Definition\n  musika pruefe <datei.mus>     liest ein Stück ein und meldet Fehler je Definition\n  musika drucke <datei.mus>     gibt das Stück in kanonischer Schreibweise aus");
+    eprintln!("Usage:\n  musika render <file.mus> <out.wav> [seconds] [name]  renders the output into a WAV file\n  musika events <file.mus> <name> [bars]  shows the events of a definition\n  musika check <file.mus>     reads a piece and reports errors per definition\n  musika print <file.mus>     prints the piece in canonical form");
     ExitCode::from(2)
 }
 
@@ -29,14 +29,14 @@ fn main() -> ExitCode {
     let src = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("Fehler: {file} nicht lesbar: {e}");
+            eprintln!("Error: {file} not readable: {e}");
             return ExitCode::from(2);
         }
     };
     let lib = library_for(file);
     let parsed = parse_with_library(&lib, &src);
     match cmd {
-        "pruefe" => {
+        "check" => {
             for e in &parsed.errors {
                 eprint!("{}", e.render(if e.file == 1 { &lib } else { &src }));
             }
@@ -50,11 +50,11 @@ fn main() -> ExitCode {
             }
             let n = parsed.project.defs.iter().filter(|d| !d.library).count();
             if parsed.errors.is_empty() && diags.is_empty() && problems.is_empty() {
-                println!("{file}: {n} Definitionen gelesen, keine Fehler");
+                println!("{file}: {n} definitions read, no errors");
                 ExitCode::SUCCESS
             } else {
                 println!(
-                    "{file}: {n} Definitionen, {} Lesefehler, {} Typfehler, {} Kopfzeilenprobleme",
+                    "{file}: {n} definitions, {} read errors, {} type errors, {} header problems",
                     parsed.errors.len(),
                     diags.len(),
                     problems.len()
@@ -62,7 +62,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-        "drucke" => {
+        "print" => {
             print!("{}", print_project(&parsed.project));
             if parsed.errors.is_empty() {
                 ExitCode::SUCCESS
@@ -103,23 +103,23 @@ fn main() -> ExitCode {
                         }
                     }
                     if let Err(e) = std::fs::write(out, musika_eval::wav::to_wav(&buf)) {
-                        eprintln!("Fehler: {out} nicht schreibbar: {e}");
+                        eprintln!("Error: {out} not writable: {e}");
                         return ExitCode::FAILURE;
                     }
                     println!("{out}: {secs} s, Spitze {peak:.3}");
                     ExitCode::SUCCESS
                 }
                 Err(m) => {
-                    eprintln!("Fehler: {m}");
+                    eprintln!("Error: {m}");
                     ExitCode::FAILURE
                 }
             }
         }
-        "ereignisse" => {
+        "events" => {
             let Some(name) = args.get(2) else { return usage() };
             let bars: i64 = args.get(3).and_then(|b| b.parse().ok()).unwrap_or(1);
             let Some(def) = parsed.project.defs.iter().find(|d| d.name == *name && !d.library) else {
-                eprintln!("Fehler: keine Definition `{name}`");
+                eprintln!("Error: no definition `{name}`");
                 return ExitCode::FAILURE;
             };
             let id = def.id;
@@ -128,7 +128,7 @@ fn main() -> ExitCode {
                 Ok(musika_eval::Value::Events(p)) => {
                     for e in p.query(musika_core::Span::new(musika_core::t(0, 1), musika_core::t(bars, 1))) {
                         println!(
-                            "{:>8}  dauer {:>6}  {}  stärke {}",
+                            "{:>8}  duration {:>6}  {}  strength {}",
                             musika_eval::value::fmt_time(e.start),
                             musika_eval::value::fmt_time(e.dur),
                             e.value,
@@ -142,7 +142,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(m) => {
-                    eprintln!("Fehler: {m}");
+                    eprintln!("Error: {m}");
                     ExitCode::FAILURE
                 }
             }

@@ -77,7 +77,7 @@ fn print_then_read_gives_the_same_tree() {
         }
         let text = print_project(&p1.project);
         let p2 = parse_with_library(&lib, &text);
-        assert!(p2.errors.is_empty(), "{name}: gedruckter Text nicht lesbar: {:?}\n{text}", p2.errors);
+        assert!(p2.errors.is_empty(), "{name}: gedruckter Text not readable: {:?}\n{text}", p2.errors);
         if canon(&format!("{:?}", p1.project)) != canon(&format!("{:?}", p2.project)) {
             for (a, b) in p1.project.defs.iter().zip(&p2.project.defs) {
                 if canon(&format!("{a:?}")) != canon(&format!("{b:?}")) {

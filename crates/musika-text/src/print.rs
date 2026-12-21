@@ -138,7 +138,7 @@ impl<'a> Printer<'a> {
     }
 
     fn def_name(&self, id: Id<Def>) -> String {
-        let Some(d) = self.p.def(id) else { return format!("fehlt_{}", id.raw()) };
+        let Some(d) = self.p.def(id) else { return format!("missing_{}", id.raw()) };
         let same: Vec<_> = self.p.defs_named(&d.name);
         let own = same.iter().filter(|i| self.p.def(**i).is_some_and(|x| !x.library)).count();
         if same.len() > 1 && !(own == 1 && !d.library) {
@@ -211,7 +211,7 @@ impl<'a> Printer<'a> {
         items.join(", ")
     }
 
-    /// `ctx`: Bindungsstärke der Umgebung. -1 = frei, 0 = Kettenglied, 1 Vergleich, 2 Summe, 3 Produkt, 4 Vorzeichen, 5 Nachsatz.
+    /// `ctx`: Bindungsstrength der Umgebung. -1 = frei, 0 = Kettenglied, 1 Vergleich, 2 Summe, 3 Produkt, 4 Vorzeichen, 5 Nachsatz.
     fn expr(&self, n: &Node, ctx: i8) -> String {
         let s = self.expr_inner(n, ctx);
         if self.mark == Some(n.id) {
@@ -228,13 +228,13 @@ impl<'a> Printer<'a> {
                 Lit::Num(v, u) => num_text(*v, *u),
                 Lit::Takt(t) => {
                     if *t.denom() == 1 {
-                        format!("{} T", t.numer())
+                        format!("{} bar", t.numer())
                     } else {
-                        format!("{}/{} T", t.numer(), t.denom())
+                        format!("{}/{} bar", t.numer(), t.denom())
                     }
                 }
                 Lit::Note(m) => note_name(*m),
-                Lit::Bool(b) => if *b { "ja" } else { "nein" }.into(),
+                Lit::Bool(b) => if *b { "true" } else { "false" }.into(),
                 Lit::Text(s) => format!("\"{s}\""),
             },
             Expr::Pattern(t) => format!("\"{}\"", self.tiles_top(t)),
@@ -276,7 +276,7 @@ impl<'a> Printer<'a> {
             Expr::Block { .. } => "/* Block */".into(),
             Expr::Field { of, field } => format!("{}.{}", self.expr(of, 5), self.field_name(*field)),
             Expr::EventField(k) | Expr::FieldName(k) => self.field_name(*k),
-            Expr::Invalid(m) => format!("/* ungültig: {m} */"),
+            Expr::Invalid(m) => format!("/* invalid: {m} */"),
         }
     }
 
