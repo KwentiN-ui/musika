@@ -156,7 +156,8 @@ VST-Plugins. Time-Stretching und Zerlegung von Aufnahmen.
 
 1. **Erster Ton** (erledigt): Kern, Typprüfer, Kacheln, Synth, Wiedergabe, Rückgängig.
 2. **Listen**: Muster als Zahlen, `wählen`, Tonart und Kit als Listen, `spielen` mit berechneten Klängen. Siehe `spec-listen.md`.
-3. **Felder**: Wert, Name, Kurve oder Kette in jedem Eingang; Rechnen mit Mustern. Das ist die Oberfläche der Sprache.
+3. **Namen und Arbeitsbereiche**: jede Quelle benannt, Bereiche Muster / Klang / Song (siehe `oberflaeche.md`);
+   Wert, Name, Kurve oder Kette in jedem Eingang; Rechnen mit Mustern. Das ist die Oberfläche der Sprache.
 4. **Klangtiefe**: Stimme öffnen, Grundbausteine, Modulation je Abtastwert, Effekte, eigene Funktionen.
 5. **Songstruktur**: Abschnitte, Ablauf, Vorgaben überschreiben.
 6. **Aufnahmen**: WAV einbinden, Projektdatei, Export. Danach Einsummen.

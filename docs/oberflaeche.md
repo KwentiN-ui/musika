@@ -1,19 +1,58 @@
-# Musika – Oberfläche (Entwurf 2, eingedampft)
+# Musika – Oberfläche (Entwurf 3)
 
-Stand: 2026-12-20. Baut auf `konzept.md` auf (Verlauf, Quelle, Funktion, Name).
+Stand: 2026-12-21. Baut auf `konzept.md` (Entwurf 5) auf. Ersetzt Entwurf 2.
+
+## Grundsatz
+
+Das Projekt ist eine Menge benannter Definitionen. Die Oberfläche zeigt sie in **Arbeitsbereichen**:
+Jeder Bereich ist eine Sicht auf dasselbe Projekt und konzentriert sich auf einen Schritt.
+Die Trennlinien sind die Typgrenzen der Sprache:
+
+```
+Zahlenmuster  →  wählen(Liste)  →  spielen(Klang)  →  Effekte  →  Platz im Song
+└── Muster ──┘   └ beide ─────┘    └──── Klang ──────────────┘    └── Song ──┘
+```
+
+CAD-Analogie: Muster und Klang sind die Part Studios, der Song ist die Baugruppe.
+Einträge im Song sind Instanzen, Abschnitte sind Unterbaugruppen.
+
+## Die drei Arbeitsbereiche
+
+| Bereich | Zeigt Definitionen vom Typ | Hauptfläche | Frage, die er beantwortet |
+|---|---|---|---|
+| **Muster** | Ereignisse (Zahlenmuster), Listen von Zahlen und Tonhöhen | Kachel-Editor groß, abgerollte Vorschau, Kette der Musterfunktionen | Was wird wann gespielt? |
+| **Klang** | Klänge, Kits, Effektketten, Kurven | Bausteinkette groß, Kurveneditor, Oszilloskop und Spektrum | Wie klingt es? |
+| **Song** | Spuren, Ablauf, Abschnitte | Timeline, je Spur eine kompakte Kette | Was erklingt wann zusammen? |
+
+Später denkbar: **Mischen** (Pegel, Panorama, Summeneffekte).
+
+### Gemeinsam in allen Bereichen
+- **Transport** oben, immer gleich. Die Wiedergabe läuft beim Wechsel weiter:
+  Klang verstellen, während der Song in Schleife spielt.
+- **Definitionsliste** links, gefiltert auf die Typen des Bereichs. Auswahl öffnet die Definition.
+- **Kontext**: Die zuletzt gewählte Spur wandert mit. Sie bestimmt, worüber ein Muster abgehört wird,
+  wie es beschriftet ist (Klangnamen oder Tonstufen) und welches Muster einen Klang zum Probehören füttert.
+  Der Kontext steht sichtbar im Kopf des Bereichs und ist umschaltbar.
+  Das löst den wunden Punkt, dass ein Muster seine Bedeutung nicht kennt.
+
+### Überschneidungen
+- Im Song zeigt jede Spur ihre Kette kompakt: `[Muster] [Liste] [Klang] [Effekte]`.
+  Jedes Glied ist ein Verweis. Doppelklick springt in den passenden Bereich mit dieser Definition geöffnet.
+- Listen erscheinen in zwei Bereichen: Tonarten und Zahlenlisten bei den Mustern, Kits beim Klang.
+  Der kleine Listeneditor ist überall derselbe.
+- Kleine Änderungen gehen an Ort und Stelle (Zahl in einem Feld, Kachel im Eintrag), ohne Bereichswechsel.
+
+### Alles hat einen Namen
+Jede neu angelegte Quelle bekommt automatisch einen Namen (`Muster 1`, `Klang 2`), wie Features im CAD.
+Umbenennen, wenn es wichtig wird. Dadurch ist jede Definition in ihrem Bereich auffindbar,
+und Wiederverwenden heißt schlicht: denselben Namen noch einmal einsetzen.
 
 ## Zwei Strukturelemente
 
 ### Kette
-Eine Spur ist eine Kette von Karten, von links nach rechts gelesen.
-
-```
-[Quelle: Anordnung] → [Transponieren] → [Synth] → [Filter] → [Hall]
-```
-
-- Karten lassen sich einfügen, umsortieren, abschalten, löschen.
-- Eingefügt werden kann nur, was typmäßig passt.
-- Es gibt keinen Node-Editor. Verzweigung entsteht durch Namen, nicht durch Kabel.
+Eine Folge von Karten, von links nach rechts gelesen. Einfügen geht nur, was typmäßig passt.
+Kein Node-Editor: Verzweigung entsteht durch Namen. Karten eigener Funktionen zeigen nur ihre
+Eingänge (Fassade), "Öffnen" zeigt das Innere, eine Pfadleiste führt zurück.
 
 ### Eingang
 Jede Karte zeigt ihre Eingänge als Felder. Ein Feld enthält genau eines von:
@@ -21,123 +60,61 @@ Jede Karte zeigt ihre Eingänge als Felder. Ein Feld enthält genau eines von:
 ```
 Grenze [ 800 Hz      ]     Zahl
 Grenze [ schwung * 3 ]     Name oder Ausdruck (farblich abgesetzt)
-Grenze [ ╱╲_╱        ]     eigene Quelle (Kurve, Kacheln), Mini-Vorschau, Klick öffnet Editor
-Grenze [ ▸ Kette     ]     eigene kleine Kette, aufklappbar
+Grenze [ /\_/        ]     eigene Quelle (Kurve, Kacheln), Mini-Vorschau, Klick öffnet Editor
+Grenze [ > Kette     ]     eigene kleine Kette, aufklappbar
 ```
 
-- Zahl tippen oder ziehen genügt für den Einstieg.
 - Das Feld bietet nur an, was zum Typ passt, und zeigt die Einheit.
+- Einheitenloser Verlauf in einem Feld mit Einheit: das Feld zeigt "von–bis".
+- Ein stetiges Feld lässt sich im Song als Zeile unter der Spur öffnen (Reglerfahrt als Anordnung).
 - Fehler erscheinen sofort am Feld, in Klartext.
 
-## Editoren für Quellen
+## Arbeitsbereich Muster
 
-| Quelle     | Editor                                                       |
-|------------|--------------------------------------------------------------|
-| Zahl       | das Feld selbst                                              |
-| Kurve      | Kurveneditor                                                 |
-| Kacheln    | Kachel-Editor (unten)                                        |
-| Piano Roll | Zeilen sind Stufen der Tonart                                |
-| Sample     | Wellenform mit Ausschnitt                                    |
-| Anordnung  | die Timeline-Zeile der Spur: Einträge mit Beginn und Länge   |
-
-## Kachel-Editor
-
-Ein Pattern ist ein Baum, gezeigt als verschachtelte Kacheln auf einer Zeitleiste.
-
-| Idee                   | Darstellung                                       |
-|------------------------|---------------------------------------------------|
-| Folge                  | Kacheln nebeneinander, teilen sich die Zeit       |
-| Unterteilung           | Kachel enthält wieder Kacheln                     |
-| Wechsel je Durchlauf   | Kartenstapel in der Kachel                        |
-| Gleichzeitig           | Zeilen übereinander                               |
-| Gewicht                | Kachelrand ziehen                                 |
-| Pause                  | leere Kachel                                      |
-
-- Kachelinhalt je nach Typ: Stufe (Farbe, Balkenhöhe) oder Zahl. Eine Kachel kann auch ein Name sein.
-- Tastatur: Ziffern setzen den Wert, eine Taste unterteilt, Pfeile navigieren.
+- **Kachel-Editor**, zwei Ansichten desselben Musters:
+  - *Baum*: Folge nebeneinander, Unterteilung verschachtelt, Wechsel je Durchlauf als Kartenstapel,
+    Gleichzeitiges übereinander, Gewicht durch Ziehen am Rand, leere Kachel als Pause.
+  - *Zeilen*: Lauflicht, jede Zeile eine Zahl, Klick schaltet an und aus, Schrittzahl je Zeile frei.
+- Kachel: Zahl, optional ein Name. Zweite Eigenschaft ist die Stärke (vertikal ziehen).
+- Beschriftung aus dem Kontext: Klangname beim Kit, Stufe mit Oktavversatz (`3 +1`) bei der Tonart, sonst die Zahl.
+- Tastatur: Ziffern setzen den Wert, Tasten für Unterteilen, Anfügen, Oktave, Pfeile wandern. Klick spielt an.
 - Darunter die abgerollte Vorschau über mehrere Durchläufe.
-- Umformungen (umkehren, tempo ...) sind Karten in der Kette, nicht Teil des Editors.
+- Daneben die Kette der Musterfunktionen (umkehren, dehnen, rechnen, ersetzen).
+- Abgeleitete Muster: geerbte Kacheln blass, überschriebene kräftig. "Zurücksetzen" entfernt die Ausnahme.
 
-## Fensteraufbau
+## Arbeitsbereich Klang
 
-```
-┌ Transport: ▶ ■ │ Tempo │ Tonart │ Profil ──────────────────┐
-├───────────┬───────────────────────────────────────────────┤
-│ Namen     │ Tonart / Akkord / Tempo (benannte Verläufe)   │
-│ (alle     │ Spur 1  [motiv][motiv][motiv ↔]               │
-│ benannten │ Spur 2  [drums        ][drums   ]             │
-│ Verläufe) │                                               │
-├───────────┴───────────────────────────────────────────────┤
-│ Unten: Kette der gewählten Spur, darunter der Editor      │
-│ der gewählten Quelle                                      │
-└───────────────────────────────────────────────────────────┘
-```
+- Die Bausteinkette eines Klangs oder einer Effektkette, groß, mit allen Eingängen.
+- Kurveneditor für Hüllkurven und andere Kurven.
+- Oszilloskop und Spektrum des Ergebnisses.
+- Probehören: Klick spielt einen Ton; wahlweise läuft das Muster aus dem Kontext.
+- Kit: Tabelle der Klänge, jeder Klang öffnet sich als eigene Kette.
 
-- Der untere Bereich zeigt die Kette des gewählten Verlaufs (Spur, Eintrag oder Name).
-- Geste "Abwandeln" an einem Eintrag: legt `name_2 = name | ...` an und öffnet dessen Kette.
-- Ein Feld mit stetigem Typ lässt sich als Zeile unter der Spur öffnen (Anordnung aus Kurvenstücken).
-- Kein eigener Inspektor: Eingänge stehen direkt auf den Karten.
-- Namensliste links: ziehen auf Timeline oder Feld verwendet den Namen.
-  Auswahl eines Namens hebt alle Verwendungen hervor.
-- Kopieren eines Eintrags verwendet denselben Namen (bleibt verknüpft).
-  "Eigenständig machen" erzeugt eine neue Quelle.
-
-## Abschnitte
-
-- Oberste Zeile der Timeline: der Ablauf mit Abschnittsblöcken `[Intro][Strophe][Refrain][Strophe][Refrain′]`.
-- Spurzeilen zeigen darunter blass, was der Abschnitt beiträgt; freie Einträge liegen kräftig darüber.
-- Doppelklick auf einen Block öffnet den Abschnitt: Die Timeline zeigt nur ihn, Zeilen sind seine Felder,
-  Wiedergabe läuft in Schleife. Pfadleiste `Song › Refrain` führt zurück.
-- Beim Bearbeiten leuchten alle Verwendungen im Ablauf auf. "Abwandeln" ändert nur hier.
-- "Abschnitt aus Auswahl bilden": Zeitbereich über Spuren markieren, wird zum benannten Abschnitt.
-- Ohne Abschnitte ist die Ablaufzeile ausgeblendet.
-
-## Ergänzungen aus dem Durchspiel (Runden 3 bis 5)
-
-- **Start**: Startprojekt mit einer Spur und einem Eintrag mit vier Kacheln. Leertaste spielt.
-- **Unterer Bereich**: immer die Kette der aktuellen Spur. Die erste Karte (Quelle) klappt die
-  Kette des gewählten Eintrags in sich auf. Darunter der Editor der gewählten Karte.
-- **Fassade**: Karten eigener Funktionen (z. B. Synth) zeigen nur ihre benannten Eingänge.
-  "Öffnen" zeigt das Innere, Pfadleiste führt zurück. Klangvorlagen als Auswahl an der Karte.
-- **Feld mit von–bis**: Bekommt ein Feld mit Einheit einen einheitenlosen Verlauf, zeigt es zwei Grenzwerte.
-- **Feld als Zeile**: Auch `tonart` und `tempo` im Transport sind Felder und lassen sich als Zeile öffnen.
-- **Kachel-Editor**: Klick spielt die Kachel an. Zweite Eigenschaft je Kachel ist die Stärke.
-  Zeilen mit festem Wert (Schlagzeug) schalten Kacheln nur an und aus, wie ein Lauflicht.
-  Inhalt kann Stufe (mit ♯/♭), Akkord, Klang, Zahl oder Name sein.
-- **Neue Spur**: Auswahl der Vorlage (Melodie, Bass, Fläche, Schlagzeug, leer).
-- **Löschen von Benutztem**: Nachfrage, Verwendungen werden rot als "fehlt" markiert.
-- **Fehlender Akkord**: Klartext am Feld mit Knopf "Akkordzeile anlegen".
-- **Einsummen**: Aufnahmeknopf an der Spur, danach Karten `Aufnahme → Tonhöhe erkennen → Einrasten`
-  mit Vorschau; "Übernehmen" macht daraus eine Piano Roll.
-
-## Zwei Ansichten des Kachel-Editors
-
-Ein Muster ist eine Zahlenfolge. Der Editor zeigt es in zwei Ansichten, unabhängig vom Verwendungszweck:
-
-- **Baum**: verschachtelte Kacheln (Folge, Unterteilung, Kartenstapel).
-- **Zeilen**: ein Lauflicht. Jede Zeile steht für eine Zahl, Klick schaltet die Kachel an oder aus.
+## Arbeitsbereich Song
 
 ```
-1 kick   [x][ ][ ][ ][x][ ][ ][ ]
-2 snare  [ ][ ][x][ ][ ][ ][x][ ]
-3 hat    [x][x][x][x][x][x][xx][x]     xx = unterteilte Kachel (Wirbel)
-+ Zeile
+Transport: Start Stopp | Tempo | Tonart | Kit | Schleife
+Ablauf   [Intro][Strophe][Refrain][Strophe][Refrain']
+Bass     [Muster 1][Muster 1][Muster 3 ]      [Muster][Tonart][Synth][Filter]
+Trommel  [Groove      ][Groove      ]         [Muster][Kit][Spielen]
 ```
 
-- Beschriftung kommt aus der Liste, in die das Muster mündet: Klangnamen beim Kit,
-  Stufe mit Oktavversatz bei der Tonart. Ohne eindeutiges Ziel steht die Zahl da.
-- Dasselbe Muster kann also als Schlagzeug-Lauflicht und als Melodie-Raster erscheinen.
-- Vertikales Ziehen ändert die Stärke. Schrittzahl je Zeile einstellbar (3 gegen 4).
-- Karte **Wählen** in der Kette: zeigt die Liste, aufklappbar zum Bearbeiten
-  (Tonart: Grundton und Skala; Kit: Tabelle Klang | Pegel | Stimmung | Ausklang; Werte: Zahlenzeile).
+- Einträge sind Verweise auf Muster. Kopieren bleibt verknüpft, "Abwandeln" legt eine Ableitung an.
+- Schleifenbereich auf Taktgrenzen, Klick aufs Lineal springt.
+- Abschnitte: oberste Zeile ist der Ablauf. Doppelklick öffnet einen Abschnitt (die Timeline zeigt nur ihn).
+  Beim Bearbeiten leuchten alle Verwendungen auf. "Abschnitt aus Auswahl bilden" baut um.
+- Neue Spur aus Vorlage (Melodie, Bass, Schlagzeug, leer).
 
-## Oktaven im Kachel-Editor
+## Regeln für alle Bereiche
 
-- Eine Kachel zeigt die Stufe innerhalb der Skala und daneben klein den Oktavversatz (`+1`, `-1`).
-- Tasten: Ziffer setzt die Stufe, eigene Tasten schieben die Oktave hoch und runter.
+- Start: Startprojekt mit einer Spur, Leertaste spielt.
+- Löschen von Benutztem: Nachfrage, Verwendungen werden rot als "fehlt" markiert.
+- Fehler stehen am Element und in einer Problemliste; Klick springt hin, auch über Bereichsgrenzen.
+- Rückgängig gilt projektweit, unabhängig vom Bereich.
 
-## Umsetzung in egui (Bibliotheken noch nicht geprüft)
+## Umsetzung in egui
 
-- Timeline und alle Editoren: selbst gezeichnet per Painter.
-- Fensterrahmen: wenige feste, ziehbare Bereiche; Docking nur falls nötig.
-- Karten und Felder: einfache Zeilen, kein komplexes Layout.
+- Arbeitsbereiche als Reiter oben; jeder Bereich hat ein festes Layout. Kein Docking nötig.
+- Zustand: aktiver Bereich, geöffnete Definition je Bereich, Kontextspur.
+- Eigene Widgets (Timeline, Kachel-Editor, Kurve, Oszilloskop) nach dem Muster `layout / paint / interact`.
+- Nur ASCII und Latin-1 in Beschriftungen (fehlende Glyphen lösen in egui 0.38 eine Panik aus).
