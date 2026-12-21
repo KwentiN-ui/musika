@@ -530,3 +530,49 @@ fn a_note_held_in_the_top_row_stays_there() {
     assert_eq!(h.state().cells[k], held, "value must not run away while the mouse is still");
     pointer(&mut h, 800.0, 342.0, Some(false));
 }
+
+#[test]
+fn dragging_a_note_in_the_note_sheet_moves_it_in_time_and_value() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\nmelody = notes({ start: 0 bar, duration: 1/4 bar, value: 1 }, { start: 1/2 bar, duration: 1/4 bar, value: 3 }, { start: 1 bar, duration: 1/2 bar, value: 2 })\n");
+    h.run();
+    h.run();
+    let k = cell_index(h.state(), "melody");
+    // Linksklick auf eine Note löscht nicht
+    let before = h.state().cells[k].clone();
+    pointer(&mut h, 400.0, 309.0, None);
+    pointer(&mut h, 400.0, 309.0, Some(true));
+    pointer(&mut h, 400.0, 309.0, Some(false));
+    h.step();
+    assert_eq!(h.state().cells[k], before);
+    // erste Note (Zeit 0, Wert 1) um eine Viertel nach rechts und eine Zeile nach oben ziehen
+    pointer(&mut h, 60.0, 320.0, None);
+    pointer(&mut h, 60.0, 320.0, Some(true));
+    pointer(&mut h, 75.0, 312.0, None);
+    pointer(&mut h, 90.0, 308.0, None);
+    h.step();
+    pointer(&mut h, 90.0, 308.0, Some(false));
+    h.step();
+    let t = h.state().cells[k].clone();
+    assert!(!t.contains("start: 0 bar") && t.contains("value: 2"), "{t}");
+}
+
+#[test]
+fn dragging_a_curve_point_changes_its_value() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\ntension = curve([at(0 bar, 0), at(2 bar, 1), at(6 bar, 0.4)])\n");
+    h.run();
+    h.run();
+    let k = cell_index(h.state(), "tension");
+    pointer(&mut h, 341.0, 263.0, None);
+    pointer(&mut h, 341.0, 263.0, Some(true));
+    pointer(&mut h, 341.0, 290.0, None);
+    pointer(&mut h, 341.0, 305.0, None);
+    h.step();
+    pointer(&mut h, 341.0, 305.0, Some(false));
+    h.step();
+    let t = h.state().cells[k].clone();
+    assert!(t.contains("at(2 bar,") && !t.contains("at(2 bar, 1)"), "{t}");
+}

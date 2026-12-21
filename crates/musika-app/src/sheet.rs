@@ -212,3 +212,221 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
     }
     Some(result)
 }
+
+use crate::curve;
+use crate::roll::{self, Frac};
+
+/// Raster: Sechzehntel eines Taktes.
+fn snap16(t: f64) -> Frac {
+    Frac((t * 16.0).round().max(0.0) as i64, 16)
+}
+
+fn frac_f(f: Frac) -> f64 {
+    f.f()
+}
+
+/// Notenblatt für `notes(...)`: freie Zeit im Sechzehntelraster, sonst wie das Musterblatt.
+pub fn note_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
+    let r = roll::find(text)?;
+    let mut notes: Vec<(Frac, Frac, i64)> = r.notes.iter().map(|n| (n.start, n.dur, n.value)).collect();
+    let orig = notes.clone();
+    let end = notes.iter().map(|n| (frac_f(n.0) + frac_f(n.1)).ceil() as i64).max().unwrap_or(0).max(4) as f64;
+    let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+    for n in &notes {
+        lo = lo.min(n.2);
+        hi = hi.max(n.2);
+    }
+    if lo > hi {
+        (lo, hi) = (1, 5);
+    }
+    let (lo, hi) = (lo - 2, (hi + 2).max(lo + 5));
+    // Beim Ziehen bleibt der Wertebereich stehen, sonst läuft die Note in der obersten Zeile davon.
+    let frozen_id = ui.next_auto_id().with("range");
+    let frozen = ui.data(|d| d.get_temp::<(i64, i64)>(frozen_id)).filter(|_| ui.input(|i| i.pointer.any_down()));
+    let (lo, hi) = frozen.unwrap_or((lo, hi));
+    let rows = (hi - lo + 1) as usize;
+    let row_h = 12.0f32;
+    let height = rows.min(16) as f32 * row_h;
+    let mut result = SheetOut { text: None, finished: false };
+    let mut draw = |ui: &mut Ui| {
+        let (rect, resp) = ui
+            .allocate_exact_size(egui::vec2(ui.available_width(), rows as f32 * row_h), egui::Sense::click_and_drag());
+        let t_of = |x: f32| ((x - rect.left()) / rect.width()) as f64 * end;
+        let x_of = |t: f64| rect.left() + (t / end) as f32 * rect.width();
+        let value_of = |y: f32| lo + ((rect.bottom() - y) / row_h).floor() as i64;
+        let y_of = |v: i64| rect.bottom() - (v - lo + 1) as f32 * row_h;
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 2.0, Color32::from_gray(24));
+        for q in 0..=(end as i64 * 4) {
+            let strong = q % 4 == 0;
+            let x = x_of(q as f64 / 4.0);
+            p.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0, Color32::from_gray(if strong { 62 } else { 36 })),
+            );
+        }
+        let note_rect = |n: &(Frac, Frac, i64)| {
+            let (x0, x1) = (x_of(frac_f(n.0)), x_of(frac_f(n.0) + frac_f(n.1)));
+            egui::Rect::from_min_max(
+                egui::pos2(x0 + 0.5, y_of(n.2) + 1.0),
+                egui::pos2((x1 - 0.5).max(x0 + 3.0), y_of(n.2) + row_h - 1.0),
+            )
+        };
+        for n in &notes {
+            p.rect_filled(note_rect(n), 2.0, Color32::from_rgb(70, 200, 170));
+        }
+        let hit = |notes: &[(Frac, Frac, i64)], pos: egui::Pos2| notes.iter().position(|n| note_rect(n).contains(pos));
+        let id = resp.id.with("grab");
+        if resp.drag_started() {
+            let grab = ui.input(|i| i.pointer.press_origin()).and_then(|pos| {
+                let i = hit(&notes, pos)?;
+                let r = note_rect(&notes[i]);
+                let edge = pos.x > r.right() - EDGE;
+                Some((i, edge, t_of(pos.x) - frac_f(notes[i].0)))
+            });
+            ui.data_mut(|d| d.insert_temp(id, grab));
+            ui.data_mut(|d| d.insert_temp(frozen_id, (lo, hi)));
+        }
+        if resp.drag_stopped() {
+            ui.data_mut(|d| d.remove::<(i64, i64)>(frozen_id));
+        }
+        if resp.dragged() {
+            let held = ui.data(|d| d.get_temp::<Option<(usize, bool, f64)>>(id)).flatten();
+            if let (Some((i, edge, off)), Some(pos)) = (held, resp.interact_pointer_pos()) {
+                let free = ui.input(|inp| inp.modifiers.alt);
+                let snap = |t: f64| if free { Frac((t * 256.0).round().max(0.0) as i64, 256) } else { snap16(t) };
+                if edge {
+                    let d = (t_of(pos.x) - frac_f(notes[i].0)).max(1.0 / 16.0);
+                    notes[i].1 = if free { snap(d) } else { Frac((d * 16.0).round().max(1.0) as i64, 16) };
+                } else {
+                    notes[i].0 = snap(t_of(pos.x) - off);
+                    notes[i].2 = value_of(pos.y);
+                }
+            }
+        } else if resp.clicked() || resp.secondary_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                match hit(&notes, pos) {
+                    Some(i) if resp.secondary_clicked() => {
+                        notes.remove(i);
+                    }
+                    Some(_) => {}
+                    None if resp.clicked() => {
+                        let dur = notes.last().map_or(Frac(1, 4), |n| n.1);
+                        notes.push((snap16(t_of(pos.x)), dur, value_of(pos.y)));
+                    }
+                    None => {}
+                }
+            }
+            result.finished = true;
+        }
+        if resp.drag_stopped() {
+            result.finished = true;
+        }
+    };
+    if rows > 16 {
+        egui::ScrollArea::vertical().max_height(height).show(ui, |ui| draw(ui));
+    } else {
+        draw(ui);
+    }
+    if notes != orig {
+        result.text = Some(r.write(text, &notes));
+    }
+    Some(result)
+}
+
+/// Kurve für `curve([at(..), ..])`: Punkte ziehen (Zeit im Sechzehntelraster, Wert), Klick auf die Fläche setzt einen
+/// Punkt, Rechtsklick löscht ihn. Punkte stehen in Zeitreihenfolge im Text.
+pub fn curve_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
+    let c = curve::find(text)?;
+    let mut pts: Vec<(Frac, f64)> = c.points.iter().map(|p| (p.t, p.v)).collect();
+    let orig = pts.clone();
+    let end = pts.iter().map(|p| frac_f(p.0).ceil() as i64).max().unwrap_or(0).max(4) as f64;
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for p in &pts {
+        lo = lo.min(p.1);
+        hi = hi.max(p.1);
+    }
+    let mut result = SheetOut { text: None, finished: false };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 100.0), egui::Sense::click_and_drag());
+    let t_of = |x: f32| ((x - rect.left()) / rect.width()) as f64 * end;
+    let x_of = |t: f64| rect.left() + (t / end) as f32 * rect.width();
+    let v_of = |y: f32| lo + ((rect.bottom() - 8.0 - y) / (rect.height() - 16.0)) as f64 * (hi - lo);
+    let y_of = |v: f64| rect.bottom() - 8.0 - ((v - lo) / (hi - lo)) as f32 * (rect.height() - 16.0);
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 2.0, Color32::from_gray(24));
+    for q in 0..=(end as i64 * 4) {
+        let x = x_of(q as f64 / 4.0);
+        p.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(1.0, Color32::from_gray(if q % 4 == 0 { 62 } else { 36 })),
+        );
+    }
+    for (v, a) in [(hi, egui::Align2::LEFT_TOP), (lo, egui::Align2::LEFT_BOTTOM)] {
+        p.text(
+            egui::pos2(rect.left() + 3.0, y_of(v)),
+            a,
+            format!("{v:.2}").trim_end_matches('0').trim_end_matches('.'),
+            egui::FontId::monospace(9.0),
+            Color32::from_gray(110),
+        );
+    }
+    let screen = |pts: &[(Frac, f64)]| -> Vec<egui::Pos2> {
+        pts.iter().map(|&(t, v)| egui::pos2(x_of(frac_f(t)), y_of(v))).collect()
+    };
+    let mut sorted = pts.clone();
+    sorted.sort_by(|a, b| frac_f(a.0).total_cmp(&frac_f(b.0)));
+    let line = screen(&sorted);
+    if let (Some(f), Some(l)) = (line.first(), line.last()) {
+        let mut l2 = vec![egui::pos2(rect.left(), f.y)];
+        l2.extend(&line);
+        l2.push(egui::pos2(rect.right().max(l.x), l.y));
+        p.add(egui::Shape::line(l2, egui::Stroke::new(2.0, Color32::from_rgb(70, 200, 170))));
+    }
+    for d in screen(&pts) {
+        p.circle_filled(d, 4.5, Color32::from_rgb(240, 180, 60));
+    }
+    let near = |pts: &[(Frac, f64)], pos: egui::Pos2| screen(pts).iter().position(|d| d.distance(pos) < 9.0);
+    let id = resp.id.with("grab");
+    if resp.drag_started() {
+        let g = ui.input(|i| i.pointer.press_origin()).and_then(|pos| near(&pts, pos));
+        ui.data_mut(|d| d.insert_temp(id, g));
+    }
+    if resp.dragged() {
+        let held = ui.data(|d| d.get_temp::<Option<usize>>(id)).flatten();
+        if let (Some(i), Some(pos)) = (held, resp.interact_pointer_pos()) {
+            let free = ui.input(|inp| inp.modifiers.alt);
+            let t = t_of(pos.x);
+            pts[i] = (
+                if free { Frac((t * 256.0).round().max(0.0) as i64, 256) } else { snap16(t) },
+                v_of(pos.y).clamp(lo, hi),
+            );
+            // Zeitreihenfolge im Text: den gezogenen Punkt neu einsortieren und merken, wo er jetzt steht
+            let moved = pts[i];
+            pts.sort_by(|a, b| frac_f(a.0).total_cmp(&frac_f(b.0)));
+            let at = pts.iter().position(|q| *q == moved);
+            ui.data_mut(|d| d.insert_temp(id, at));
+        }
+    } else if resp.clicked() || resp.secondary_clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            match near(&pts, pos) {
+                Some(i) if resp.secondary_clicked() => {
+                    pts.remove(i);
+                }
+                Some(_) => {}
+                None if resp.clicked() => {
+                    pts.push((snap16(t_of(pos.x)), v_of(pos.y).clamp(lo, hi)));
+                    pts.sort_by(|a, b| frac_f(a.0).total_cmp(&frac_f(b.0)));
+                }
+                None => {}
+            }
+        }
+        result.finished = true;
+    }
+    if resp.drag_stopped() {
+        result.finished = true;
+    }
+    if pts != orig {
+        result.text = Some(c.write(text, &pts));
+    }
+    Some(result)
+}

@@ -1025,104 +1025,6 @@ impl App {
     }
 }
 
-/// Notenblatt für `notes(...)`: Klick auf eine leere Stelle setzt eine Note (Achtelraster, Viertel lang),
-/// Klick auf eine Note entfernt sie. Gibt den neuen Zellentext zurück.
-fn roll_row(ui: &mut Ui, text: &str) -> Option<String> {
-    use crate::roll::Frac;
-    let r = crate::roll::find(text)?;
-    let end = r.notes.iter().map(|n| (n.start.f() + n.dur.f()).ceil() as i64).max().unwrap_or(0).max(4);
-    let (mut lo, mut hi) = r.notes.iter().fold((i64::MAX, i64::MIN), |(a, b), n| (a.min(n.value), b.max(n.value)));
-    if lo > hi {
-        (lo, hi) = (0, 7);
-    }
-    let (lo, hi) = (lo - 1, (hi + 1).max(lo + 6));
-    let rows = (hi - lo + 1) as f32;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 110.0), egui::Sense::click());
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 2.0, Color32::from_gray(24));
-    let x_of = |t: f64| rect.left() + (t / end as f64) as f32 * rect.width();
-    let y_of = |v: i64| rect.bottom() - (v - lo + 1) as f32 / rows * rect.height();
-    for b in 0..=end {
-        let x = x_of(b as f64);
-        p.line_segment(
-            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.0, Color32::from_gray(50)),
-        );
-    }
-    let note_rects: Vec<egui::Rect> = r
-        .notes
-        .iter()
-        .map(|n| {
-            let (x0, x1) = (x_of(n.start.f()), x_of(n.start.f() + n.dur.f()));
-            egui::Rect::from_min_max(
-                egui::pos2(x0, y_of(n.value)),
-                egui::pos2((x1 - 1.0).max(x0 + 2.0), y_of(n.value) + rect.height() / rows - 1.0),
-            )
-        })
-        .collect();
-    for nr in &note_rects {
-        p.rect_filled(*nr, 1.0, Color32::from_rgb(70, 200, 170));
-    }
-    if resp.clicked() {
-        let pos = resp.interact_pointer_pos()?;
-        if let Some(i) = note_rects.iter().position(|nr| nr.contains(pos)) {
-            return r.remove(text, i);
-        }
-        let t = ((pos.x - rect.left()) / rect.width()) as f64 * end as f64;
-        let eighths = (t * 8.0).floor().max(0.0) as i64;
-        let value = lo + ((rect.bottom() - pos.y) / rect.height() * rows).floor() as i64;
-        return Some(r.add(text, Frac(eighths, 8), Frac(2, 8), value));
-    }
-    None
-}
-
-/// Kurveneditor für `curve([at(..), ..])`: Klick setzt einen Punkt (Achtelraster), Klick auf einen Punkt entfernt ihn.
-fn curve_row(ui: &mut Ui, text: &str) -> Option<String> {
-    use crate::roll::Frac;
-    let c = crate::curve::find(text)?;
-    let end = c.points.iter().map(|p| p.t.f().ceil() as i64).max().unwrap_or(0).max(4);
-    let (mut lo, mut hi) = c.points.iter().fold((0.0f64, 1.0f64), |(a, b), p| (a.min(p.v), b.max(p.v)));
-    if hi - lo < 1e-9 {
-        (lo, hi) = (0.0, 1.0);
-    }
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 90.0), egui::Sense::click());
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 2.0, Color32::from_gray(24));
-    let x_of = |t: f64| rect.left() + (t / end as f64) as f32 * rect.width();
-    let y_of = |v: f64| rect.bottom() - 6.0 - ((v - lo) / (hi - lo)) as f32 * (rect.height() - 12.0);
-    for b in 0..=end {
-        let x = x_of(b as f64);
-        p.line_segment(
-            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.0, Color32::from_gray(50)),
-        );
-    }
-    let mut pts: Vec<(f64, f64)> = c.points.iter().map(|q| (q.t.f(), q.v)).collect();
-    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let screen: Vec<egui::Pos2> = pts.iter().map(|&(t, v)| egui::pos2(x_of(t), y_of(v))).collect();
-    if let (Some(f), Some(l)) = (screen.first(), screen.last()) {
-        let mut line = vec![egui::pos2(rect.left(), f.y)];
-        line.extend(&screen);
-        line.push(egui::pos2(rect.right().max(l.x), l.y));
-        p.add(egui::Shape::line(line, egui::Stroke::new(2.0, Color32::from_rgb(70, 200, 170))));
-    }
-    let dots: Vec<egui::Pos2> = c.points.iter().map(|q| egui::pos2(x_of(q.t.f()), y_of(q.v))).collect();
-    for d in &dots {
-        p.circle_filled(*d, 4.0, Color32::from_rgb(240, 180, 60));
-    }
-    if resp.clicked() {
-        let pos = resp.interact_pointer_pos()?;
-        if let Some(i) = dots.iter().position(|d| d.distance(pos) < 8.0) {
-            return c.remove(text, i);
-        }
-        let t = ((pos.x - rect.left()) / rect.width()) as f64 * end as f64;
-        let eighths = (t * 8.0).round().max(0.0) as i64;
-        let v = lo + ((rect.bottom() - 6.0 - pos.y) / (rect.height() - 12.0)) as f64 * (hi - lo);
-        return Some(c.add(text, Frac(eighths, 8), v.clamp(lo, hi)));
-    }
-    None
-}
-
 /// Byte-Index zu einem Zeichenindex.
 fn char_to_byte(s: &str, idx: usize) -> usize {
     s.char_indices().nth(idx).map_or(s.len(), |(b, _)| b)
@@ -1152,7 +1054,7 @@ fn node_editor(ui: &mut Ui, sub: &str) -> Option<Shown> {
         });
         return changed(chosen.filter(|c| c != sub));
     }
-    pattern_editor(ui, sub).or_else(|| changed(roll_row(ui, sub).or_else(|| curve_row(ui, sub))))
+    pattern_editor(ui, sub).or_else(|| blatt_editor(ui, sub))
 }
 
 /// Ergebnis eines Fach-Editors in diesem Bild.
@@ -1164,6 +1066,12 @@ struct Shown {
     pattern: bool,
 }
 
+/// Notenblatt oder Kurve, wenn der Text eines enthält.
+fn blatt_editor(ui: &mut Ui, text: &str) -> Option<Shown> {
+    let out = crate::sheet::note_sheet(ui, text).or_else(|| crate::sheet::curve_sheet(ui, text))?;
+    Some(Shown { text: out.text, finished: out.finished, pattern: false })
+}
+
 fn pattern_editor(ui: &mut Ui, text: &str) -> Option<Shown> {
     crate::sheet::pattern_sheet(ui, text).map(|o| Shown { text: o.text, finished: o.finished, pattern: true })
 }
@@ -1171,9 +1079,9 @@ fn pattern_editor(ui: &mut Ui, text: &str) -> Option<Shown> {
 /// Fach-Editor für das erste passende Literal der Zelle (ohne Auswahl).
 fn cell_editor(ui: &mut Ui, cell: &str) -> Option<Shown> {
     let changed = |t: Option<String>| t.map(|t| Shown { text: Some(t), finished: true, pattern: false });
-    knob_row(ui, cell).map(|t| changed(Some(t))).unwrap_or_else(|| {
-        pattern_editor(ui, cell).or_else(|| changed(roll_row(ui, cell).or_else(|| curve_row(ui, cell))))
-    })
+    knob_row(ui, cell)
+        .map(|t| changed(Some(t)))
+        .unwrap_or_else(|| pattern_editor(ui, cell).or_else(|| blatt_editor(ui, cell)))
 }
 
 /// Besteht der Zellentext (ohne Kommentare) nur aus `name = "muster"`?

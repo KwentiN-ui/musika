@@ -120,6 +120,13 @@ fn note_text(start: Frac, dur: Frac, value: i64) -> String {
 }
 
 impl Roll {
+    /// Alle Noten neu schreiben (Zeit, Dauer, Wert); der Text davor und dahinter bleibt.
+    pub fn write(&self, text: &str, notes: &[(Frac, Frac, i64)]) -> String {
+        let start = self.notes.first().map_or(self.close, |n| n.range.start);
+        let body: Vec<String> = notes.iter().map(|&(s, d, v)| note_text(s, d, v)).collect();
+        format!("{}{}{}", &text[..start], body.join(", "), &text[self.close..])
+    }
+
     pub fn add(&self, text: &str, start: Frac, dur: Frac, value: i64) -> String {
         let new = note_text(start, dur, value);
         let (head, tail) = text.split_at(self.close);

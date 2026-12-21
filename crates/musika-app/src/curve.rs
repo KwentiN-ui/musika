@@ -79,6 +79,13 @@ fn num(v: f64) -> String {
 }
 
 impl Curve {
+    /// Alle Punkte neu schreiben (in der gegebenen Reihenfolge); der Text davor und dahinter bleibt.
+    pub fn write(&self, text: &str, pts: &[(Frac, f64)]) -> String {
+        let start = self.points.first().map_or(self.close, |p| p.range.start);
+        let body: Vec<String> = pts.iter().map(|&(t, v)| format!("at({}, {})", t.text(), num(v))).collect();
+        format!("{}{}{}", &text[..start], body.join(", "), &text[self.close..])
+    }
+
     pub fn add(&self, text: &str, t: Frac, v: f64) -> String {
         let new = format!("at({}, {})", t.text(), num(v));
         let (head, tail) = text.split_at(self.close);
