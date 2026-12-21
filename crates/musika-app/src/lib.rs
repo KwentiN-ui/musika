@@ -3,6 +3,7 @@ pub mod analysis;
 pub mod app;
 pub mod complete;
 pub mod doc;
+pub mod knob;
 pub mod render;
 pub mod tiles;
 
