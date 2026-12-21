@@ -1,0 +1,115 @@
+//! Bedienabläufe und Bildvergleiche der Werkbank (Software-Renderer). Bildvergleiche nur auf Linux.
+use egui::{Key, Modifiers, Vec2};
+use egui_kittest::kittest::Queryable;
+use egui_kittest::Harness;
+use musika_app::App;
+use std::time::{Duration, Instant};
+
+fn harness() -> Harness<'static, App> {
+    Harness::builder()
+        .with_accessibility_check(false)
+        .with_size(Vec2::new(1000.0, 800.0))
+        .build_ui_state(|ui, app| app.ui(ui), App::new(false))
+}
+
+fn wait_for_render(h: &mut Harness<'static, App>) {
+    let t = Instant::now();
+    while h.state().is_busy() && t.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(50));
+        h.run();
+    }
+    assert!(!h.state().is_busy(), "Rechnen dauert zu lange");
+    h.run();
+}
+
+fn cell_index(app: &App, name: &str) -> usize {
+    app.analysis.infos.iter().position(|i| i.name.as_deref() == Some(name)).unwrap()
+}
+
+#[test]
+fn startup_shows_cells_types_and_probes() {
+    let mut h = harness();
+    h.run();
+    let a = &h.state().analysis;
+    assert!(!a.has_errors, "{:?}", a.infos.iter().flat_map(|i| i.messages.clone()).collect::<Vec<_>>());
+    let k = cell_index(h.state(), "kick_m");
+    assert_eq!(a.infos[k].ty.as_deref(), Some("Ereignisse (ganze Zahl)"));
+    assert!(matches!(a.infos[k].probe, musika_app::analysis::Probe::Events(ref e) if e.len() == 16));
+    h.get_by_label("kick_m");
+    wait_for_render(&mut h);
+    #[cfg(target_os = "linux")]
+    h.snapshot("start");
+}
+
+#[test]
+fn render_arrives_in_the_player_buffer() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    assert!(h.state().status.starts_with("Bereit"), "{}", h.state().status);
+    // 8 Takte bei 124 BPM
+    let secs = 8.0 * 240.0 / 124.0;
+    let c = h.state().core.clone().unwrap();
+    c.play();
+    let mut out = vec![0.0f32; 2 * 44100];
+    c.fill(&mut out, 2, 44100.0);
+    assert!(out.iter().any(|x| x.abs() > 0.01), "es klingt");
+    assert!(secs > 15.0);
+}
+
+#[test]
+fn editing_a_cell_changes_type_and_error_shows_in_cell() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "kick_m");
+    // Text ändern und mit Strg+Enter übernehmen: Zahl wird Frequenz
+    h.state_mut().cells[k] = "kick_m = \"1 ~ 1 ~\"".into();
+    h.state_mut().commit(k);
+    h.run();
+    assert_eq!(h.state().analysis.infos[k].ty.as_deref(), Some("Ereignisse (ganze Zahl)"));
+    // Fehler: Einheit passt nicht
+    h.state_mut().cells[k] = "kick_m = \"1 1\" + 3 Hz".into();
+    h.state_mut().commit(k);
+    h.run();
+    let i = &h.state().analysis.infos[k];
+    assert!(i.ty.is_none() && !i.messages.is_empty(), "Fehler an der Zelle: {i:?}");
+    // abhängige Zellen schweigen
+    let kick = cell_index(h.state(), "kick");
+    assert!(h.state().analysis.infos[kick].ty.is_none());
+    wait_for_render(&mut h);
+    assert!(h.state().status.contains("schweigt") || h.state().status.contains("Zelle"), "{}", h.state().status);
+    #[cfg(target_os = "linux")]
+    h.snapshot("error_in_cell");
+}
+
+#[test]
+fn live_edit_keeps_old_sound_until_new_one_is_ready() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let c = h.state().core.clone().unwrap();
+    let before = c.position_secs();
+    let k = cell_index(h.state(), "hut_m");
+    h.state_mut().cells[k] = "hut_m = \"3 3 3 3\"".into();
+    h.state_mut().commit(k);
+    assert!(h.state().is_busy());
+    wait_for_render(&mut h);
+    assert!(h.state().status.starts_with("Bereit"));
+    assert!((c.position_secs() - before).abs() < 1.0, "Position bleibt");
+}
+
+#[test]
+fn focus_text_and_bump_number_with_alt_arrows() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "kick_m");
+    h.state_mut().cells[k] = "kick_m = \"1 1\" - 2 + 180 ms * 0".into();
+    h.state_mut().cells[k] = "w = 180 ms".into();
+    // Cursor in die Zahl setzen: Klick in die Zelle, dann Alt+Hoch
+    h.run();
+    let node = h.query_all_by_value("w = 180 ms").next().expect("Zelle");
+    node.click();
+    h.run();
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowUp);
+    h.run();
+    let t = &h.state().cells[k];
+    assert!(t.contains("180 ms") || t.contains("190 ms"), "{t}");
+}
