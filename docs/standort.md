@@ -20,7 +20,7 @@ Was der Prototyp gegenüber dem Konzept schuldig bleibt, nach Gewicht:
 
 1. **Der Text ist die Wahrheit, nicht der Baum mit IDs.** Zellen sind Zeichenketten, die bei jeder Änderung
    neu gelesen werden. Damit gilt in der Werkbank genau das, was Quentin ausgeschlossen hat: Verweise laufen
-   über Namen, Umbenennen von Hand sprengt die Kette. Gespeichert wird `.mus`-Text statt der binären Projektdatei.
+   über Namen, Umbenennen von Hand sprengt die Kette.
    Der Kern kann es längst (IDs, Auflösen, Drucken); die App nutzt es nicht.
 2. **Der Editor ist ein nacktes Textfeld.** Keine Einfärbung, keine Formatierung, Vorschläge nur nach `|`.
    Die vier Fach-Editoren hängen am "ersten Literal der Zelle" und ändern Text durch Suchen und Ersetzen.
@@ -33,8 +33,10 @@ Was der Prototyp gegenüber dem Konzept schuldig bleibt, nach Gewicht:
 **E1 Baum ist Wahrheit, Text ist Ansicht.** Die Werkbank hält das Stück als Baum mit IDs. Der Text einer Zelle
 wird aus dem Baum gedruckt; eine Eingabe wird beim Übernehmen gelesen, aufgelöst und ersetzt den Teilbaum.
 Daraus folgt ohne Zusatzkonzept: Formatierung (der Drucker ist der Formatierer), Umbenennen an einer Stelle
-(alle Verwendungen drucken den neuen Namen), Rückgängig über den Kern, binäre Projektdatei; `.mus` bleibt
-Import und Export. Eine Zelle, die sich nicht lesen lässt, bleibt als Entwurf mit Meldung stehen, der letzte
+(alle Verwendungen drucken den neuen Namen), Rückgängig über den Kern. **Die Projektdatei bleibt Klartext**
+(`.mus`, Quentin 2026-12-21): Speichern druckt den Baum, Laden liest und löst auf. IDs leben nur in der
+laufenden Sitzung; die Datei ist mit jedem Editor lesbar und verträgt sich mit Git. Wer außerhalb der Werkbank
+von Hand umbenennt, muss alle Stellen selbst ändern. Eine Zelle, die sich nicht lesen lässt, bleibt als Entwurf mit Meldung stehen, der letzte
 gültige Stand klingt weiter.
 
 **E2 Ein Mechanismus für alle Editorhilfe: Knoten unter der Schreibmarke.** Der Drucker liefert zum Text eine
@@ -63,7 +65,7 @@ Reihenfolge ist Pflicht, jeder Schritt ein PR. GUI-Tests mit Bildern wie bisher.
 
 | Schritt | Inhalt | Abnahme |
 |---|---|---|
-| **6a Baum als Wahrheit** | App hält `Piece` statt Zeichenketten; Zelle = Definition. Drucker behält Kommentare (am Knoten oder an der Zeile) und liefert die Bereichstabelle. Übernehmen ersetzt den Teilbaum; Entwurfszustand bei Fehlern. Umbenennen (F2) als Befehl. Speichern binär (postcard), `.mus` als Import/Export. Rückgängig über `history` | Alle Stücke überleben Laden, Drucken, Laden unverändert; Umbenennen von `verse` in Stück 13 ändert alle Zellen und nichts am Klang |
+| **6a Baum als Wahrheit** | App hält `Piece` statt Zeichenketten; Zelle = Definition. Drucker behält Kommentare (am Knoten oder an der Zeile) und liefert die Bereichstabelle. Übernehmen ersetzt den Teilbaum; Entwurfszustand bei Fehlern. Umbenennen (F2) als Befehl. Speichern und Laden bleiben `.mus`-Klartext (gedruckter Baum, kein Binärformat). Rückgängig über `history` | Alle Stücke überleben Laden, Drucken, Laden unverändert; Umbenennen von `verse` in Stück 13 ändert alle Zellen und nichts am Klang |
 | **6b Formatierung** | Beim Übernehmen wird die Zelle neu gedruckt: einheitliche Abstände; Ketten über der Zeilenbreite brechen vor jedem `\|`; Listen von Bündeln ein Element je Zeile; `notes(...)` klappt zu einer Zeile zusammen, solange das Notenblatt offen ist | Stück 13 gedruckt ist lesbar ohne Handarbeit |
 | **6c Einfärbung nach Bedeutung** | Farbe eines Namens = Zeitform seines Typs (fest, Ereignisse, Signal, Funktion, Bündel), dieselben Farben wie Sonden und Spuren der Ablaufansicht. Einheiten gedämpft, Zusammenhangs-Eingänge (E3) eigene Farbe, Kommentare grau, Fehler unterstrichen am Knoten | Bild von Stück 1 und 13 |
 | **6d Knoten unter der Marke** | Leiste unter der Zelle zeigt den Pfad der umgebenden Knoten (anklickbar). Die Sonde zeigt den gewählten Teilausdruck (jeder Schritt einer Kette ist abhörbar und sichtbar). Der Fach-Editor gehört zum gewählten Knoten: Zahl (Regler, Ziehen auf der Zahl, Bereich aus der Einheit), Muster (Kacheln), `notes`, `curve`, Wahrheitswert (Schalter), Notenname (Klaviatur), Auswahl aus Liste (`minor`, `saw`). Editoren ändern den Knoten per Befehl, nicht den Text | Regler auf `150 Hz` mitten in der Bass-Zelle von Stück 13; Kacheln auf dem zweiten Muster einer Zelle |
