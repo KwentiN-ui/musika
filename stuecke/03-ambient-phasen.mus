@@ -13,4 +13,4 @@ links  = tupfer | wählen(tonart) | spielen(glas)
 rechts = tupfer | schnell(1.01) | wählen(tonart) | spielen(glas)     # driftet langsam weg
 
 fläche = [links, rechts] | tiefpass(600 Hz + 2 okt * sinus(0.03 Hz)) | hall(größe: 0.9)
-ausgang = fläche
+ausgang = fläche | begrenzen

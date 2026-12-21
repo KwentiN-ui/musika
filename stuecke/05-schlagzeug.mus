@@ -12,3 +12,4 @@ kit = [kick, snare, hut, hut_auf]
 groove = stapeln("1 ~ ~ 1 ~ ~ 1 ~", "~ ~ 2 ~ ~ ~ 2 ~", "3 3 4 3 3 3 4 [3 3]")
        | abschneiden(wert >= 3)        # ein neuer Hut beendet den vorigen
 schlagzeug = groove | wählen(kit) | spielen
+ausgang = schlagzeug | begrenzen
