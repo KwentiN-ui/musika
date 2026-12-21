@@ -63,6 +63,8 @@ pub struct Sel {
     pub end: usize,
     pub node: std::sync::Arc<musika_core::Node>,
     pub label: String,
+    /// Zellentext, auf den sich die Indizes beziehen
+    pub text: String,
 }
 
 struct RenameState {
@@ -166,7 +168,8 @@ impl App {
         let found = self.analysis.path_in_cell(k, text, start).into_iter().find(|n| n.start == start && n.end == end);
         match found {
             Some(n) => {
-                self.set_sel(Some(Sel { cell: k, start, end, node: n.node, label: n.label }));
+                let text = self.committed[k].clone();
+                self.set_sel(Some(Sel { cell: k, start, end, node: n.node, label: n.label, text }));
                 true
             }
             None => false,
@@ -189,11 +192,13 @@ impl App {
                 if self.sel.as_ref().is_some_and(|s| s.cell == k && s.start == n.start && s.end == n.end) {
                     return;
                 }
-                let sel = Sel { cell: k, start: n.start, end: n.end, node: n.node.clone(), label: n.label.clone() };
+                let text = self.committed[k].clone();
+                let sel =
+                    Sel { cell: k, start: n.start, end: n.end, node: n.node.clone(), label: n.label.clone(), text };
                 self.set_sel(Some(sel));
             }
             None => {
-                if self.sel.as_ref().is_some_and(|s| s.cell == k) {
+                if self.sel.is_some() {
                     self.set_sel(None);
                 }
             }
@@ -208,7 +213,15 @@ impl App {
     }
 
     pub fn reanalyze(&mut self) {
-        self.analysis = analyze(&self.lib, &self.cells, self.bars, self.from_bar);
+        // Gerechnet wird auf dem übernommenen Text; unübernommene Eingaben ändern die Zeilenzuordnung nicht.
+        self.analysis = analyze(&self.lib, &self.committed, self.bars, self.from_bar);
+        // Die Auswahl gilt nur, solange ihr Zellentext derselbe ist; Knoten und Sonde kommen aus der neuen Analyse.
+        if let Some(s) = self.sel.take() {
+            let same = self.committed.get(s.cell) == Some(&s.text);
+            if !same || !self.select_range(s.cell, s.start, s.end) {
+                self.set_sel(None);
+            }
+        }
     }
 
     pub fn load_source(&mut self, src: &str) {
@@ -907,6 +920,8 @@ impl App {
                                 (format!("{}{}{}", &cell[..a], new, &cell[b..]), Some((sel.start, sel.start + len)))
                             })
                         }
+                        // Ohne Auswahl: erstes Literal der Zelle. Hier bewusst `commit` statt Autoformat: beim Ziehen
+                        // soll sich der Text nicht bei jedem Bild neu setzen.
                         None => knob_row(ui, &cell)
                             .or_else(|| tile_row(ui, &cell))
                             .or_else(|| roll_row(ui, &cell))
@@ -1035,7 +1050,6 @@ fn curve_row(ui: &mut Ui, text: &str) -> Option<String> {
     None
 }
 
-/// Regler für `name = zahl [einheit]`; gibt den neuen Zellentext zurück, wenn er bewegt wurde.
 /// Byte-Index zu einem Zeichenindex.
 fn char_to_byte(s: &str, idx: usize) -> usize {
     s.char_indices().nth(idx).map_or(s.len(), |(b, _)| b)
@@ -1082,6 +1096,7 @@ fn number_slider(ui: &mut Ui, k: &crate::knob::Knob, text: &str) -> Option<Strin
     resp.changed().then(|| k.set(text, v))
 }
 
+/// Regler für `name = zahl [einheit]`; gibt den neuen Zellentext zurück, wenn er bewegt wurde.
 fn knob_row(ui: &mut Ui, text: &str) -> Option<String> {
     let k = crate::knob::find(text)?;
     let (lo, hi) = k.bounds();

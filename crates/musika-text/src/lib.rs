@@ -63,18 +63,6 @@ fn headers(src: &str) -> Vec<(String, Vec<String>)> {
 }
 
 impl Parsed {
-    /// Ausdrücke des Stücks, die die Stelle (Zeile, Spalte; 1-basiert, Spalte in Zeichen) umschließen,
-    /// vom größten zum kleinsten.
-    pub fn path_at(&self, line: usize, col: usize) -> Vec<&resolve::NodeSpan> {
-        let p = (line, col);
-        let mut v: Vec<&resolve::NodeSpan> =
-            self.nodes.iter().filter(|n| n.file == 0 && n.start <= p && p <= n.end).collect();
-        // größer = früherer Anfang oder späteres Ende; gleiche Bereiche behalten ihre Entstehungsfolge (innen zuerst)
-        v.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
-        v.dedup_by(|a, b| a.start == b.start && a.end == b.end);
-        v
-    }
-
     /// Prüft die Kopfzeilen `#! stage1: a b c`: Jede genannte Definition muss da sein und fehlerfrei lesbar.
     pub fn check_headers(&self) -> Vec<String> {
         let mut problems = vec![];

@@ -324,3 +324,20 @@ fn node_under_the_mark_shows_path_probe_and_editor() {
     h.run();
     assert_eq!(h.state().sel.as_ref().map(|s| s.label.as_str()), Some("2"));
 }
+
+#[test]
+fn selection_is_rechecked_after_the_cell_text_changes() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "kick_m");
+    h.state_mut().cells[k] = "kick_m = \"1 ~ 1 ~\" | fast(2)".into();
+    h.state_mut().commit(k);
+    let text = h.state().cells[k].clone();
+    let at = text.find("(2)").unwrap() + 1;
+    let n = h.state().analysis.path_in_cell(k, &text, at).pop().unwrap();
+    assert!(h.state_mut().select_range(k, n.start, n.end));
+    // anderer Text (länger): die alte Auswahl darf nicht an der alten Stelle weiterleben
+    h.state_mut().cells[k] = "kick_m = \"1 ~ 1 ~\" |    fast(2)".into();
+    h.state_mut().commit(k);
+    assert!(h.state().sel.is_none(), "{:?}", h.state().sel);
+}

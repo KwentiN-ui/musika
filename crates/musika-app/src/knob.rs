@@ -58,9 +58,10 @@ pub fn find(text: &str) -> Option<Knob> {
 pub fn find_bare(text: &str) -> Option<Knob> {
     let mut k = find(&format!("_ = {text}"))?;
     k.range = k.range.start - 4..k.range.end - 4;
-    // `3 * 4` und Ähnliches wurde schon abgelehnt; hier darf nichts hinter Zahl und Einheit stehen
-    let t = text.trim();
-    (!t.contains('#') && !t.contains('\n')).then_some(k)
+    // Zahl und Einheit müssen den ganzen Ausdruck ausfüllen (kein Kommentar, nichts dahinter)
+    let unit_len = k.unit.len();
+    (k.range.end + unit_len == text.trim_end().len() && k.range.start == text.len() - text.trim_start().len())
+        .then_some(k)
 }
 
 impl Knob {
