@@ -45,6 +45,7 @@ pub struct Resolver {
     def_sigs: HashMap<Id<Def>, Vec<SigParam>>,
     known_fields: HashSet<String>,
     library: HashSet<Id<Def>>,
+    in_library: bool,
     scopes: Vec<HashMap<String, LocalInfo>>,
     event_depth: usize,
 }
@@ -76,6 +77,7 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>) {
         def_sigs: HashMap::new(),
         known_fields: HashSet::new(),
         library: HashSet::new(),
+        in_library: false,
         scopes: vec![],
         event_depth: 0,
     };
@@ -107,6 +109,7 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>) {
         }
     }
     for (d, id) in defs.iter().zip(ids) {
+        r.in_library = d.file == 1;
         let node = match r.def_body(d, id) {
             Ok(n) => n,
             Err(mut e) => {
@@ -261,7 +264,9 @@ impl Resolver {
         };
         if let Some(ids) = self.globals.get(base) {
             // Eigene Definitionen haben Vorrang vor gleichnamigen der Bibliothek.
-            let own: Vec<Id<Def>> = ids.iter().copied().filter(|i| !self.library.contains(i)).collect();
+            // (Bibliotheksdefinitionen sehen zuerst ihre eigene Bibliothek.)
+            let want_library = self.in_library;
+            let own: Vec<Id<Def>> = ids.iter().copied().filter(|i| self.library.contains(i) == want_library).collect();
             if nth.is_none() && own.len() == 1 {
                 return Ok(Found::Def(own[0]));
             }

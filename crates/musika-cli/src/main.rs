@@ -40,18 +40,23 @@ fn main() -> ExitCode {
             for e in &parsed.errors {
                 eprint!("{}", e.render(if e.file == 1 { &lib } else { &src }));
             }
-            let problems = parsed.check_headers();
+            let (_checked, diags) = parsed.check();
+            for d in &diags {
+                eprint!("{}", musika_text::render_diagnostic(&parsed.project, d));
+            }
+            let problems = parsed.check_headers_typed();
             for p in &problems {
                 eprintln!("Kopfzeile: {p}");
             }
             let n = parsed.project.defs.iter().filter(|d| !d.library).count();
-            if parsed.errors.is_empty() && problems.is_empty() {
+            if parsed.errors.is_empty() && diags.is_empty() && problems.is_empty() {
                 println!("{file}: {n} Definitionen gelesen, keine Fehler");
                 ExitCode::SUCCESS
             } else {
                 println!(
-                    "{file}: {n} Definitionen, {} Fehler, {} Kopfzeilenprobleme",
+                    "{file}: {n} Definitionen, {} Lesefehler, {} Typfehler, {} Kopfzeilenprobleme",
                     parsed.errors.len(),
+                    diags.len(),
                     problems.len()
                 );
                 ExitCode::FAILURE
@@ -64,6 +69,16 @@ fn main() -> ExitCode {
             } else {
                 ExitCode::FAILURE
             }
+        }
+        "typen" => {
+            let (c, _) = parsed.check();
+            for d in parsed.project.defs.iter().filter(|d| !d.library) {
+                match c.def_types.get(&d.id) {
+                    Some(t) => println!("{}: {t}", d.name),
+                    None => println!("{}: (schweigt)", d.name),
+                }
+            }
+            ExitCode::SUCCESS
         }
         "definitionen" => {
             for n in parsed.valid_defs() {

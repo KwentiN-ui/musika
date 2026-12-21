@@ -1,0 +1,140 @@
+//! Typen der Sprache: Zahlen mit Dimension, Listen, Bündel, Signale und Ereignisse.
+use crate::builtins::BuiltinId;
+use crate::id::Id;
+use crate::model::{Def, FieldKey, Node};
+use std::fmt;
+use std::sync::Arc;
+
+/// Dimension einer Zahl. Frequenz, Zeit und Musikzeit sind Potenzen von Sekunde und Takt;
+/// Intervall und Pegel sind logarithmische Größen mit eigener Rechnung.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Dim {
+    /// `s^s * T^t`; `Phys { s: 0, t: 0 }` ist die Zahl ohne Einheit.
+    Phys {
+        s: i8,
+        t: i8,
+    },
+    Interval,
+    Level,
+}
+
+impl Dim {
+    pub const NONE: Dim = Dim::Phys { s: 0, t: 0 };
+    pub const TIME: Dim = Dim::Phys { s: 1, t: 0 };
+    pub const BARS: Dim = Dim::Phys { s: 0, t: 1 };
+    pub const FREQ: Dim = Dim::Phys { s: -1, t: 0 };
+
+    pub fn is_none(self) -> bool {
+        self == Dim::NONE
+    }
+
+    /// Name für Meldungen, mit Artikel-freier Form.
+    pub fn name(self) -> String {
+        match self {
+            Dim::NONE => "Zahl ohne Einheit".into(),
+            Dim::TIME => "Zeit".into(),
+            Dim::BARS => "Musikzeit".into(),
+            Dim::FREQ => "Frequenz".into(),
+            Dim::Interval => "Intervall".into(),
+            Dim::Level => "Pegel".into(),
+            Dim::Phys { s, t } => format!("Größe mit s^{s} und T^{t}"),
+        }
+    }
+}
+
+/// Mögliche Funktionswerte hinter einem `Ty::Func`.
+#[derive(Clone, Debug)]
+pub enum FuncRef {
+    Builtin(BuiltinId),
+    Def(Id<Def>),
+    /// Lambda: Knoten und die Typen der umgebenden Namen werden beim Prüfer gehalten.
+    Closure(Id<Node>),
+}
+
+impl PartialEq for FuncRef {
+    fn eq(&self, o: &Self) -> bool {
+        match (self, o) {
+            (FuncRef::Builtin(a), FuncRef::Builtin(b)) => a == b,
+            (FuncRef::Def(a), FuncRef::Def(b)) => a == b,
+            (FuncRef::Closure(a), FuncRef::Closure(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// Ereignisse: Wert, dazu weitere benannte Felder (`stärke` ist immer da).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EvTy {
+    pub value: Ty,
+    pub fields: Vec<(FieldKey, Ty)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ty {
+    Int,
+    Bool,
+    Text,
+    /// Art einer Skala (`dur`, `moll`, ...)
+    ScaleKind,
+    Num(Dim),
+    List(Box<Ty>),
+    Bundle(Vec<(FieldKey, Ty)>),
+    Func(Arc<Vec<FuncRef>>),
+    Sig(Box<Ty>),
+    Events(Box<EvTy>),
+}
+
+impl Ty {
+    pub const NUM: Ty = Ty::Num(Dim::NONE);
+
+    pub fn sig(t: Ty) -> Ty {
+        Ty::Sig(Box::new(t))
+    }
+    pub fn events(value: Ty) -> Ty {
+        Ty::Events(Box::new(EvTy { value, fields: vec![] }))
+    }
+    pub fn func(f: FuncRef) -> Ty {
+        Ty::Func(Arc::new(vec![f]))
+    }
+
+    /// Kurzname für Meldungen.
+    pub fn name(&self) -> String {
+        match self {
+            Ty::Int => "ganze Zahl".into(),
+            Ty::Bool => "Wahrheitswert".into(),
+            Ty::Text => "Text".into(),
+            Ty::ScaleKind => "Skalenart".into(),
+            Ty::Num(d) => d.name(),
+            Ty::List(t) => format!("Liste von {}", t.name_plural()),
+            Ty::Bundle(_) => "Bündel".into(),
+            Ty::Func(_) => "Funktion".into(),
+            Ty::Sig(t) => format!("Signal ({})", t.name()),
+            Ty::Events(e) => format!("Ereignisse ({})", e.value.name()),
+        }
+    }
+
+    fn name_plural(&self) -> String {
+        match self {
+            Ty::Int => "ganzen Zahlen".into(),
+            Ty::Num(Dim::FREQ) => "Frequenzen".into(),
+            Ty::Num(Dim::TIME) => "Zeiten".into(),
+            Ty::Func(_) => "Funktionen".into(),
+            t => t.name(),
+        }
+    }
+
+    /// Wert, wie er an einem Zeitpunkt aussieht: Signal und Ereignisse (gehalten) geben den inneren Typ.
+    pub fn at_time(&self) -> &Ty {
+        match self {
+            Ty::Sig(t) => t,
+            Ty::Events(e) => &e.value,
+            t => t,
+        }
+    }
+}
+
+impl fmt::Display for Ty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.name())
+    }
+}

@@ -7,6 +7,7 @@ pub mod lexer;
 pub mod parser;
 pub mod pattern;
 pub mod print;
+pub mod render;
 pub mod resolve;
 
 pub use error::ParseError;
@@ -79,6 +80,34 @@ impl Parsed {
         problems
     }
 
+    /// Prüft Typen. Fehler in Bibliotheksdefinitionen gehören nicht zum Stück und werden ausgelassen.
+    pub fn check(&self) -> (musika_core::Checked, Vec<musika_core::Diagnostic>) {
+        let c = musika_core::check(&self.project);
+        let own: Vec<_> =
+            c.diagnostics.iter().filter(|d| self.project.def(d.def).is_some_and(|x| !x.library)).cloned().collect();
+        (c, own)
+    }
+
+    /// Wie `check_headers`, verlangt aber zusätzlich, dass die genannten Definitionen typgeprüft sind.
+    pub fn check_headers_typed(&self) -> Vec<String> {
+        let mut problems = self.check_headers();
+        let (c, diags) = self.check();
+        for (key, names) in &self.headers {
+            if !key.starts_with("stufe") {
+                continue;
+            }
+            for n in names {
+                for d in self.project.defs.iter().filter(|d| !d.library && &d.name == n) {
+                    if c.silent.contains(&d.id) {
+                        let why: Vec<_> = diags.iter().filter(|x| x.def == d.id).map(|x| x.message.clone()).collect();
+                        problems.push(format!("{key}: `{n}` besteht die Typprüfung nicht: {}", why.join("; ")));
+                    }
+                }
+            }
+        }
+        problems
+    }
+
     /// Namen der eigenen Definitionen, die ohne Fehler gelesen wurden.
     pub fn valid_defs(&self) -> Vec<&str> {
         self.project
@@ -90,4 +119,5 @@ impl Parsed {
     }
 }
 
-pub use print::{print_def, print_project};
+pub use print::{print_def, print_def_marked, print_node, print_project};
+pub use render::render_diagnostic;

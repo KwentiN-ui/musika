@@ -28,8 +28,21 @@ pub fn print_def(p: &Project, d: &Def) -> String {
     Printer::new(p).def(d)
 }
 
+/// Text eines Knotens (für Meldungen).
+pub fn print_node(p: &Project, n: &Node) -> String {
+    Printer::new(p).expr(n, -1)
+}
+
+/// Definition mit einem markierten Knoten: Beginn `\u{1}`, Ende `\u{2}`.
+pub fn print_def_marked(p: &Project, d: &Def, mark: Id<Node>) -> String {
+    let mut pr = Printer::new(p);
+    pr.mark = Some(mark);
+    pr.def(d)
+}
+
 struct Printer<'a> {
     p: &'a Project,
+    mark: Option<Id<Node>>,
     names: HashMap<Id<Local>, String>,
     lambdas: HashMap<Id<Local>, Vec<Id<Local>>>,
 }
@@ -73,7 +86,7 @@ fn num_text(v: f64, u: Unit) -> String {
 
 impl<'a> Printer<'a> {
     fn new(p: &'a Project) -> Self {
-        let mut me = Printer { p, names: HashMap::new(), lambdas: HashMap::new() };
+        let mut me = Printer { p, mark: None, names: HashMap::new(), lambdas: HashMap::new() };
         for d in &p.defs {
             me.collect(&d.body);
         }
@@ -200,6 +213,15 @@ impl<'a> Printer<'a> {
 
     /// `ctx`: Bindungsstärke der Umgebung. -1 = frei, 0 = Kettenglied, 1 Vergleich, 2 Summe, 3 Produkt, 4 Vorzeichen, 5 Nachsatz.
     fn expr(&self, n: &Node, ctx: i8) -> String {
+        let s = self.expr_inner(n, ctx);
+        if self.mark == Some(n.id) {
+            format!("\u{1}{s}\u{2}")
+        } else {
+            s
+        }
+    }
+
+    fn expr_inner(&self, n: &Node, ctx: i8) -> String {
         match &n.expr {
             Expr::Lit(l) => match l {
                 Lit::Int(i) => i.to_string(),
