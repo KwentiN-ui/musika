@@ -134,6 +134,8 @@ enum Expect {
     Int,
     Freq,
     Time,
+    /// Musikzeit in Takten (`8 bar`, bloße Zahl zählt Takte)
+    Bars,
     Level,
     Bool,
     /// Tonsignal: number without unit (als Signal)
@@ -191,6 +193,7 @@ fn expect_name(e: Expect) -> &'static str {
         Expect::Int => "an integer",
         Expect::Freq => "a frequency",
         Expect::Time => "a time",
+        Expect::Bars => "a musical time (e.g. `8 bar`)",
         Expect::Level => "a level",
         Expect::Bool => "a truth value",
         Expect::Audio => "an audio signal",
@@ -824,6 +827,7 @@ impl Cx<'_> {
             Expect::Int => matches!(leaf, Ty::Int),
             Expect::Freq => dim_of(leaf) == Some(Dim::FREQ),
             Expect::Time => matches!(dim_of(leaf), Some(Dim::TIME | Dim::BARS)),
+            Expect::Bars => matches!(dim_of(leaf), Some(Dim::BARS | Dim::NONE)),
             Expect::Level => dim_of(leaf) == Some(Dim::Level),
             Expect::Bool => matches!(leaf, Ty::Bool),
         };
@@ -1244,6 +1248,135 @@ impl Cx<'_> {
                 }
                 Ok(Ty::Bundle(fs))
             }
+            B::Ersetzen => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                let from = self.need(call, b, tys, P::Von)?;
+                self.expect(name, from, P::Von, Expect::Bars)?;
+                if let Some(to) = Self::get(tys, P::Bis) {
+                    self.expect(name, to, P::Bis, Expect::Bars)?;
+                }
+                let r = self.need(call, b, tys, P::Durch)?;
+                let rev = self.events_of(b, r)?.clone();
+                self.join_events(&r.node, ev, rev, "replace")
+            }
+            B::Überlagern => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                let o = self.need(call, b, tys, P::B)?;
+                let oev = self.events_of(b, o)?.clone();
+                self.join_events(&o.node, ev, oev, "overlay")
+            }
+            B::Bei => {
+                let t = self.need(call, b, tys, P::Zeit)?;
+                self.expect(name, t, P::Zeit, Expect::Bars)?;
+                let v = self.need(call, b, tys, P::Wert)?;
+                self.events_of(b, v)?;
+                use crate::builtins::BuiltinField as F;
+                Ok(Ty::Bundle(vec![
+                    (FieldKey::Builtin(F::Beginn), Ty::Num(Dim::BARS)),
+                    (FieldKey::Builtin(F::Wert), v.ty.clone()),
+                ]))
+            }
+            B::Anordnung => {
+                let l = self.need(call, b, tys, P::Liste)?;
+                let Ty::List(e) = &l.ty else {
+                    return Err(self.report(
+                        &l.node,
+                        format!("`arrangement` expects a list of `at(...)`, found: {}", l.ty.name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                use crate::builtins::BuiltinField as F;
+                match &**e {
+                    Ty::Bundle(fs) => match fs.iter().find(|(k, _)| *k == FieldKey::Builtin(F::Wert)) {
+                        Some((_, Ty::Events(ev))) => Ok(Ty::Events(ev.clone())),
+                        _ => Err(self.report(
+                            &l.node,
+                            "`arrangement` expects a list of `at(time, pattern)`",
+                            None,
+                            vec![],
+                        )),
+                    },
+                    t => Err(self.report(
+                        &l.node,
+                        format!("`arrangement` expects a list of `at(...)`, found list of {}", t.name()),
+                        None,
+                        vec![],
+                    )),
+                }
+            }
+            B::AmEnde | B::AmAnfang => {
+                let a = self.need(call, b, tys, P::In)?;
+                let Ty::Bundle(mut fs) = a.ty.clone() else {
+                    return Err(self.report(
+                        &a.node,
+                        format!("`{name}` expects a bundle, found: {}", a.ty.name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                let d = self.need(call, b, tys, P::Dauer)?;
+                self.expect(name, d, P::Dauer, Expect::Bars)?;
+                for t in tys {
+                    let ParamKey::Field(k) = t.key else { continue };
+                    let new = match fs.iter().find(|(x, _)| *x == k) {
+                        Some((_, old)) => match (old, &t.ty) {
+                            (Ty::Events(x), Ty::Events(y)) => {
+                                let value = unify(&x.value, &y.value).ok_or_else(|| {
+                                    self.report(
+                                        &t.node,
+                                        format!("`{name}` mixes {} and {}", old.name(), t.ty.name()),
+                                        None,
+                                        vec![],
+                                    )
+                                })?;
+                                let fields = x.fields.iter().filter(|f| y.fields.contains(f)).cloned().collect();
+                                Ty::Events(Box::new(EvTy { value, fields }))
+                            }
+                            (o, n) => unify(o, n).unwrap_or_else(|| n.clone()),
+                        },
+                        None => t.ty.clone(),
+                    };
+                    fs.retain(|(x, _)| *x != k);
+                    fs.push((k, new));
+                }
+                Ok(Ty::Bundle(fs))
+            }
+            B::Jeder => {
+                let a = self.need(call, b, tys, P::In)?;
+                let Ty::List(elem) = &a.ty else {
+                    return Err(self.report(
+                        &a.node,
+                        format!("`each` expects a list, found: {}", a.ty.name()),
+                        Some("Apply `each` to the list of sections before `sequence`.".into()),
+                        vec![],
+                    ));
+                };
+                let f = self.need(call, b, tys, P::F)?;
+                let Ty::Func(cands) = &f.ty else {
+                    return Err(self.report(
+                        &f.node,
+                        format!("`each` expects a function for `f`, found: {}", f.ty.name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                let mut acc: Option<Ty> = None;
+                for c in cands.iter() {
+                    let t = self.apply(
+                        call,
+                        c,
+                        &[TArg { key: ParamKey::Builtin(P::In), ty: (**elem).clone(), node: a.node.clone() }],
+                    )?;
+                    acc = Some(match acc {
+                        None => t,
+                        Some(x) => unify(&x, &t).unwrap_or(t),
+                    });
+                }
+                Ok(Ty::List(Box::new(acc.ok_or(Fail::Silent)?)))
+            }
             B::Nur | B::Ohne => {
                 let a = self.need(call, b, tys, P::In)?;
                 let Ty::Bundle(mut fs) = a.ty.clone() else {
@@ -1385,6 +1518,19 @@ impl Cx<'_> {
         out.extend(labels.into_iter().map(|(l, _)| (l, section.clone())));
         out.extend(meta.map(|k| (k, bars.clone())));
         Ok(Ty::Flow(out))
+    }
+
+    fn join_events(&mut self, node: &Node, a: EvTy, b: EvTy, what: &str) -> R {
+        let Some(value) = unify(&a.value, &b.value) else {
+            return Err(self.report(
+                node,
+                format!("`{what}` mixes events of {} and {}", a.value.name(), b.value.name()),
+                None,
+                vec![],
+            ));
+        };
+        let fields = a.fields.iter().filter(|f| b.fields.contains(f)).cloned().collect();
+        Ok(Ty::Events(Box::new(EvTy { value, fields })))
     }
 
     fn spielen(&mut self, call: &Arc<Node>, tys: &[TArg]) -> R {

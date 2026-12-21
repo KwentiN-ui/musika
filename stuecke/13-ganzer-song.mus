@@ -16,12 +16,12 @@ verse = { length: 16 bar, chords: "1 6 4 5" | slow(4), drum_parts: root_note, ba
 hook = verse | change(chords: "4 5 6 6" | slow(4), melody: hooks, pad: true)
 intro   = verse | only(chords, bass) | change(length: 8 bar, opening: ramp(0, 1))
 bridge  = { length: 8 bar, chords: "6 6 4 4" | slow(4), pad: true, opening: ramp(1, 0.2) }
-outro   = hook | only(chords, pad, melody) | change(length: 8 bar, lautstärke: ramp(1, 0))
+outro   = hook | only(chords, pad, melody) | change(length: 8 bar, volume: ramp(1, 0))
 
 # --- Form -------------------------------------------------------------------
 s2 = verse | change(
         bass:    riff | every(4, reverse),
-        melody: vocals | replace(decay: 12 bar, replacement: "5 6 8 ~ | 9 ~ ~ ~ | 8 ~ 7 ~ | 5 ~ ~ ~"))   # anderer Schluss
+        melody: vocals | replace(from: 12 bar, replacement: "5 6 8 ~ | 9 ~ ~ ~ | 8 ~ 7 ~ | 5 ~ ~ ~"))   # anderer Schluss
 r2 = hook | change(drum_parts: stack(root_note, "~ 4 ~ 4"))
 r3 = hook | change(key: scale(b3, minor))                                                  # Rückung
 
@@ -46,4 +46,4 @@ pad   = (chords + [0, 2, 4]) | where(flow.pad) | pick(key) | play(wide)
 
 duck   = 1 - 0.7 * (flow.drum_parts | where(value == 1) | trigger(decay(160 ms)))
 output  = [drum_parts, bass * duck, melody, pad * duck * 0.6]
-         | sum | times(flow.lautstärke | fallback(1)) | limit
+         | sum | times(flow.volume | fallback(1)) | limit
