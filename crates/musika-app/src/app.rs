@@ -43,6 +43,8 @@ pub struct App {
     edit_clock: Option<(usize, std::time::Instant)>,
     /// Zelle, in der gerade im Fach-Editor gezogen wird (Text läuft mit, übernommen wird beim Loslassen)
     drag_cell: Option<usize>,
+    /// Zeiten der Ausdrucks-Punkte einer Kurvenzelle: (Zelle, Text bei der Analyse, Zeit je Punkt)
+    curve_times: Option<(usize, String, Vec<Option<f64>>)>,
     sel_probe: Option<Probe>,
     /// Zuletzt geladene oder gespeicherte Datei
     pub path: Option<std::path::PathBuf>,
@@ -119,6 +121,7 @@ impl App {
             sel: None,
             edit_clock: None,
             drag_cell: None,
+            curve_times: None,
             sel_probe: None,
             path: None,
             dialog: None,
@@ -195,6 +198,29 @@ impl App {
     }
 
     /// Wählt den Ausdruck `start..end` der Zelle `k` (Zeichenindizes im übernommenen Text), falls es ihn gibt.
+    /// Zeiten der Zeitausdrücke einer Kurve in Zelle `k`, gerechnet am zuletzt übernommenen Text.
+    pub fn curve_times_for(&mut self, k: usize) -> Vec<Option<f64>> {
+        let committed = &self.committed[k];
+        if let Some((ck, ct, v)) = &self.curve_times {
+            if *ck == k && ct == committed {
+                return v.clone();
+            }
+        }
+        let v: Vec<Option<f64>> = match crate::curve::find(committed) {
+            Some(c) => c
+                .points
+                .iter()
+                .map(|p| match p.t {
+                    crate::curve::At::Expr(_) => self.analysis.time_of(k, committed, p.t_range.clone()),
+                    _ => None,
+                })
+                .collect(),
+            None => vec![],
+        };
+        self.curve_times = Some((k, committed.clone(), v.clone()));
+        v
+    }
+
     pub fn select_range(&mut self, k: usize, start: usize, end: usize) -> bool {
         let Some(text) = self.committed.get(k) else { return false };
         let found = self.analysis.path_in_cell(k, text, start).into_iter().find(|n| n.start == start && n.end == end);
@@ -247,6 +273,7 @@ impl App {
     pub fn reanalyze(&mut self) {
         // Gerechnet wird auf dem übernommenen Text; unübernommene Eingaben ändern die Zeilenzuordnung nicht.
         self.analysis = analyze(&self.lib, &self.committed, self.bars, self.from_bar);
+        self.curve_times = None;
         // Die Auswahl gilt nur, solange ihr Zellentext derselbe ist; Knoten und Sonde kommen aus der neuen Analyse.
         if let Some(s) = self.sel.take() {
             let same = self.committed.get(s.cell) == Some(&s.text);
@@ -958,11 +985,12 @@ impl App {
                 let mut pattern_shown = false;
                 if !live || editing {
                     let cell = self.cells[k].clone();
+                    let times = self.curve_times_for(k);
                     // Fach-Editor: ersetzt nur den Textbereich seines Knotens (ohne Auswahl: erstes Literal der Zelle)
                     let (shown, keep) = match &sel {
                         Some(sel) => {
                             let (a, b) = (char_to_byte(&cell, sel.start), char_to_byte(&cell, sel.end));
-                            let mut sh = node_editor(ui, &cell[a..b]);
+                            let mut sh = node_editor(ui, &cell[a..b], &[]);
                             let mut keep = None;
                             if let Some(t) = sh.as_mut().and_then(|s| s.text.as_mut()) {
                                 keep = Some(sel.start + t.chars().count());
@@ -970,7 +998,7 @@ impl App {
                             }
                             (sh, keep)
                         }
-                        None => (cell_editor(ui, &cell), None),
+                        None => (cell_editor(ui, &cell, &times), None),
                     };
                     if let Some(sh) = shown {
                         pattern_shown = sh.pattern;
@@ -1031,7 +1059,7 @@ fn char_to_byte(s: &str, idx: usize) -> usize {
 }
 
 /// Fach-Editor für den Text eines einzelnen Ausdrucks: Zahl, Wahrheitswert, Muster, Notenblatt, Kurve.
-fn node_editor(ui: &mut Ui, sub: &str) -> Option<Shown> {
+fn node_editor(ui: &mut Ui, sub: &str, times: &[Option<f64>]) -> Option<Shown> {
     let changed = |t: Option<String>| t.map(|t| Shown { text: Some(t), finished: true, pattern: false });
     if let Some(k) = crate::knob::find_bare(sub) {
         return changed(number_slider(ui, &k, sub));
@@ -1054,7 +1082,7 @@ fn node_editor(ui: &mut Ui, sub: &str) -> Option<Shown> {
         });
         return changed(chosen.filter(|c| c != sub));
     }
-    pattern_editor(ui, sub).or_else(|| blatt_editor(ui, sub))
+    pattern_editor(ui, sub).or_else(|| blatt_editor(ui, sub, times))
 }
 
 /// Ergebnis eines Fach-Editors in diesem Bild.
@@ -1067,8 +1095,8 @@ struct Shown {
 }
 
 /// Notenblatt oder Kurve, wenn der Text eines enthält.
-fn blatt_editor(ui: &mut Ui, text: &str) -> Option<Shown> {
-    let out = crate::sheet::note_sheet(ui, text).or_else(|| crate::sheet::curve_sheet(ui, text))?;
+fn blatt_editor(ui: &mut Ui, text: &str, times: &[Option<f64>]) -> Option<Shown> {
+    let out = crate::sheet::note_sheet(ui, text).or_else(|| crate::sheet::curve_sheet(ui, text, times))?;
     Some(Shown { text: out.text, finished: out.finished, pattern: false })
 }
 
@@ -1077,11 +1105,11 @@ fn pattern_editor(ui: &mut Ui, text: &str) -> Option<Shown> {
 }
 
 /// Fach-Editor für das erste passende Literal der Zelle (ohne Auswahl).
-fn cell_editor(ui: &mut Ui, cell: &str) -> Option<Shown> {
+fn cell_editor(ui: &mut Ui, cell: &str, times: &[Option<f64>]) -> Option<Shown> {
     let changed = |t: Option<String>| t.map(|t| Shown { text: Some(t), finished: true, pattern: false });
     knob_row(ui, cell)
         .map(|t| changed(Some(t)))
-        .unwrap_or_else(|| pattern_editor(ui, cell).or_else(|| blatt_editor(ui, cell)))
+        .unwrap_or_else(|| pattern_editor(ui, cell).or_else(|| blatt_editor(ui, cell, times)))
 }
 
 /// Besteht der Zellentext (ohne Kommentare) nur aus `name = "muster"`?

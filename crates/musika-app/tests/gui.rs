@@ -541,9 +541,9 @@ fn dragging_a_note_in_the_note_sheet_moves_it_in_time_and_value() {
     let k = cell_index(h.state(), "melody");
     // Linksklick auf eine Note löscht nicht
     let before = h.state().cells[k].clone();
-    pointer(&mut h, 400.0, 309.0, None);
-    pointer(&mut h, 400.0, 309.0, Some(true));
-    pointer(&mut h, 400.0, 309.0, Some(false));
+    pointer(&mut h, 320.0, 309.0, None);
+    pointer(&mut h, 320.0, 309.0, Some(true));
+    pointer(&mut h, 320.0, 309.0, Some(false));
     h.step();
     assert_eq!(h.state().cells[k], before);
     // erste Note (Zeit 0, Wert 1) um eine Viertel nach rechts und eine Zeile nach oben ziehen
@@ -566,8 +566,8 @@ fn dragging_a_curve_point_changes_its_value() {
     h.run();
     h.run();
     let k = cell_index(h.state(), "tension");
-    pointer(&mut h, 341.0, 263.0, None);
-    pointer(&mut h, 341.0, 263.0, Some(true));
+    pointer(&mut h, 341.0, 272.0, None);
+    pointer(&mut h, 341.0, 272.0, Some(true));
     pointer(&mut h, 341.0, 290.0, None);
     pointer(&mut h, 341.0, 305.0, None);
     h.step();
@@ -575,4 +575,92 @@ fn dragging_a_curve_point_changes_its_value() {
     h.step();
     let t = h.state().cells[k].clone();
     assert!(t.contains("at(2 bar,") && !t.contains("at(2 bar, 1)"), "{t}");
+}
+
+fn song13() -> String {
+    include_str!("../../../stuecke/13-ganzer-song.mus").to_string()
+}
+
+#[test]
+fn the_song_cells_open_in_the_note_sheet_and_the_curve_editor() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source(&song13());
+    h.run();
+    h.run();
+    let v = cell_index(h.state(), "vocals");
+    let t = cell_index(h.state(), "tension");
+    let vocals = h.state().cells[v].clone();
+    assert_eq!(musika_app::roll::find(&vocals).expect("note sheet for vocals").notes.len(), 28);
+    let tension = h.state().cells[t].clone();
+    let c = musika_app::curve::find(&tension).expect("curve editor for tension");
+    assert_eq!(c.points.len(), 5);
+    let times = h.state_mut().curve_times_for(t);
+    assert_eq!(times.len(), 5);
+    assert!(times[1..].iter().all(|t| t.is_some()), "{times:?}");
+    assert!(times[1].unwrap() > 0.0 && times[4].unwrap() > times[3].unwrap(), "{times:?}");
+}
+
+#[test]
+fn a_note_dragged_past_the_end_does_not_run_away() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\nmelody = notes({ start: 0 bar, duration: 1/4 bar, value: 1 }, { start: 1/2 bar, duration: 1/4 bar, value: 3 }, { start: 1 bar, duration: 1/2 bar, value: 2 })\n");
+    h.run();
+    h.run();
+    let k = cell_index(h.state(), "melody");
+    pointer(&mut h, 320.0, 309.0, None);
+    pointer(&mut h, 320.0, 309.0, Some(true));
+    pointer(&mut h, 700.0, 309.0, None);
+    pointer(&mut h, 985.0, 309.0, None);
+    h.step();
+    let held = h.state().cells[k].clone();
+    for _ in 0..10 {
+        h.step();
+    }
+    assert_eq!(h.state().cells[k], held, "axis must stay put while the mouse is still");
+    pointer(&mut h, 985.0, 309.0, Some(false));
+    h.step();
+    let end = h.state().cells[k].clone();
+    let r = musika_app::roll::find(&end).unwrap();
+    let last = r.notes.iter().map(|n| n.start.f() + n.dur.f()).fold(0.0, f64::max);
+    assert!(last <= 4.0 + 1e-9, "{end}");
+}
+
+#[test]
+fn dragging_the_lowest_value_down_and_the_highest_curve_point_up_stays_put() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\ntension = curve([at(0 bar, 0), at(2 bar, 1), at(6 bar, 0.4)])\n");
+    h.run();
+    h.run();
+    let k = cell_index(h.state(), "tension");
+    // der höchste Punkt wird nach unten gezogen und bleibt still: der Wert darf nicht weiterlaufen
+    pointer(&mut h, 341.0, 272.0, None);
+    pointer(&mut h, 341.0, 272.0, Some(true));
+    pointer(&mut h, 341.0, 320.0, None);
+    h.step();
+    let held = h.state().cells[k].clone();
+    for _ in 0..10 {
+        h.step();
+    }
+    assert_eq!(h.state().cells[k], held);
+    pointer(&mut h, 341.0, 320.0, Some(false));
+    h.step();
+}
+
+#[test]
+fn song_vocals_and_tension_show_their_editors() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source(&song13());
+    h.run();
+    for name in ["vocals", "tension"] {
+        let k = cell_index(h.state(), name);
+        h.state_mut().scroll_to = Some(k);
+        h.run();
+        h.run();
+        #[cfg(target_os = "linux")]
+        h.snapshot(format!("song_{name}"));
+    }
 }

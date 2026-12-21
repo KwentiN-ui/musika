@@ -111,6 +111,19 @@ impl Analysis {
             .collect()
     }
 
+    /// Wert eines Zeitausdrucks (Takte) im Byte-Bereich `range` der Zelle `k` (Text wie analysiert).
+    pub fn time_of(&self, k: usize, cell: &str, range: std::ops::Range<usize>) -> Option<f64> {
+        let (cs, ce) = (cell[..range.start].chars().count(), cell[..range.end].chars().count());
+        let n = self.path_in_cell(k, cell, cs).into_iter().find(|n| n.start == cs && n.end == ce)?;
+        let it = self.interp.as_ref()?;
+        match it.eval(&n.node, &musika_eval::Env::default()).ok()? {
+            Value::Takt(t) => Some(ratio_f(t)),
+            Value::Int(i) => Some(i as f64),
+            Value::Num(x, _) => Some(x),
+            _ => None,
+        }
+    }
+
     /// Sonde auf einem Teilausdruck (ohne Zusammenhang von Funktionsparametern und Blockvariablen).
     pub fn probe_node(&self, node: &std::sync::Arc<musika_core::Node>) -> Probe {
         let Some(it) = &self.interp else { return Probe::None };

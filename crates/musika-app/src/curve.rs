@@ -3,11 +3,29 @@
 use crate::roll::Frac;
 use std::ops::Range;
 
+/// Zeit eines Punkts: fest (Bruch von Takten) oder ein Ausdruck, der unverändert im Text bleibt.
+#[derive(Clone, Debug, PartialEq)]
+pub enum At {
+    Fixed(Frac),
+    Expr(String),
+}
+
+impl At {
+    fn text(&self) -> String {
+        match self {
+            At::Fixed(t) => t.text(),
+            At::Expr(e) => e.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Point {
     /// Byte-Bereich von `at(...)`
     pub range: Range<usize>,
-    pub t: Frac,
+    /// Byte-Bereich des Zeitausdrucks
+    pub t_range: Range<usize>,
+    pub t: At,
     pub v: f64,
 }
 
@@ -30,8 +48,21 @@ fn parse_time(s: &str) -> Option<Frac> {
     }
 }
 
-/// Die erste `curve([...])` der Zelle (außerhalb von Kommentaren); nur wenn alle Punkte
-/// `at(zeit, zahl)` mit einfachen Zahlen sind.
+/// Leerraum und Zeilenkommentare ab `rest` überspringen.
+fn skip_blank(text: &str, mut rest: usize) -> usize {
+    loop {
+        let tail = &text[rest..];
+        rest += tail.len() - tail.trim_start().len();
+        if text[rest..].starts_with('#') {
+            rest = text[rest..].find('\n').map_or(text.len(), |n| rest + n);
+        } else {
+            return rest;
+        }
+    }
+}
+
+/// Die erste `curve([...])` der Zelle (außerhalb von Kommentaren); nur wenn alle Punkte `at(zeit, zahl)` mit einer
+/// einfachen Zahl als Wert sind. Die Zeit darf ein Ausdruck sein (`flow.r1.start`).
 pub fn find(text: &str) -> Option<Curve> {
     let mut pos = 0;
     let head = "curve([";
@@ -49,9 +80,7 @@ pub fn find(text: &str) -> Option<Curve> {
     let mut points = vec![];
     let mut rest = call;
     loop {
-        let tail = &text[rest..];
-        let skip = tail.len() - tail.trim_start().len();
-        rest += skip;
+        rest = skip_blank(text, rest);
         let tail = &text[rest..];
         if tail.starts_with(']') {
             return Some(Curve { points, close: rest });
@@ -59,14 +88,35 @@ pub fn find(text: &str) -> Option<Curve> {
         if !tail.starts_with("at(") {
             return None;
         }
-        let end = tail.find(')')?;
-        let inner = &tail[3..end];
-        let (t, v) = inner.split_once(',')?;
-        points.push(Point { range: rest..rest + end + 1, t: parse_time(t)?, v: v.trim().parse().ok()? });
+        // schließende Klammer von at( mit Verschachtelung
+        let (mut depth, mut end, mut comma) = (0i32, None, None);
+        for (i, c) in tail.char_indices().skip(2) {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i);
+                        break;
+                    }
+                }
+                ',' if depth == 1 => comma = Some(i),
+                '"' | '#' => return None,
+                _ => {}
+            }
+        }
+        let (end, comma) = (end?, comma?);
+        let t_text = &tail[3..comma];
+        let t = match parse_time(t_text) {
+            Some(f) => At::Fixed(f),
+            None if !t_text.trim().is_empty() => At::Expr(t_text.trim().to_string()),
+            None => return None,
+        };
+        let lead = t_text.len() - t_text.trim_start().len();
+        let t_range = rest + 3 + lead..rest + 3 + lead + t_text.trim().len();
+        points.push(Point { range: rest..rest + end + 1, t_range, t, v: tail[comma + 1..end].trim().parse().ok()? });
         rest += end + 1;
-        let tail = &text[rest..];
-        let skip = tail.len() - tail.trim_start().len();
-        rest += skip;
+        rest = skip_blank(text, rest);
         if text[rest..].starts_with(',') {
             rest += 1;
         }
@@ -80,10 +130,19 @@ fn num(v: f64) -> String {
 
 impl Curve {
     /// Alle Punkte neu schreiben (in der gegebenen Reihenfolge); der Text davor und dahinter bleibt.
-    pub fn write(&self, text: &str, pts: &[(Frac, f64)]) -> String {
+    pub fn write(&self, text: &str, pts: &[(At, f64)]) -> String {
+        let new: Vec<String> = pts.iter().map(|(t, v)| format!("at({}, {})", t.text(), num(*v))).collect();
+        if new.len() == self.points.len() && !new.is_empty() {
+            // gleiche Anzahl: nur die Punkte ersetzen, Kommentare und Umbrüche dazwischen bleiben
+            let mut out = text.to_string();
+            for (p, t) in self.points.iter().zip(&new).rev() {
+                out.replace_range(p.range.clone(), t);
+            }
+            return out;
+        }
         let start = self.points.first().map_or(self.close, |p| p.range.start);
-        let body: Vec<String> = pts.iter().map(|&(t, v)| format!("at({}, {})", t.text(), num(v))).collect();
-        format!("{}{}{}", &text[..start], body.join(", "), &text[self.close..])
+        let end = self.points.last().map_or(self.close, |p| p.range.end);
+        format!("{}{}{}", &text[..start], new.join(", "), &text[end..])
     }
 
     pub fn add(&self, text: &str, t: Frac, v: f64) -> String {
@@ -136,12 +195,24 @@ mod tests {
     fn reads_and_edits() {
         let c = find(SRC).unwrap();
         assert_eq!(c.points.len(), 3);
-        assert_eq!((c.points[2].t, c.points[2].v), (Frac(8, 1), 0.5));
+        assert_eq!((c.points[2].t.clone(), c.points[2].v), (At::Fixed(Frac(8, 1)), 0.5));
         let t = c.add(SRC, Frac(6, 1), 0.25);
         assert!(t.contains("at(8 bar, 0.5), at(6 bar, 0.25)]) | smooth"), "{t}");
         let t = c.remove(SRC, 1).unwrap();
         assert!(t.contains("curve([at(0 bar, 0), at(8 bar, 0.5)])"), "{t}");
         assert!(find("t = curve([at(0 bar, marks.x)])").is_none());
+        let src =
+            "t = curve([  # song\n  at(0 bar, 0.3),\n  at(flow.r1.start, 0.6),  # verse\n  at(f(2, 3) + 1 bar, 1),\n])";
+        let c = find(src).unwrap();
+        assert_eq!(c.points.len(), 3);
+        assert_eq!(c.points[1].t, At::Expr("flow.r1.start".into()));
+        assert_eq!(c.points[2].t, At::Expr("f(2, 3) + 1 bar".into()));
+        let pts: Vec<_> = c.points.iter().map(|p| (p.t.clone(), p.v)).collect();
+        assert_eq!(c.write(src, &pts), src);
+        let mut moved = pts.clone();
+        moved[1].1 = 0.2;
+        let t = c.write(src, &moved);
+        assert!(t.contains("at(flow.r1.start, 0.2),  # verse") && t.contains("# song"), "{t}");
         assert!(find("# curve([at(0 bar, 1)])\nt = 1").is_none());
         assert_eq!(find("t = curve([])").unwrap().add("t = curve([])", Frac(0, 1), 1.0), "t = curve([at(0 bar, 1)])");
     }

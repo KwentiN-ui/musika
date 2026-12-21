@@ -89,9 +89,15 @@ pub fn find(text: &str) -> Option<Roll> {
         break i + "notes(".len();
     };
     let (mut depth, mut open, mut notes, mut close) = (0i32, None, vec![], None);
+    let mut skip_to = 0;
     for (i, c) in text[call..].char_indices() {
         let i = i + call;
+        if i < skip_to {
+            continue;
+        }
         match c {
+            // Zeilenkommentar zwischen den Bündeln: überspringen
+            '#' if depth == 0 => skip_to = text[i..].find('\n').map_or(text.len(), |n| i + n),
             '{' => {
                 if depth == 0 {
                     open = Some(i);
@@ -108,7 +114,7 @@ pub fn find(text: &str) -> Option<Roll> {
                 close = Some(i);
                 break;
             }
-            '(' | '[' | '"' | '#' if depth == 0 => return None,
+            '(' | '[' | '"' if depth == 0 => return None,
             _ => {}
         }
     }
@@ -122,9 +128,18 @@ fn note_text(start: Frac, dur: Frac, value: i64) -> String {
 impl Roll {
     /// Alle Noten neu schreiben (Zeit, Dauer, Wert); der Text davor und dahinter bleibt.
     pub fn write(&self, text: &str, notes: &[(Frac, Frac, i64)]) -> String {
+        let new: Vec<String> = notes.iter().map(|&(s, d, v)| note_text(s, d, v)).collect();
+        if new.len() == self.notes.len() && !new.is_empty() {
+            // gleiche Anzahl: nur die Bündel ersetzen, Kommentare und Umbrüche dazwischen bleiben
+            let mut out = text.to_string();
+            for (n, t) in self.notes.iter().zip(&new).rev() {
+                out.replace_range(n.range.clone(), t);
+            }
+            return out;
+        }
         let start = self.notes.first().map_or(self.close, |n| n.range.start);
-        let body: Vec<String> = notes.iter().map(|&(s, d, v)| note_text(s, d, v)).collect();
-        format!("{}{}{}", &text[..start], body.join(", "), &text[self.close..])
+        let end = self.notes.last().map_or(self.close, |n| n.range.end);
+        format!("{}{}{}", &text[..start], new.join(", "), &text[end..])
     }
 
     pub fn add(&self, text: &str, start: Frac, dur: Frac, value: i64) -> String {
@@ -173,6 +188,23 @@ mod tests {
     use super::*;
 
     const SRC: &str = "v = notes({ start: 0 bar, duration: 1/4 bar, value: 5 }, { start: 3 bar, duration: 1/2 bar, value: 6 }) | pick(x)";
+
+    #[test]
+    fn comments_between_notes_are_kept() {
+        let src = "v = notes(   # eight bars\n    { start: 0 bar, duration: 1 bar, value: 1 },  # first\n    { start: 1 bar, duration: 1 bar, value: 2 },\n)";
+        let r = find(src).unwrap();
+        assert_eq!(r.notes.len(), 2);
+        let t = r.write(src, &[(Frac(0, 1), Frac(1, 1), 1), (Frac(1, 2), Frac(1, 1), 3)]);
+        assert!(
+            t.contains("# eight bars")
+                && t.contains("# first")
+                && t.contains("start: 1/2 bar, duration: 1 bar, value: 3"),
+            "{t}"
+        );
+        assert!(t.trim_end().ends_with(",\n)"), "{t}");
+        let t = r.write(src, &[(Frac(0, 1), Frac(1, 1), 1)]);
+        assert!(t.contains("# eight bars") && t.ends_with(",\n)"), "{t}");
+    }
 
     #[test]
     fn reads_notes() {
