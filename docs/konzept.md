@@ -5,7 +5,7 @@ Stand: 2026-12-21. Ersetzt Entwurf 5. Diese Datei ist die Landkarte; die Einzelh
 | Datei | Inhalt | Status |
 |---|---|---|
 | `sprache.md` | Die Sprache: Typen, Regeln, Schreibweise, Funktionskatalog | maßgeblich |
-| `stuecke.md` | Zwölf Stücke auf dem Papier, mit Funden | maßgeblich, wird fortgeschrieben |
+| `stuecke.md` | Dreizehn Stücke auf dem Papier, darunter ein ganzer Song, mit Funden | maßgeblich, wird fortgeschrieben |
 | `werkbank.md` | Arbeitsumgebung: Zellen, Sonden, Tastaturgrammatik | maßgeblich |
 | `durchspiel.md` | Frühere Anwendungsfälle (Runden 1 bis 8) | Hintergrund |
 | `oberflaeche.md` | Arbeitsbereiche und Kartenkette (Entwurf 3) | überholt, nur der Kachel-Editor bleibt gültig |
@@ -38,6 +38,7 @@ Rückkopplung ist erlaubt, wenn sie durch ein Gedächtnis läuft. Identität hä
 6. Speicherung strukturiert mit IDs (binär, keine Rückwärtskompatibilität bis 1.0). Text ist eine Ansicht zum
    Lesen, Schreiben, Teilen und Testen.
 7. Aufnahmen sind undurchsichtige Importe.
+9. Lange Form ist Pflicht: lineare Quellen, Ablaufleiste, Gesamtansicht und die Regel "nur hier" (`werkbank.md`, Abschnitt 7).
 8. Rust, egui, Windows + Linux, CI für MSI und AppImage.
 
 ## Was sich gegenüber Entwurf 5 ändert

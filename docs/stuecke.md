@@ -272,9 +272,92 @@ Funde:
 - **F39** Körnersynthese braucht nichts Eigenes: viele kurze Ereignisse, jedes spielt einen Ausschnitt.
 - **F40** Die Aufnahme bleibt undurchsichtig, aber alles um sie herum ist Sprache. Das ist der richtige Platz für "STEP-Geometrie".
 
+## 13. Ein ganzer Song (104 Takte, 3:21 bei Tempo 124)
+
+Die Frage: Hält der Ansatz über drei Minuten, oder zerfällt er wie Strudel in kurze Schleifen?
+Form: Intro 8, Strophe 16, Refrain 16, Strophe 16, Refrain 16, Brücke 8, Refrain 16, Outro 8.
+
+```
+tempo  = 124
+tonart = ablauf.tonart | sonst(skala(a, moll))
+
+# --- Material ---------------------------------------------------------------
+riff   = "1 ~ 1 3 ~ 1 5 ~"                                   # ein Takt, wiederholt sich
+haken  = "8 8 7 5 | 6 ~ 5 ~ | 8 8 7 5 | 3 ~ ~ ~"             # vier Takte, ausgeschrieben
+gesang = noten(...)                                          # 16 Takte, im Notenblatt gezeichnet, keine Schleife
+grund  = stapeln("1 ~ ~ ~ 1 ~ ~ ~", "~ ~ 2 ~ ~ ~ 2 ~", "3*8")
+wirbel = "2*4 2*8 2*16 2*16" | mit(stärke: rampe(0.3, 1))
+
+# --- Abschnitte -------------------------------------------------------------
+strophe = { länge: 16 T, akkorde: "1 6 4 5" | langsam(4), trommeln: grund, bass: riff, melodie: gesang }
+refrain = strophe | ändern(akkorde: "4 5 6 6" | langsam(4), melodie: haken, fläche: ja)
+intro   = strophe | nur(akkorde, bass) | ändern(länge: 8 T, öffnung: rampe(0, 1))
+brücke  = { länge: 8 T, akkorde: "6 6 4 4" | langsam(4), fläche: ja, öffnung: rampe(1, 0.2) }
+outro   = refrain | nur(akkorde, fläche, melodie) | ändern(länge: 8 T, lautstärke: rampe(1, 0))
+
+# --- Form -------------------------------------------------------------------
+s2 = strophe | ändern(
+        bass:    riff | jede(4, umkehren),
+        melodie: gesang | ersetzen(ab: 12 T, durch: "5 6 8 ~ | 9 ~ ~ ~ | 8 ~ 7 ~ | 5 ~ ~ ~"))   # anderer Schluss
+r2 = refrain | ändern(trommeln: stapeln(grund, "~ 4 ~ 4"))
+r3 = refrain | ändern(tonart: skala(h, moll))                                                  # Rückung
+
+ablauf = folge([intro, s1: strophe, r1: refrain, s2, r2, brücke, r3, outro])
+       | jeder(a -> a | am_ende(1 T, trommeln: wirbel))      # Wirbel vor jedem Wechsel
+
+# --- Einmaliges -------------------------------------------------------------
+einwürfe = anordnung([
+    bei(ablauf.r1.beginn, "5"),                              # Becken auf den ersten Refrain
+    bei(ablauf.r3.beginn - 1 T, "~"),                        # ein Takt Luft vor dem letzten Refrain
+])
+spannung = kurve(...)                                        # über den ganzen Song gezeichnet, an Abschnittsgrenzen verankert
+
+# --- Stimmen ----------------------------------------------------------------
+akkorde  = ablauf.akkorde
+öffnung  = ablauf.öffnung | sonst(1)
+trommeln = ablauf.trommeln | überlagern(einwürfe) | wählen(kit) | spielen
+bass     = ablauf.bass + (akkorde - 1) - 14 | wählen(tonart) | spielen(säure, stimmen: 1)
+         | tiefpass(150 Hz + 5 okt * öffnung * spannung)
+melodie  = ablauf.melodie | wählen(tonart) | spielen(glas)
+fläche   = (akkorde + [0, 2, 4]) | wo(ablauf.fläche) | wählen(tonart) | spielen(breit)
+
+ducken   = 1 - 0.7 * (ablauf.trommeln | wo(wert == 1) | auslösen(abfall(160 ms)))
+ausgang  = [trommeln, bass * ducken, melodie, fläche * ducken * 0.6]
+         | summe | mal(ablauf.lautstärke | sonst(1)) | begrenzen
+```
+
+Das sind rund vierzig Zeilen für einen vollständigen Song mit Form, Abwandlungen, Übergängen, Einmaligem und Verläufen.
+
+Funde, zuerst was trägt:
+- **F41** Die Form steht an *einer* Stelle (`ablauf`) und ist lesbar wie eine Setlist. Länge und Reihenfolge zu ändern ist eine Zeile.
+- **F42** Wiederholung ist nie Kopie. Die zweite Strophe ist die erste mit zwei Änderungen; was gleich bleiben soll, bleibt gekoppelt.
+- **F43** Übergänge sind eine Funktion über die Liste der Abschnitte (`jeder(... am_ende ...)`). Ein neuer Abschnitt bekommt seinen Wirbel von selbst.
+- **F44** Einmaliges wird an Abschnitte gehängt (`ablauf.r1.beginn`), nicht an Taktnummern. Verschiebt sich die Form, wandert es mit.
+- **F45** Verläufe über den ganzen Song (`spannung`) und Verläufe je Abschnitt (`öffnung`) lassen sich mischen.
+- **F46** Muster sind jederzeit direkt abfragbar. Springen an Takt 67 kostet nichts; nur Klang mit Gedächtnis braucht einen Takt Vorlauf.
+
+Wo es weh tut, und was daraus folgt:
+- **F47** Durchkomponiertes (16 Takte Gesang) ist in der Kurzschreibweise nicht zumutbar. Es braucht eine *lineare* Quelle
+  `noten(...)` mit dem Notenblatt (Piano Roll) als Fach-Editor, und Taktstriche `|` in der Kurzschreibweise.
+  Ohne das zerfiele der Song tatsächlich in Schleifen.
+- **F48** "Was spielt bei 1:47?" beantwortet der Quelltext nicht. Es braucht eine **Gesamtansicht**: alle Felder des
+  Ablaufs als Zeilen über der Zeit, wie das Arrangement einer DAW. Sie ist eine Sonde auf `ablauf`, also ohne
+  eigene Daten, und weil Muster rein sind, billig zu zeichnen.
+- **F49** Die wichtigste Bedienfrage der langen Form: Wer in der Gesamtansicht in Takt 37 eine Note ändert, meint fast immer
+  *nur diese Stelle*. Regel: Direkte Änderungen wirken **nur hier** und legen von selbst eine Ausnahme am
+  Abschnitts-Exemplar an (`s2 = strophe | ändern(... ersetzen ...)`). "An der Quelle ändern" ist die bewusste zweite Wahl.
+  So entfernt sich ein Song Stück für Stück von der Schleife, ohne dass man dafür Code schreibt.
+- **F50** Viele Ausnahmen werden unübersichtlich. Jedes Exemplar zeigt die Zahl seiner Ausnahmen; "auslegen" wandelt es
+  auf Wunsch in lineare Noten um (bewusster Bruch der Kopplung).
+- **F51** Zufall in einem Abschnitt wiederholt sich bei jeder Verwendung gleich, weil die Zeit im Behälter bei null beginnt.
+  Meist erwünscht; für Abwechslung steht in jedem Behälter `exemplar` (laufende Nummer) als Wert bereit.
+
+Antwort auf die Frage: Ja, es hält, aber nur mit drei Dingen, die über ein Notebook hinausgehen:
+lineare Quellen, die Gesamtansicht und die Regel "nur hier". Sie sind jetzt Teil von Sprache und Werkbank.
+
 ## Was die Stücke über die Sprache sagen
 
-1. Alle zwölf Stücke ließen sich mit Zahlen, Listen, Bündeln, Funktionen und zwei Zeitformen schreiben.
+1. Alle dreizehn Stücke ließen sich mit Zahlen, Listen, Bündeln, Funktionen und zwei Zeitformen schreiben.
 2. Mehrere frühere Sonderfunktionen sind verschwunden: Arpeggio, Akkord, Transponieren, Sidechain, LFO,
    FM, Abwürgen, Vorgaben-Kaskade, Kit, Tonart, Automation, Wavetable, Körnersynthese, Sample-Zerschneiden.
 3. Neu und tragend sind: Stimme als Bündel von Signalen mit Tor, Verteilen über Listen, Struktur von links,

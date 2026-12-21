@@ -110,8 +110,20 @@ bleiben direkt abfragbar und lassen sich ohne Simulation zeichnen.
 | `*n`, `/n` | schneller, langsamer |
 | `(k,n)` | euklidische Verteilung |
 | `?` | fällt zufällig aus |
+| `\|` | Taktstrich: jeder Teil dauert einen Takt, das Muster wird entsprechend lang |
 
 Die Werte sind Zahlen (oder Namen). Ein Muster weiß nicht, wofür es verwendet wird.
+
+### Lineare Quellen und lange Form
+Nicht alles ist eine Schleife. Neben dem zyklischen Muster gibt es:
+- `noten(...)`: frei gesetzte Ereignisse über eine feste Länge (Fach-Editor: Notenblatt). Für Durchkomponiertes.
+- `folge([a, b, ...])`: reiht Werte hintereinander. Elemente können benannt sein (`s1: strophe`); dann sind
+  `ablauf.s1.beginn`, `.ende`, `.länge` verfügbar.
+- `anordnung([bei(zeitpunkt, wert), ...])`: frei platzierte Einwürfe in Songzeit, verankert an Abschnitten.
+- Auf Bündeln: `ändern`, `nur(felder)`, `ohne(felder)`, `am_ende(dauer, feld: wert)`, `am_anfang(...)`.
+- Auf Listen: `jeder(f)` wendet eine Funktion auf jedes Element an (z. B. Übergänge für alle Abschnitte).
+- `ersetzen(ab, bis, durch)` tauscht einen Zeitbereich. `überlagern(b)` legt Ereignisse dazu.
+- In jedem Behälter steht `exemplar` bereit: die laufende Nummer der Verwendung.
 
 ### Bedeutung geben
 `wählen(nummer, aus: Liste<T>)` macht aus Zahlen Werte. Die Nummer darf ein Muster oder ein Signal sein,
@@ -164,7 +176,7 @@ Beim Einlesen werden Namen zu IDs aufgelöst, beim Anzeigen wieder eingesetzt.
 Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschrieben und damit öffnbar sein.
 
 **Quellen**: Zahl°, Liste°, Bündel°, Muster° (Kurzschreibweise / Kacheln), `kurve(punkte)`°, `folge(liste)`° (Anordnung),
-`aufnahme(datei)`°, `regler(vorgabe)`°.
+`aufnahme(datei)`°, `regler(vorgabe)`°, `noten(...)`° (Notenblatt), `anordnung(...)`°.
 
 **Muster, zeitlich**: `schnell`°, `langsam`, `versetzen`°, `umkehren`°, `ausschnitt`°, `stapeln`°, `folge`°,
 `jede(n, f)`, `manchmal(p, f)`, `manchmal_weg(p)`, `wo(bedingung)`°, `euklid(k, n)`, `schwung(anteil)`, `schrittweite(dauer)`,

@@ -90,7 +90,25 @@ Im Kachel-Editor gilt dieselbe Grammatik mit Kacheln als Objekten.
 - Änderungen wirken ohne Unterbrechung; wahlweise erst an der nächsten Takt- oder Durchlaufgrenze.
 - Fehlerhafte Zellen schweigen, der letzte gültige Stand kann weiterklingen, bis der Fehler behoben ist.
 
-## 7. Eine Sitzung, durchgespielt
+## 7. Lange Form: drei Dinge über das Notebook hinaus
+
+Geprüft am ganzen Song in `stuecke.md`, Stück 13. Ein reines Notebook würde in Schleifen zerfallen. Dagegen:
+
+1. **Ablaufleiste**, fest am oberen Rand jedes Blatts: die Abschnitte des Songs über der Zeit, mit Abspielposition.
+   Klick springt, Auswahl setzt die Schleife, Doppelklick öffnet den Abschnitt. Der Song ist immer als Ganzes im Blick.
+2. **Gesamtansicht**: die groß gestellte Sonde auf `ablauf`. Zeilen sind die Felder (Trommeln, Bass, Melodie ...),
+   die waagerechte Achse ist die Songzeit. Sie sieht aus wie das Arrangement einer DAW, hat aber keine eigenen Daten.
+   Abwandlungen sind farblich abgesetzt, Ausnahmen markiert.
+3. **"Nur hier" als Vorgabe.** Eine direkte Änderung in der Gesamtansicht oder in einem geöffneten Exemplar wirkt nur
+   an dieser Stelle und legt selbsttätig eine Ausnahme am Exemplar an. Eine zweite Taste ändert stattdessen die Quelle;
+   dabei leuchten alle betroffenen Stellen auf. Jedes Exemplar zeigt die Zahl seiner Ausnahmen und lässt sich "auslegen".
+
+Dazu das **Notenblatt** (Piano Roll) als Fach-Editor für `noten(...)`: lineares, durchkomponiertes Material.
+Zeilen sind Nummern, beschriftet aus dem Kontext wie bei den Kacheln.
+
+Springen ist billig: Muster sind direkt abfragbar; für Hall und Echo wird ein Takt vorgerechnet.
+
+## 8. Eine Sitzung, durchgespielt
 
 Zehn Minuten vom leeren Blatt zum Groove aus `stuecke.md`, Stück 1. Jede Lücke bekam eine Antwort.
 
@@ -108,17 +126,17 @@ Zehn Minuten vom leeren Blatt zum Groove aus `stuecke.md`, Stück 1. Jede Lücke
 Erkenntnis: Der Arbeitsablauf ist "Zelle schreiben, sehen, hören, drehen". Alles, was diesen Kreis verkürzt
 (Sonden, Typvorschläge, Zahlen drehen, sofortiges Übernehmen), ist wichtiger als jeder Spezialbildschirm.
 
-## 8. Reihenfolge, in der die Werkbank entsteht
+## 9. Reihenfolge, in der die Werkbank entsteht
 
-1. **Textzellen mit Sonden und Ton.** Die kleinste Umgebung, in der man mit der Sprache echte Musik machen
-   und den Arbeitsablauf kennenlernen kann. Wenig Oberfläche, voller Erkenntnisgewinn.
-2. **Fach-Editoren**: Kacheln, Kurve, Folge (Timeline), Pult.
+1. **Textzellen mit Sonden, Ton, Ablaufleiste und Gesamtansicht (nur lesend).** Die kleinste Umgebung, in der man
+   einen ganzen Song schreiben und den Arbeitsablauf kennenlernen kann.
+2. **Fach-Editoren**: Notenblatt und Kacheln zuerst, dann Kurve, Pult; Gesamtansicht mit "nur hier".
 3. **Tastaturgrammatik** über Text hinaus auf Struktur.
 4. **Graph-Ansicht**.
 
 Erst nach Schritt 1 wissen wir, welche der späteren Schritte wirklich nötig sind und in welcher Form.
 
-## 9. Offene Fragen
+## 10. Offene Fragen
 
 - Wie viel Text mutet man im ersten Schritt zu, bevor Kacheln und Kurve da sind?
 - Layout des Blatts: frei verschiebbar wie eine Pinnwand oder linear wie ein Notebook?
