@@ -60,3 +60,7 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
   und Attrappen-Callback getestet).
 - **egui 0.38:** `eframe::App::ui` statt `update`; fehlende Glyphen (z. B. `→`, `♯`) lösen eine Panik aus,
   daher nur ASCII und Latin-1 in Beschriftungen. Bildvergleiche laufen mit wgpu + lavapipe.
+
+## Stufe 2, PR 1 (Umsetzung)
+- `Content::List(Elem)` statt `List(Box<Content>)`: `Elem` ist Copy (Nummer/Index/Tonhöhe/Klang). Listen von Listen oder Mustern gibt es erst mit Stufe 5; dann entfällt Copy.
+- Funktionseingänge sind typisiert (`InputId`), keine Strings mehr; Umbenennen kann keine Kette sprengen.

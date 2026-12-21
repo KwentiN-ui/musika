@@ -52,7 +52,7 @@ pub enum Command {
     },
     SetInput {
         call: Id<CallNode>,
-        name: String,
+        input: InputId,
         expr: Arc<Expr>,
     },
     SetTilesLength {
@@ -228,7 +228,9 @@ fn edit_expr(e: &mut Expr, cmd: &Command, next: &mut u64) -> Result<bool, Comman
                         return Err(CommandError::Invalid("Position hinter dem Listenende"));
                     }
                     let kind = std::mem::discriminant(value);
-                    if v.first().is_some_and(|f| std::mem::discriminant(f) != kind) {
+                    // Gleichartigkeit mit den *anderen* Einträgen prüfen (Ersetzen des einzigen Eintrags ist erlaubt).
+                    let mismatch = v.iter().enumerate().any(|(i, x)| i != *at && std::mem::discriminant(x) != kind);
+                    if mismatch {
                         return Err(CommandError::Invalid("Liste mischt verschiedene Arten"));
                     }
                     if *at == v.len() {
@@ -258,6 +260,9 @@ fn edit_expr(e: &mut Expr, cmd: &Command, next: &mut u64) -> Result<bool, Comman
             Command::SetSoundParam { source, at, param, value },
             Expr::Source { id, source: Source::List(List::Kit(k)) },
         ) if id == source => {
+            if !value.is_finite() {
+                return Err(CommandError::Invalid("Ungültiger Wert"));
+            }
             let Some(s) = k.sounds.get_mut(*at) else { return Err(CommandError::Invalid("Kein solcher Klang")) };
             match param {
                 SoundParam::Level => s.level_db = value.clamp(-60.0, 12.0),
@@ -268,19 +273,19 @@ fn edit_expr(e: &mut Expr, cmd: &Command, next: &mut u64) -> Result<bool, Comman
         }
         (Command::SetPickSource { call, target }, Expr::Call { id, func: FuncId::Pick, inputs }) if id == call => {
             let new = Arc::new(Expr::Ref { id: Id::new(fresh()), target: *target });
-            match inputs.iter_mut().find(|(n, _)| n == "from") {
+            match inputs.iter_mut().find(|(n, _)| *n == InputId::From) {
                 Some(slot) => slot.1 = new,
-                None => inputs.push(("from".into(), new)),
+                None => inputs.push((InputId::From, new)),
             }
             Ok(true)
         }
-        (Command::SetInput { call, name, expr }, Expr::Call { id, inputs, func }) if id == call => {
-            if !func.sig().inputs.iter().any(|s| s.name == name) {
+        (Command::SetInput { call, input, expr }, Expr::Call { id, inputs, func }) if id == call => {
+            if !func.sig().inputs.iter().any(|s| s.id == *input) {
                 return Err(CommandError::Invalid("Unbekannter Eingang"));
             }
-            match inputs.iter_mut().find(|(n, _)| n == name) {
+            match inputs.iter_mut().find(|(n, _)| n == input) {
                 Some(slot) => slot.1 = expr.clone(),
-                None => inputs.push((name.clone(), expr.clone())),
+                None => inputs.push((*input, expr.clone())),
             }
             Ok(true)
         }
@@ -589,8 +594,52 @@ mod tests {
         )
         .is_err());
 
+        // Einelementige Werte-Liste: das einzige Element darf durch ein gleichartiges ersetzt werden
+        let mut q = p.clone();
+        let vals = q.add_list("v", List::Values(vec![Value::Index(1)]));
+        let vs = source_of(&q, vals);
+        let q = apply(&q, &Command::SetListItem { source: vs, at: 0, value: Value::Index(5) }).unwrap();
+        assert!(
+            apply(&q, &Command::SetListItem { source: vs, at: 0, value: Value::Number(1.0) }).is_ok(),
+            "einziges Element darf die Art wechseln"
+        );
+        let q = apply(&q, &Command::SetListItem { source: vs, at: 1, value: Value::Index(6) }).unwrap();
+        assert!(apply(&q, &Command::SetListItem { source: vs, at: 1, value: Value::Number(1.0) }).is_err(), "gemischt");
+        assert!(apply(&p, &Command::SetSoundParam { source: ks, at: 0, param: SoundParam::Level, value: f32::NAN })
+            .is_err());
+
         // Ziel der Liste ändern und auf fehlende Ziele prüfen
         assert!(apply(&p, &Command::SetPickSource { call: Id::new(1), target: Id::new(9999) }).is_err());
+    }
+
+    #[test]
+    fn set_pick_source_and_undo() {
+        let mut h = crate::History::new(Project::startup());
+        let p = h.current().clone();
+        let pick = match &**p.binding(p.tracks[0]).unwrap().expr.input(InputId::In).unwrap().input(InputId::In).unwrap()
+        {
+            Expr::Call { id, .. } => *id,
+            _ => panic!(),
+        };
+        let from_target = |p: &Project| match &**p
+            .binding(p.tracks[0])
+            .unwrap()
+            .expr
+            .input(InputId::In)
+            .unwrap()
+            .input(InputId::In)
+            .unwrap()
+            .input(InputId::From)
+            .unwrap()
+        {
+            Expr::Ref { target, .. } => *target,
+            _ => panic!(),
+        };
+        assert_eq!(from_target(&p), p.key);
+        h.apply(&Command::SetPickSource { call: pick, target: p.kit }, None).unwrap();
+        assert_eq!(from_target(h.current()), p.kit);
+        assert!(h.undo());
+        assert_eq!(from_target(h.current()), p.key);
     }
 
     #[test]

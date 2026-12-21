@@ -2,7 +2,7 @@
 //! solange der Ausgabepuffer genug Platz hat (Echtzeit-tauglich).
 use crate::consts::{const_list, number_input};
 use musika_core::time::Time;
-use musika_core::{Expr, FuncId, Id, Project, Source, Span, Tile, TileKind, Tiles, Value, MAIN_INPUT};
+use musika_core::{Expr, FuncId, Id, InputId, Project, Source, Span, Tile, TileKind, Tiles, Value, MAIN_INPUT};
 use num_rational::Ratio;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,9 +62,9 @@ fn q_expr(p: &Project, e: &Expr, span: Span, out: &mut Vec<Event>, depth: u32, l
         }
         Expr::Call { func: FuncId::Pick, .. } => {
             let Some(input) = e.input(MAIN_INPUT) else { return };
-            let Some(list) = e.input("from").and_then(|f| const_list(p, f)) else { return };
-            let shift = number_input(p, e, "shift").round() as i32;
-            let step = list.cycle_len() as i32 * shift;
+            let Some(list) = e.input(InputId::From).and_then(|f| const_list(p, f)) else { return };
+            let shift = number_input(p, e, InputId::Shift).round() as i32;
+            let step = list.cycle_len() as i64 * shift as i64;
             let first = out.len();
             q_expr(p, input, span, out, depth + 1, limit);
             // Nummern auf Listenelemente abbilden; Ereignisse ohne Ergebnis (leere Liste) fallen weg.
@@ -72,7 +72,7 @@ fn q_expr(p: &Project, e: &Expr, span: Span, out: &mut Vec<Event>, depth: u32, l
             for r in first..out.len() {
                 let ev = out[r];
                 let Value::Index(n) = ev.value else { continue };
-                if let Some(v) = list.get(n + step) {
+                if let Some(v) = list.get(n as i64 + step) {
                     out[w] = Event { value: v, ..ev };
                     w += 1;
                 }
@@ -145,11 +145,11 @@ mod tests {
     /// Die Eingangskette `pick(...)` der Startspur.
     fn pick_chain(p: &Project) -> std::sync::Arc<Expr> {
         let gain = track_expr(p);
-        let synth = gain.input("in").unwrap().clone();
-        synth.input("in").unwrap().clone()
+        let synth = gain.input(InputId::In).unwrap().clone();
+        synth.input(InputId::In).unwrap().clone()
     }
     fn arrangement(p: &Project) -> std::sync::Arc<Expr> {
-        pick_chain(p).input("in").unwrap().clone()
+        pick_chain(p).input(InputId::In).unwrap().clone()
     }
     fn tiles_root(p: &Project) -> Tile {
         let arr = arrangement(p);
@@ -258,7 +258,7 @@ mod tests {
 
     fn drum_pick(p: &Project) -> std::sync::Arc<Expr> {
         let gain = &p.binding(*p.tracks.last().unwrap()).unwrap().expr;
-        gain.input("in").unwrap().input("in").unwrap().clone()
+        gain.input(InputId::In).unwrap().input(InputId::In).unwrap().clone()
     }
 
     #[test]
@@ -296,12 +296,10 @@ mod tests {
         // Umlauf verschieben: shift 1 hebt die Tonart um eine Oktave
         let mut q = Project::startup();
         let call = pick_chain(&q);
-        let Expr::Call { id, .. } = &*call else { panic!() };
-        let shift_src = match &**call.input("shift").unwrap() {
+        let shift_src = match &**call.input(InputId::Shift).unwrap() {
             Expr::Source { id, .. } => *id,
             _ => panic!(),
         };
-        let _ = id;
         q = musika_core::apply(&q, &musika_core::Command::SetNumber { source: shift_src, value: 1.0 }).unwrap();
         let o = onsets(&query(&q, &pick_chain(&q), Span::new(t(0, 1), t(1, 1))));
         assert_eq!(o[0].1, Value::Pitch(72.0));

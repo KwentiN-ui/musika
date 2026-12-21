@@ -1,7 +1,7 @@
 //! Ausführungsplan: Baum aus `AudioNode`, blockweise ausgewertet.
 use crate::consts::{const_number, number_input};
 use crate::synth::SynthNode;
-use musika_core::{check, CallNode, CheckedProject, Expr, FuncId, Id, Project, Span, Time, MAIN_INPUT};
+use musika_core::{check, CallNode, CheckedProject, Expr, FuncId, Id, InputId, Project, Span, Time, MAIN_INPUT};
 use num_rational::Ratio;
 use std::any::Any;
 use std::marker::PhantomData;
@@ -95,7 +95,7 @@ fn node_for(p: &Arc<Project>, e: &Expr, depth: u32) -> Option<Box<dyn AudioNode>
         Expr::Ref { target, .. } => node_for(p, &p.binding(*target)?.expr, depth + 1),
         Expr::Call { id, func: FuncId::Gain, .. } => {
             let inner = node_for(p, e.input(MAIN_INPUT)?, depth + 1)?;
-            let db = number_input(p, e, "level");
+            let db = number_input(p, e, InputId::Level);
             Some(Box::new(GainNode { id: *id, inner, target: db_to_lin(db), current: None }))
         }
         Expr::Call { id, func: FuncId::Synth, .. } => Some(Box::new(SynthNode::new(

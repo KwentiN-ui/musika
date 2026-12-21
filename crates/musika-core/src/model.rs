@@ -39,7 +39,7 @@ pub struct Binding {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Expr {
     Source { id: Id<SourceNode>, source: Source },
-    Call { id: Id<CallNode>, func: FuncId, inputs: Vec<(String, Arc<Expr>)> },
+    Call { id: Id<CallNode>, func: FuncId, inputs: Vec<(InputId, Arc<Expr>)> },
     Ref { id: Id<RefNode>, target: Id<Binding> },
 }
 
@@ -100,11 +100,13 @@ pub struct Key {
 impl Key {
     /// Stufe (1 = Grundton, durchlaufend über Oktaven, 0 = Septime darunter)
     /// in Halbtonzahl (MIDI) bei gegebener Oktave (4 = Oktave ab C4 = 60).
-    pub fn pitch_of(self, degree: i32, octave: i32) -> f64 {
+    pub fn pitch_of(self, degree: i64, octave: i32) -> f64 {
+        let intervals = self.scale.intervals();
+        let n = intervals.len() as i64;
         let idx = degree - 1;
-        let oct = idx.div_euclid(7);
-        let step = idx.rem_euclid(7) as usize;
-        (12 * (octave + 1) + self.root as i32 + self.scale.intervals()[step] + 12 * oct) as f64
+        let oct = idx.div_euclid(n);
+        let step = idx.rem_euclid(n) as usize;
+        (12 * (octave as i64 + 1 + oct) + self.root as i64 + intervals[step] as i64) as f64
     }
 }
 
@@ -226,15 +228,15 @@ impl List {
     /// Länge eines Umlaufs (Skala: 7 Stufen).
     pub fn cycle_len(&self) -> usize {
         match self {
-            List::Scale(_) => 7,
+            List::Scale(k) => k.scale.intervals().len(),
             List::Kit(k) => k.sounds.len(),
             List::Values(v) => v.len(),
         }
     }
 
     /// Element Nummer `n` (1-basiert, beliebige ganze Zahl), `None` bei leerer Liste.
-    pub fn get(&self, n: i32) -> Option<Value> {
-        let i = n as i64 - 1;
+    pub fn get(&self, n: i64) -> Option<Value> {
+        let i = n - 1;
         match self {
             List::Scale(k) => Some(Value::Pitch(k.pitch_of(n, BASE_OCTAVE))),
             List::Kit(k) => k.sounds.get(i.rem_euclid(k.sounds.len().max(1) as i64) as usize).map(|s| Value::Sound(*s)),
@@ -358,7 +360,7 @@ pub struct Type {
 
 #[derive(Clone, Debug)]
 pub struct InputSpec {
-    pub name: &'static str,
+    pub id: InputId,
     pub content: Content,
     pub accepts: &'static [TimeForm],
     /// Vorgabe als Zahl (Zahlen-Eingänge), sonst `None`.
@@ -373,14 +375,29 @@ pub struct FuncSig {
     pub output: Type,
 }
 
-pub const MAIN_INPUT: &str = "in";
+/// Eingang einer Funktion. Eingänge werden immer über diese Kennung gefunden, nie über Text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InputId {
+    In,
+    From,
+    Shift,
+    Wave,
+    Cutoff,
+    Attack,
+    Decay,
+    Sustain,
+    Release,
+    Level,
+}
+
+pub const MAIN_INPUT: InputId = InputId::In;
 
 const EV: &[TimeForm] = &[TimeForm::Events];
 const CT: &[TimeForm] = &[TimeForm::Continuous];
 const KONST: &[TimeForm] = &[TimeForm::Const];
 
-fn num(name: &'static str, label: &'static str, u: Unit, default: f64) -> InputSpec {
-    InputSpec { name, content: Content::Number(u), accepts: KONST, default: Some(default), label }
+fn num(id: InputId, label: &'static str, u: Unit, default: f64) -> InputSpec {
+    InputSpec { id, content: Content::Number(u), accepts: KONST, default: Some(default), label }
 }
 
 impl FuncId {
@@ -392,44 +409,44 @@ impl FuncId {
             FuncId::Pick => FuncSig {
                 label: "Wählen",
                 inputs: vec![
-                    InputSpec { name: "in", content: Index, accepts: EV, default: None, label: "Nummern" },
+                    InputSpec { id: InputId::In, content: Index, accepts: EV, default: None, label: "Nummern" },
                     InputSpec {
-                        name: "from",
+                        id: InputId::From,
                         content: List(Elem::Pitch),
                         accepts: KONST,
                         default: None,
                         label: "Liste",
                     },
-                    InputSpec { name: "shift", content: n, accepts: KONST, default: Some(0.0), label: "Umläufe" },
+                    InputSpec { id: InputId::Shift, content: n, accepts: KONST, default: Some(0.0), label: "Umläufe" },
                 ],
                 output: Type { content: Pitch, form: TimeForm::Events },
             },
             FuncId::Synth => FuncSig {
                 label: "Synth",
                 inputs: vec![
-                    InputSpec { name: "in", content: Pitch, accepts: EV, default: None, label: "Töne" },
-                    num("wave", "Welle", Unit::None, 1.0),
-                    num("cutoff", "Grenzfrequenz", Unit::Hz, 2000.0),
-                    num("attack", "Attack", Unit::Seconds, 0.01),
-                    num("decay", "Decay", Unit::Seconds, 0.15),
-                    num("sustain", "Sustain", Unit::Fraction, 0.6),
-                    num("release", "Release", Unit::Seconds, 0.2),
+                    InputSpec { id: InputId::In, content: Pitch, accepts: EV, default: None, label: "Töne" },
+                    num(InputId::Wave, "Welle", Unit::None, 1.0),
+                    num(InputId::Cutoff, "Grenzfrequenz", Unit::Hz, 2000.0),
+                    num(InputId::Attack, "Attack", Unit::Seconds, 0.01),
+                    num(InputId::Decay, "Decay", Unit::Seconds, 0.15),
+                    num(InputId::Sustain, "Sustain", Unit::Fraction, 0.6),
+                    num(InputId::Release, "Release", Unit::Seconds, 0.2),
                 ],
                 output: Type { content: Amplitude, form: TimeForm::Continuous },
             },
             FuncId::Play => FuncSig {
                 label: "Schlagzeug",
                 inputs: vec![
-                    InputSpec { name: "in", content: Sound, accepts: EV, default: None, label: "Klänge" },
-                    num("level", "Pegel", Unit::Db, 0.0),
+                    InputSpec { id: InputId::In, content: Sound, accepts: EV, default: None, label: "Klänge" },
+                    num(InputId::Level, "Pegel", Unit::Db, 0.0),
                 ],
                 output: Type { content: Amplitude, form: TimeForm::Continuous },
             },
             FuncId::Gain => FuncSig {
                 label: "Lautstärke",
                 inputs: vec![
-                    InputSpec { name: "in", content: Amplitude, accepts: CT, default: None, label: "Signal" },
-                    num("level", "Pegel", Unit::Db, 0.0),
+                    InputSpec { id: InputId::In, content: Amplitude, accepts: CT, default: None, label: "Signal" },
+                    num(InputId::Level, "Pegel", Unit::Db, 0.0),
                 ],
                 output: Type { content: Amplitude, form: TimeForm::Continuous },
             },
@@ -438,9 +455,9 @@ impl FuncId {
 }
 
 impl Expr {
-    pub fn input(&self, name: &str) -> Option<&Arc<Expr>> {
+    pub fn input(&self, id: InputId) -> Option<&Arc<Expr>> {
         match self {
-            Expr::Call { inputs, .. } => inputs.iter().find(|(n, _)| n == name).map(|(_, e)| e),
+            Expr::Call { inputs, .. } => inputs.iter().find(|(n, _)| *n == id).map(|(_, e)| e),
             _ => None,
         }
     }
@@ -457,14 +474,14 @@ impl Project {
         id
     }
 
-    fn call(&mut self, func: FuncId, input: Arc<Expr>, nums: &[(&str, f64)]) -> Arc<Expr> {
+    fn call(&mut self, func: FuncId, input: Arc<Expr>, nums: &[(InputId, f64)]) -> Arc<Expr> {
         let sig = func.sig();
-        let mut inputs = vec![(MAIN_INPUT.to_string(), input)];
+        let mut inputs = vec![(MAIN_INPUT, input)];
         for spec in sig.inputs.iter().skip(1) {
             let Content::Number(u) = spec.content else { continue };
-            let v = nums.iter().find(|(n, _)| *n == spec.name).map(|x| x.1).or(spec.default).unwrap_or(0.0);
+            let v = nums.iter().find(|(n, _)| *n == spec.id).map(|x| x.1).or(spec.default).unwrap_or(0.0);
             let id = self.fresh();
-            inputs.push((spec.name.to_string(), Arc::new(Expr::Source { id, source: Source::Number(v, u) })));
+            inputs.push((spec.id, Arc::new(Expr::Source { id, source: Source::Number(v, u) })));
         }
         let id = self.fresh();
         Arc::new(Expr::Call { id, func, inputs })
@@ -474,15 +491,15 @@ impl Project {
         Tile { id: self.fresh(), weight: 1, kind }
     }
 
-    pub fn degree_tile(&mut self, degree: i32) -> Tile {
-        self.new_tile(TileKind::Value { value: Value::Index(degree), strength: 1.0 })
+    pub fn index_tile(&mut self, index: i32) -> Tile {
+        self.new_tile(TileKind::Value { value: Value::Index(index), strength: 1.0 })
     }
 
-    pub fn new_tiles_expr(&mut self, degrees: &[Option<i32>], length: Time) -> Arc<Expr> {
-        let kids = degrees
+    pub fn new_tiles_expr(&mut self, indices: &[Option<i32>], length: Time) -> Arc<Expr> {
+        let kids = indices
             .iter()
             .map(|d| match d {
-                Some(d) => self.degree_tile(*d),
+                Some(d) => self.index_tile(*d),
                 None => self.new_tile(TileKind::Rest),
             })
             .collect();
@@ -502,12 +519,17 @@ impl Project {
         id
     }
 
+    /// Neue benannte Liste (globales Binding).
+    pub fn add_list(&mut self, name: &str, list: List) -> Id<Binding> {
+        self.global(name, Source::List(list))
+    }
+
     /// `pick(in, from: <Ref auf Liste>)`.
     pub fn pick_call(&mut self, input: Arc<Expr>, from: Id<Binding>) -> Arc<Expr> {
         let c = self.call(FuncId::Pick, input, &[]);
         let Expr::Call { id, func, mut inputs } = (*c).clone() else { unreachable!() };
         let rid = self.fresh();
-        inputs.insert(1, ("from".into(), Arc::new(Expr::Ref { id: rid, target: from })));
+        inputs.insert(1, (InputId::From, Arc::new(Expr::Ref { id: rid, target: from })));
         Arc::new(Expr::Call { id, func, inputs })
     }
 
@@ -523,24 +545,22 @@ impl Project {
     /// Neue Spur aus Vorlage; liefert den Namen der Spur.
     pub fn add_track(&mut self, template: TrackTemplate) -> Id<Binding> {
         let one = Ratio::from_integer(1);
-        let (arr, out) = match template {
+        let arr = match template {
             TrackTemplate::Melody => {
                 let tiles = self.new_tiles_expr(&[Some(1), Some(3), Some(5), Some(3)], one);
                 let arr = self.arrangement(vec![(Time::from_integer(0), tiles)]);
                 let picked = self.pick_call(arr, self.key);
-                let synth = self.call(FuncId::Synth, picked, &[]);
-                (synth, -6.0)
+                self.call(FuncId::Synth, picked, &[])
             }
             TrackTemplate::Drums => {
                 // Bassdrum, Hi-Hat, Snare, Hi-Hat (Nummern im Standardkit)
                 let tiles = self.new_tiles_expr(&[Some(1), Some(3), Some(2), Some(3)], one);
                 let arr = self.arrangement(vec![(Time::from_integer(0), tiles)]);
                 let picked = self.pick_call(arr, self.kit);
-                let play = self.call(FuncId::Play, picked, &[]);
-                (play, -6.0)
+                self.call(FuncId::Play, picked, &[])
             }
         };
-        let gain = self.call(FuncId::Gain, arr, &[("level", out)]);
+        let gain = self.call(FuncId::Gain, arr, &[(InputId::Level, -6.0)]);
         let id = self.fresh();
         let name = format!("Spur {}", self.tracks.len() + 1);
         self.bindings.push(Arc::new(Binding { id, name, expr: gain }));
@@ -569,7 +589,7 @@ impl Project {
         let arr = p.arrangement(vec![(Time::from_integer(0), tiles), (Time::from_integer(4), tiles2)]);
         let picked = p.pick_call(arr, p.key);
         let synth = p.call(FuncId::Synth, picked, &[]);
-        let gain = p.call(FuncId::Gain, synth, &[("level", -6.0)]);
+        let gain = p.call(FuncId::Gain, synth, &[(InputId::Level, -6.0)]);
         let bid = p.fresh();
         p.bindings.push(Arc::new(Binding { id: bid, name: "Spur 1".into(), expr: gain }));
         p.tracks.push(bid);

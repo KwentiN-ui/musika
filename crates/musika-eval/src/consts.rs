@@ -1,5 +1,5 @@
 //! Feste Werte auflösen (Zahlen und Tonarten, ggf. über Namen).
-use musika_core::{Expr, List, Project, Source};
+use musika_core::{Expr, InputId, List, Project, Source};
 
 const MAX_DEPTH: u32 = 32;
 
@@ -35,10 +35,10 @@ fn const_list_d<'a>(p: &'a Project, e: &'a Expr, depth: u32) -> Option<&'a List>
 }
 
 /// Eingang als Zahl, sonst die Vorgabe aus der Signatur.
-pub fn number_input(p: &Project, call: &Expr, name: &str) -> f64 {
+pub fn number_input(p: &Project, call: &Expr, name: InputId) -> f64 {
     let Expr::Call { func, .. } = call else { return 0.0 };
     call.input(name)
         .and_then(|e| const_number(p, e))
-        .or_else(|| func.sig().inputs.iter().find(|s| s.name == name).and_then(|s| s.default))
+        .or_else(|| func.sig().inputs.iter().find(|s| s.id == name).and_then(|s| s.default))
         .unwrap_or(0.0)
 }

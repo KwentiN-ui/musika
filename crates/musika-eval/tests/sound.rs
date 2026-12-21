@@ -26,11 +26,11 @@ fn tile_ids(p: &Project) -> Vec<Id<Tile>> {
     k.iter().map(|t| t.id).collect()
 }
 
-fn set_input(p: &Project, func: FuncId, name: &str, v: f64) -> Project {
+fn set_input(p: &Project, func: FuncId, name: InputId, v: f64) -> Project {
     let e = &p.binding(p.tracks[0]).unwrap().expr;
     let call = find(e, &|x| matches!(x, Expr::Call { func: f, .. } if *f == func)).unwrap();
     let Expr::Call { inputs, .. } = call else { panic!() };
-    let src = inputs.iter().find(|(n, _)| n == name).unwrap().1.clone();
+    let src = inputs.iter().find(|(n, _)| *n == name).unwrap().1.clone();
     let Expr::Source { id, .. } = &*src else { panic!() };
     apply(p, &Command::SetNumber { source: *id, value: v }).unwrap()
 }
@@ -44,8 +44,8 @@ fn freq(buf: &[[f32; 2]], sr: u32, a: f64, b: f64) -> f64 {
 
 fn sine_project() -> Project {
     let p = Project::startup();
-    let p = set_input(&p, FuncId::Synth, "wave", 0.0);
-    set_input(&p, FuncId::Synth, "cutoff", 12000.0)
+    let p = set_input(&p, FuncId::Synth, InputId::Wave, 0.0);
+    set_input(&p, FuncId::Synth, InputId::Cutoff, 12000.0)
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn full_project_does_not_clip_and_has_expected_length() {
 fn silence_outside_notes() {
     let p = sine_project();
     let ids = tile_ids(&p);
-    let mut p = set_input(&p, FuncId::Synth, "release", 0.05);
+    let mut p = set_input(&p, FuncId::Synth, InputId::Release, 0.05);
     for id in &ids[1..] {
         p = apply(&p, &Command::SetTileValue { tile: *id, index: None }).unwrap();
     }
