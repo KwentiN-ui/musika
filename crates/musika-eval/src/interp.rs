@@ -784,6 +784,110 @@ impl Interp {
                 }
                 Ok(Value::Bundle(Rc::new(out)))
             }
+            B::Ersetzen => {
+                let Value::Events(p) = self.need(&args, P::In)? else { return Err("replace needs events".into()) };
+                let from = time_of(&self.need(&args, P::Von)?)?;
+                let to = self.arg(&args, P::Bis)?.map(|v| time_of(&v)).transpose()?;
+                let Value::Events(rep) = self.need(&args, P::Durch)? else {
+                    return Err("replace needs events as replacement".into());
+                };
+                // die Ersetzung beginnt bei `from` mit ihrem ersten Takt
+                let rep = rep.shift(from);
+                Ok(Value::Events(Pat::new(move |span, out| {
+                    let mut tmp = vec![];
+                    (p.0)(span, &mut tmp);
+                    out.extend(tmp.into_iter().filter(|e| !(e.start >= from && to.is_none_or(|t| e.start < t))));
+                    let end = to.map_or(span.end, |t| t.min(span.end));
+                    let start = span.start.max(from);
+                    if start < end {
+                        (rep.0)(Span::new(start, end), out);
+                    }
+                })))
+            }
+            B::Überlagern => {
+                let (Value::Events(p), Value::Events(q)) = (self.need(&args, P::In)?, self.need(&args, P::B)?) else {
+                    return Err("overlay needs events".into());
+                };
+                Ok(Value::Events(Pat::stack(vec![p, q])))
+            }
+            B::Bei => {
+                let t = time_of(&self.need(&args, P::Zeit)?)?;
+                let v = self.need(&args, P::Wert)?;
+                Ok(Value::Bundle(Rc::new(vec![
+                    (FieldKey::Builtin(BuiltinField::Beginn), Value::Takt(t)),
+                    (FieldKey::Builtin(BuiltinField::Wert), v),
+                ])))
+            }
+            B::Anordnung => {
+                let Value::List(l) = self.need(&args, P::Liste)? else { return Err("arrangement needs a list".into()) };
+                let mut parts = vec![];
+                for item in &l.items {
+                    let Value::Bundle(b) = item else { return Err("arrangement needs `at(...)` entries".into()) };
+                    let get = |k| b.iter().find(|(x, _)| *x == FieldKey::Builtin(k)).map(|(_, v)| v.clone());
+                    let (Some(Value::Takt(t)), Some(Value::Events(p))) =
+                        (get(BuiltinField::Beginn), get(BuiltinField::Wert))
+                    else {
+                        return Err("arrangement needs `at(time, pattern)` entries".into());
+                    };
+                    // einmaliger Einwurf: ein Takt ab dem Zeitpunkt
+                    parts.push(windowed(p.shift(t), t, t + one()));
+                }
+                Ok(Value::Events(Pat::stack(parts)))
+            }
+            B::AmEnde | B::AmAnfang => {
+                let Value::Bundle(bun) = self.need(&args, P::In)? else {
+                    return Err("at_end/at_start need a bundle".into());
+                };
+                let d = time_of(&self.need(&args, P::Dauer)?)?;
+                let len_key = FieldKey::Builtin(BuiltinField::Länge);
+                let len = bun
+                    .iter()
+                    .find(|(k, _)| *k == len_key)
+                    .and_then(|(_, v)| section_len(v))
+                    .ok_or("at_end/at_start need a bundle with a `length`")?;
+                let (w0, w1) = if b == B::AmEnde {
+                    ((len - d).max(Ratio::from_integer(0)), len)
+                } else {
+                    (Ratio::from_integer(0), d.min(len))
+                };
+                let mut out: Vec<(FieldKey, Value)> = (*bun).clone();
+                for (k, s) in &args {
+                    let ParamKey::Field(f) = k else { continue };
+                    let new = self.src(s)?;
+                    let old = out.iter().find(|(x, _)| x == f).map(|(_, v)| v.clone());
+                    let merged = match (old, new) {
+                        (Some(Value::Events(o)), Value::Events(n)) => {
+                            Value::Events(Pat::stack(vec![o, windowed(n.shift(w0), w0, w1)]))
+                        }
+                        (None, Value::Events(n)) => Value::Events(windowed(n.shift(w0), w0, w1)),
+                        (old, new) => Value::Sig(SigV::new(move |t| {
+                            if t >= w0 && t < w1 {
+                                match &new {
+                                    Value::Sig(g) => g.at(t - w0),
+                                    v => Some(v.clone()),
+                                }
+                            } else {
+                                match &old {
+                                    Some(Value::Sig(g)) => g.at(t),
+                                    Some(v) => Some(v.clone()),
+                                    None => None,
+                                }
+                            }
+                        })),
+                    };
+                    match out.iter_mut().find(|(x, _)| x == f) {
+                        Some(slot) => slot.1 = merged,
+                        None => out.push((*f, merged)),
+                    }
+                }
+                Ok(Value::Bundle(Rc::new(out)))
+            }
+            B::Jeder => {
+                let Value::List(l) = self.need(&args, P::In)? else { return Err("each needs a list".into()) };
+                let f = self.need(&args, P::F)?;
+                let items = l.items.iter().map(|x| self.call1(&f, x.clone())).collect::<R<Vec<_>>>()?;
+                Ok(Value::list(items))
+            }
             B::Nur | B::Ohne => {
                 let Value::Bundle(bun) = self.need(&args, P::In)? else {
                     return Err("only/without need a bundle".into());
@@ -1152,4 +1256,24 @@ fn flow_field(fl: &Rc<FlowV>, k: FieldKey) -> R {
             v => Some(v.clone()),
         }
     })))
+}
+
+/// Zeit als Musikzeit: `12 bar` oder eine Zahl ohne Einheit (Takte).
+fn time_of(v: &Value) -> R<Time> {
+    match v {
+        Value::Takt(t) => Ok(*t),
+        Value::Int(i) => Ok(Ratio::from_integer(*i)),
+        Value::Num(x, Dim::NONE) => Ok(to_ratio(*x)),
+        v => Err(format!("A musical time (e.g. `8 bar`) is expected, found {}", v.kind())),
+    }
+}
+
+/// Nur Ereignisse in `[a, z)`.
+fn windowed(p: Pat, a: Time, z: Time) -> Pat {
+    Pat::new(move |span, out| {
+        let (s, e) = (span.start.max(a), span.end.min(z));
+        if s < e {
+            (p.0)(Span::new(s, e), out);
+        }
+    })
 }

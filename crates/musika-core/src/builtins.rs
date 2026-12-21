@@ -126,7 +126,7 @@ builtin_enum! {
     Summe "sum" "in", Mittel "mean" "in", Drehen "rotate" "in n", Umsortieren "reorder" "in index",
     Länge "length" "in", Ändern "change" "in ..", Nur "only" "in #fields...", Ohne "without" "in #fields...",
     AmEnde "at_end" "in duration ..", AmAnfang "at_start" "in duration ..", Jeder "each" "in f",
-    Ersetzen "replace" "in from to replacement", Überlagern "overlay" "in b",
+    Ersetzen "replace" "in from to? replacement", Überlagern "overlay" "in b",
     // Erzeuger
     Phase "phase" "freq", Oszillator "oscillator" "freq shape", Sinus "sine" "freq",
     Säge "saw" "freq", Dreieck "triangle" "freq", Rechteck "square" "width? freq?",

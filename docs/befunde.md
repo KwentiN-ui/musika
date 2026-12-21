@@ -140,3 +140,11 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - `change`, `only`, `without` auf Bündeln; `at_end`/`at_start` folgen mit 4b.
 - `pick(index, of: ...)`: `of` darf ein Signal oder gehaltene Ereignisse von Listen sein (Tonart im Ablauf), `index` darf eine Liste sein (wählt je Nummer, Liste bleibt innen). `play` über Ereignisse von Listen spielt jedes Element als eigene Stimme (Akkord).
 - Stück 4 klingt (Akkordgang, Tonartwechsel im Schluss); Stück 9 prüft, hat aber noch keinen `output` (Schlagzeug, Bass fehlen im Stück selbst).
+
+## Stufe 4b: Hilfen für lange Form
+- `replace(in, from, to?, replacement)`: Ereignisse ab `from` (bis `to`, sonst bis zum Ende) werden durch die Ersetzung ausgetauscht; deren erster Takt liegt bei `from`. `overlay(in, b)` legt Ereignisse dazu.
+- `at(zeit, muster)` ist ein Bündel mit `start` und `value`; `arrangement([at(...)])` setzt jedes Muster einmalig (ein Takt) an seinen Zeitpunkt in Songzeit.
+- `at_end(bundle, duration, field: wert)` und `at_start(...)`: Ereignisfelder bekommen das Muster im Fenster dazu (erster Takt des Musters am Fensterbeginn), andere Felder wechseln im Fenster auf den neuen Wert. Das Bündel braucht `length`.
+- `each(liste, f)` bildet eine Liste ab. Stück 13 schreibt `sequence([...]) | each(...)`, also `each` auf dem Ablauf. Das trägt der Typ nicht (der Ablauf kennt seine Abschnitte nur vereinigt). Vorschlag: `sequence([...] | each(...))`; Konzept-Thread bitte entscheiden.
+- Zeiten bei `replace`, `at`, `at_end`: Musikzeit (`8 bar`, bloße Zahl zählt Takte), keine Sekunden.
+- In Stück 13 war `ab:` bei `ersetzen` durch die Umbenennung zu `decay:` geworden; jetzt `from:`; `lautstärke` heißt `volume`.

@@ -98,3 +98,25 @@ fn pick_follows_a_list_that_changes_with_the_song() {
     assert_eq!(at(src, "x", Ratio::new(1, 2)).as_deref(), Some("20"));
     assert_eq!(at(src, "x", Ratio::new(5, 2)).as_deref(), Some("40"));
 }
+
+#[test]
+fn replace_overlay_and_arrangement() {
+    let src = "m = \"1 2\"\nr = m | replace(from: 1 bar, to: 2 bar, replacement: \"9\")\no = m | overlay(\"7\")\nar = arrangement([at(2 bar, \"5\")])";
+    assert_eq!(events(src, "r", 0, 3), ["1@0", "2@1/2", "9@1", "1@2", "2@5/2"]);
+    assert_eq!(events(src, "o", 0, 1), ["1@0", "7@0", "2@1/2"]);
+    assert_eq!(events(src, "ar", 0, 6), ["5@2"]);
+}
+
+#[test]
+fn at_end_and_at_start_add_to_a_section() {
+    let src = "s = { length: 4 bar, m: \"1\" } | at_end(1 bar, m: \"7\") | at_start(1 bar, m: \"8\", level: 3)\nflow = sequence([s])\nm = flow.m\nlv = flow.level";
+    assert_eq!(events(src, "m", 0, 4), ["1@0", "8@0", "1@1", "1@2", "1@3", "7@3"]);
+    assert_eq!(at(src, "lv", Ratio::new(1, 2)).as_deref(), Some("3"));
+    assert_eq!(at(src, "lv", Ratio::from_integer(2)), None);
+}
+
+#[test]
+fn each_maps_a_list() {
+    let Value::List(l) = value("x = [1, 2] | each(a -> a * 2)", "x") else { panic!() };
+    assert_eq!(l.items.iter().map(|v| v.to_string()).collect::<Vec<_>>(), ["2", "4"]);
+}

@@ -199,3 +199,17 @@ fn bundle_functions_check_their_arguments() {
     let r = report("a = { length: 1 bar }\nb = a | change(length: 2 s)");
     assert!(r.contains("`length` is a musical time"), "{r}");
 }
+
+#[test]
+fn long_form_helpers_have_types() {
+    assert_eq!(ty("m = \"1 2\" | replace(from: 1 bar, replacement: \"3\")", "m"), "events (integer)");
+    assert_eq!(ty("m = \"1 2\" | overlay(\"3\")", "m"), "events (integer)");
+    assert_eq!(ty("a = arrangement([at(2 bar, \"5\")])", "a"), "events (integer)");
+    let src = "s = { length: 4 bar, m: \"1\" } | at_end(1 bar, m: \"7\")\nflow = sequence([s])\nq = flow.m";
+    assert_eq!(ty(src, "q"), "events (integer)");
+    assert_eq!(ty("x = [1, 2] | each(a -> a * 2)", "x"), "list of integers");
+    let r = report("m = \"1\" | replace(from: 2 s, replacement: \"3\")");
+    assert!(r.contains("expects a musical time"), "{r}");
+    let r = report("m = \"1\" | overlay(3)");
+    assert!(r.contains("expects events"), "{r}");
+}
