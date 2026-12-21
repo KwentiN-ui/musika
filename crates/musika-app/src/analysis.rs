@@ -167,3 +167,41 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64) -> Analysis {
     }
     Analysis { infos, has_output, probe_bars, has_errors }
 }
+
+/// Schnelle Prüfung beim Tippen: nur Lesen und Typprüfung, ohne Auswerten. Meldungen je Zelle.
+pub fn lint(lib: &str, cells: &[String]) -> Vec<Vec<String>> {
+    let src = join_cells(cells);
+    let mut first_line = vec![];
+    let mut line = 1usize;
+    for c in cells {
+        first_line.push(line);
+        line += c.trim_end().lines().count().max(1) + 1;
+    }
+    let mut out: Vec<Vec<String>> = vec![vec![]; cells.len()];
+    let parsed = musika_text::parse_with_library(lib, &src);
+    for e in parsed.errors.iter().filter(|e| e.file == 0) {
+        let k = first_line.iter().rposition(|&s| s <= e.line.max(1)).unwrap_or(0);
+        out[k].push(e.render(&src));
+    }
+    let (_, diags) = parsed.check();
+    let names: Vec<Option<String>> = cells.iter().map(|c| cell_name(c)).collect();
+    for d in &diags {
+        if let Some(def) = parsed.project.def(d.def) {
+            if let Some(k) = names.iter().position(|n| n.as_deref() == Some(def.name.as_str())) {
+                out[k].push(musika_text::render_diagnostic(&parsed.project, d));
+            }
+        }
+    }
+    out
+}
+
+/// Namen und Typen für die Vorschläge.
+pub fn scope_of(a: &Analysis) -> crate::complete::Scope {
+    crate::complete::Scope {
+        names: a
+            .infos
+            .iter()
+            .filter_map(|i| Some((i.name.clone()?, i.ty.clone().unwrap_or_else(|| "silent".into()))))
+            .collect(),
+    }
+}

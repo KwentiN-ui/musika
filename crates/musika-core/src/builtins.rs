@@ -212,7 +212,7 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
 }
 
 impl BuiltinId {
-    /// Infix-Operator: Zeichen und Bindungsstrength (höher bindet strengthr).
+    /// Infix-Operator: Zeichen und Bindungsstrength (höher bindet stärker).
     pub fn infix(self) -> Option<(&'static str, u8)> {
         Some(match self {
             BuiltinId::Eq => ("==", 1),

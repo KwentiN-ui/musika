@@ -181,3 +181,29 @@ fn cells_know_who_uses_them() {
     assert!(!a.infos[key].used_by.is_empty(), "key is used by the pieces");
     assert!(a.infos[kick].used_by.is_empty() || !a.infos[kick].used_by.contains(&kick));
 }
+
+#[test]
+fn autocomplete_offers_typed_suggestions_and_tab_inserts() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "kick_m");
+    h.state_mut().cells[k] = "w = 1 | lowp".into();
+    h.run();
+    h.query_all_by_value("w = 1 | lowp").next().expect("cell").click();
+    h.run();
+    h.key_press(Key::End);
+    h.run();
+    h.run();
+    let (pk, comp, _, _) = h.state().popup.clone().expect("popup open");
+    assert_eq!(pk, k);
+    assert_eq!(comp.items[0].label, "lowpass");
+    #[cfg(target_os = "linux")]
+    h.snapshot("autocomplete");
+    h.key_press(Key::Tab);
+    h.run();
+    assert_eq!(h.state().cells[k], "w = 1 | lowpass");
+    // while typing: the live check speaks for the cell before it is applied
+    h.state_mut().cells[k] = "w = 1 | lowpass(50 ms)".into();
+    h.run();
+    assert!(h.state().lint[k].iter().any(|m| m.contains("expects a frequency")), "{:?}", h.state().lint[k]);
+}
