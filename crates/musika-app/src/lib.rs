@@ -5,6 +5,7 @@ pub mod complete;
 pub mod doc;
 pub mod knob;
 pub mod render;
+pub mod roll;
 pub mod tiles;
 
 pub use app::App;

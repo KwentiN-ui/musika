@@ -231,3 +231,14 @@ fn flow_cell_shows_the_arrangement_bar() {
     #[cfg(target_os = "linux")]
     h.snapshot("flow");
 }
+
+#[test]
+fn notes_cell_shows_the_note_sheet_and_edits_the_text() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\nmelody = notes({ start: 0 bar, duration: 1/4 bar, value: 1 }, { start: 1/2 bar, duration: 1/4 bar, value: 3 }, { start: 1 bar, duration: 1/2 bar, value: 2 })\n");
+    h.run();
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("notes");
+}

@@ -186,3 +186,7 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 ## Stufe 5b: Regler
 - Zellen der Form `name = zahl [einheit]` (erste Codezeile; Kommentar dahinter erlaubt) zeigen einen Regler (`knob.rs`): Hz und kHz logarithmisch, ms, s, dB, % mit festem Bereich, sonst 0..1 oder 0..2×Wert. Bewegen schreibt die Zahl in den Text (Nachkommastellen des Originals, bei Zahlen bis 1 ohne Einheit zwei) und rechnet neu; während der Wiedergabe hört man die Änderung nach dem Nachrechnen der Schleife. Werte außerhalb des Bereichs bleiben erlaubt (Eintippen).
 - Noch nicht: Regler für Literale mitten in Ausdrücken (`SetLiteral` auf einem Knoten, Pult aus `regler`).
+
+## Stufe 5c: Notenblatt
+- Zellen mit `notes({ start: .. bar, duration: .. bar, value: n }, ...)` (nur ganze Zahlen als Wert, Zeiten als Bruch oder Zahl mit `bar`) zeigen ein Notenblatt (`roll.rs`): Klick auf eine leere Stelle setzt eine Note (Achtelraster, Viertel lang), Klick auf eine Note entfernt sie; der Text wird umgeschrieben (Bündel eingefügt oder samt Komma entfernt).
+- Noch nicht: Verschieben/Verlängern durch Ziehen, Notennamen und Tonhöhen als Werte (Beschriftung aus dem Kontext), Wertebereich nach Tonart, Abspielen beim Setzen.
