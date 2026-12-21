@@ -1,6 +1,6 @@
 //! Eigenschaftstests der berechneten Schlagzeugklänge (Offline-Render, keine bitgenauen Vergleiche).
-use musika_core::time::t;
 use musika_core::command::SoundParam;
+use musika_core::time::t;
 use musika_core::*;
 use musika_eval::render_offline;
 use std::sync::Arc;
@@ -111,9 +111,15 @@ fn tune_and_decay_parameters_act() {
         _ => panic!(),
     };
     let base = render(&p, SR);
-    let tuned = render(&apply(&p, &Command::SetSoundParam { source: ks, at: 0, param: SoundParam::Tune, value: 12.0 }).unwrap(), SR);
+    let tuned = render(
+        &apply(&p, &Command::SetSoundParam { source: ks, at: 0, param: SoundParam::Tune, value: 12.0 }).unwrap(),
+        SR,
+    );
     let crossings = |b: &[f32]| (SR as usize / 10..SR as usize / 5).filter(|&i| b[i - 1] < 0.0 && b[i] >= 0.0).count();
     assert!(crossings(&tuned) as f64 > 1.7 * crossings(&base) as f64, "{} vs {}", crossings(&tuned), crossings(&base));
-    let long = render(&apply(&p, &Command::SetSoundParam { source: ks, at: 0, param: SoundParam::Decay, value: 3.0 }).unwrap(), SR);
+    let long = render(
+        &apply(&p, &Command::SetSoundParam { source: ks, at: 0, param: SoundParam::Decay, value: 3.0 }).unwrap(),
+        SR,
+    );
     assert!(peak(&long, 0.5, 0.7, SR) > 3.0 * peak(&base, 0.5, 0.7, SR));
 }

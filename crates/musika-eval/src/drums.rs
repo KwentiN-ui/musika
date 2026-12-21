@@ -4,7 +4,7 @@
 use crate::consts::number_input;
 use crate::plan::{AudioNode, BlockCtx};
 use crate::query::{query_bounded, Event};
-use musika_core::{CallNode, Expr, Id, Project, Sound, SoundKind, Value};
+use musika_core::{CallNode, Expr, Id, InputId, Project, Sound, SoundKind, Value};
 use std::any::Any;
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -209,7 +209,7 @@ pub struct PlayNode {
 
 impl PlayNode {
     pub fn new(id: Id<CallNode>, project: Arc<Project>, events: Arc<Expr>, call: &Expr) -> Self {
-        let level = 10f64.powf(number_input(&project, call, "level") / 20.0) as f32;
+        let level = 10f64.powf(number_input(&project, call, InputId::Level) / 20.0) as f32;
         PlayNode {
             id,
             project,
@@ -242,7 +242,9 @@ impl AudioNode for PlayNode {
         query_bounded(&self.project, &self.events, ctx.span, &mut self.ev_buf);
         for ev in &self.ev_buf {
             let Value::Sound(sound) = ev.value else { continue };
-            let onset = ((*(ev.span.start - ctx.span.start).numer() as f64) / *(ev.span.start - ctx.span.start).denom() as f64) * spb;
+            let onset = ((*(ev.span.start - ctx.span.start).numer() as f64)
+                / *(ev.span.start - ctx.span.start).denom() as f64)
+                * spb;
             let delay = (onset.ceil().max(0.0) as u32).min(out.len() as u32);
             // Freie Stimme, sonst die älteste nicht frisch gestartete stehlen.
             let slot = self.voices.iter().position(|v| !v.active).or_else(|| {
