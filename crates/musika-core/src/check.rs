@@ -905,6 +905,8 @@ impl Cx<'_> {
         };
         Ok(match (sa, sb) {
             (Shape::Events(fields), _) => Ty::Events(Box::new(EvTy { value: leaf, fields })),
+            // Regel 1: ein fester Wert zerstört die Struktur des Musters nicht.
+            (Shape::Scalar, Shape::Events(fields)) => Ty::Events(Box::new(EvTy { value: leaf, fields })),
             (Shape::Scalar, Shape::Scalar) => leaf,
             _ => Ty::sig(leaf),
         })
@@ -1104,7 +1106,8 @@ impl Cx<'_> {
                 };
                 Ok(match s {
                     Shape::Scalar => u,
-                    _ => Ty::sig(u),
+                    Shape::Sig => Ty::sig(u),
+                    Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: u, fields })),
                 })
             }
             B::Wenn => {
@@ -1165,6 +1168,15 @@ impl Cx<'_> {
                     Shape::Sig => Ty::sig(elem),
                     Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: elem, fields })),
                 })
+            }
+            B::Binden => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                let f = self.need(call, b, tys, P::Feld)?;
+                if let Expr::FieldName(k) = &f.node.expr {
+                    self.event_field(&f.node, &ev, *k)?;
+                }
+                Ok(Ty::Events(Box::new(ev)))
             }
             B::Mit => {
                 let a = self.need(call, b, tys, P::In)?;

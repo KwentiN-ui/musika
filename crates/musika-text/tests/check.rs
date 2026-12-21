@@ -47,8 +47,12 @@ fn patterns_and_rules() {
     assert_eq!(ty("m = \"1 3\" + \"0 2\"", "m"), "Ereignisse (ganze Zahl)");
     // Zeit außen, Liste innen (Regel 4)
     assert_eq!(ty("m = \"1 3\" + [0, 2, 4]", "m"), "Ereignisse (Liste von ganzen Zahlen)");
-    // Halten (Regel 2): Ereignisse rechts von einer Zahl ergeben ein Signal
-    assert_eq!(ty("m = 1 + \"1 3\"", "m"), "Signal (ganze Zahl)");
+    // Regel 1: ein fester Wert zerstört die Struktur nicht
+    assert_eq!(ty("m = 1 + \"1 3\"", "m"), "Ereignisse (ganze Zahl)");
+    assert_eq!(ty("m = 1 Hz * \"1 2\"", "m"), "Ereignisse (Frequenz)");
+    assert_eq!(ty("m = \"1 3\" | sonst(0)", "m"), "Ereignisse (ganze Zahl)");
+    // Halten (Regel 2): Signal links von Ereignissen ergibt ein Signal
+    assert_eq!(ty("s = zufall(saat: 1)\nm = s + \"1 3\"", "m"), "Signal (Zahl ohne Einheit)");
     assert_eq!(ty("m = \"1 3\" | mit(wert: 440 Hz)", "m"), "Ereignisse (Frequenz)");
     assert_eq!(ty("w = zufall(saat: 7) * 9 + 1 | runden\nm = \"1*8\" | mit(wert: w)", "m"), "Ereignisse (ganze Zahl)");
     assert_eq!(ty("m = \"1 3 5\" | wo(stärke > 0.5)", "m"), "Ereignisse (ganze Zahl)");

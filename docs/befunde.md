@@ -84,3 +84,8 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - **Mischbar** sind Zahlen und Formen (nur eingebaute Funktionen in der Liste), nicht Klänge (eigene Funktionen). Das ist eine Heuristik für Fehlerfall 8; sauberer wäre ein eigener Typ `Form`.
 - **Ein Lambda-Wert** merkt sich die Typen seiner Umgebung unter seiner Knoten-ID. Wird eine Funktion mit Lambda-Ergebnis mit verschiedenen Typen aufgerufen, gilt der letzte Aufruf. Reicht für die Stücke; sonst Typ je Aufruf führen.
 - **Noch nicht** geprüft: Hinweis 1 (Regel 3, ungenutzte Ereignisse rechts), alle anderen Hinweise und Laufzeitmeldungen, Fehlerfall 5, 11.
+
+### Nach dem Review von PR B
+- **Regel 1 im Prüfer:** fester Wert (Zahl) mit Ereignissen ergibt Ereignisse (`1 + "1 3"`), nur ein Signal links ergibt durch Halten ein Signal. `sonst` auf Ereignissen bleibt Ereignisse. PR C übernimmt dieselbe Entscheidung dynamisch.
+- **`binden`** ist jetzt typisiert (Ereignisse rein, Ereignisse raus, das Feld muss vorhanden sein); Stück 2 ist mit `#! stufe1: linie` wieder in der CI.
+- **Verschoben nach PR C** (gemeinsames Modul `rules.rs` mit Kreuztest Prüfer/Auswerter, Meldungen mit Verweisen statt eingebackener Namen, Konflikt bei mehreren Funktionskandidaten, Pflichteingänge der Klangfunktionen, Merken je Aufruf und Stapel statt Tiefe 40) sowie P3.
