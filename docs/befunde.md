@@ -178,3 +178,7 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - Schleifen über 8 Takte liefern zuerst eine Vorschau der ersten 8 Takte (Klang sofort, Wiedergabe startet), dann den ganzen Puffer; die Position bleibt beim Tausch. Neuere Aufträge unterbrechen den Rest eines alten. Taste „Whole song“ (bei einem `sequence`-Ablauf) setzt Länge auf den ganzen Song ab Takt 1; bis 512 Takte.
 - Vorlauf: Start mitten im Song rechnet bis zu 2 Takte davor mit und schneidet sie ab (Hall/Echo-Schwänze stimmen). Taktleiste dunkelt den noch nicht fertigen Teil ab („computing ...“).
 - Noch nicht: Puffer je Definition (Änderung am Bass rechnet nur den Bass; bei 10× Echtzeit zurückgestellt). Das sind Verfeinerungen; Stück 13 ganz braucht rund 20 s bis zum fertigen Puffer, die ersten 8 Takte unter 2 s.
+
+## Stufe 5a: Kacheln (erster Fach-Editor)
+- Zellen, deren erstes Zeichenkettenliteral nur aus einfachen Kacheln besteht (Zahlen, Namen, Notennamen, `~`), zeigen eine Kachelreihe: Klick schaltet ein/aus (Pause wird zum letzten Wert der Zeile, sonst `1`), Mausrad ändert Zahlen. Das Literal wird im Zellentext umgeschrieben (`tiles.rs`), danach wie ein Tippen übernommen; der Text bleibt die Wahrheit.
+- Bewusst klein: Gruppen, `*`, `/`, `<>`, Schritte mit Länge bleiben Text (keine Kacheln). Nächste Schritte: Kacheln für diese Formen, Regler für Zahlenliterale (`SetLiteral`), Notenblatt für `notes(...)`, Kurve für `curve(...)`, "nur hier".
