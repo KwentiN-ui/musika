@@ -119,6 +119,22 @@ impl App {
         self.request_render();
     }
 
+    /// Wie `commit`, setzt aber vorher eine fehlerfrei lesbare Zelle neu (Autoformat). Kommentare bleiben.
+    pub fn commit_formatted(&mut self, k: usize) {
+        if self.cells.get(k) != self.committed.get(k) {
+            let mut cells = self.committed.clone();
+            cells[k] = self.cells[k].clone();
+            let first = 1 + cells.iter().take(k).map(|c| c.trim_end().split('\n').count() + 1).sum::<usize>();
+            if let Ok(new) = musika_text::format::format_cell(&self.lib, &join_cells(&cells), first, &cells[k]) {
+                if new != self.cells[k] {
+                    self.cells[k] = new;
+                    self.status = "Formatted".into();
+                }
+            }
+        }
+        self.commit(k);
+    }
+
     pub fn reanalyze(&mut self) {
         self.analysis = analyze(&self.lib, &self.cells, self.bars, self.from_bar);
     }
@@ -752,7 +768,7 @@ impl App {
                 self.popup = None;
             }
             if commit {
-                self.commit(k);
+                self.commit_formatted(k);
             }
             if let Some(i) = &info {
                 let live = self.cells[k] != self.committed[k];
@@ -771,7 +787,7 @@ impl App {
                         .or_else(|| curve_row(ui, &self.cells[k]))
                     {
                         self.cells[k] = new;
-                        self.commit(k);
+                        self.commit_formatted(k);
                     }
                 }
                 if let Some(f) =

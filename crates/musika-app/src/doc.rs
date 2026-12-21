@@ -4,7 +4,7 @@
 /// Beginnt hier eine neue Definition? (Spalte 1, kein Kommentar, keine Fortsetzung)
 fn starts_def(line: &str) -> bool {
     match line.chars().next() {
-        Some(c) => !c.is_whitespace() && c != '#' && c != '|' && c != ')' && c != ']',
+        Some(c) => !c.is_whitespace() && c != '#' && c != '|' && c != ')' && c != ']' && c != '}',
         None => false,
     }
 }

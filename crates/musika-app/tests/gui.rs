@@ -279,3 +279,18 @@ fn rename_dialog_previews_bound_places_and_renames() {
     );
     assert!(joined.contains("other(a) = a"));
 }
+
+#[test]
+fn committing_a_cell_formats_it_and_keeps_the_comment() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = cell_index(h.state(), "kick_m");
+    h.state_mut().cells[k] = "# the kick\nkick_m   =  \"1 ~ 1 ~\"   # four on the floor".into();
+    h.state_mut().commit_formatted(k);
+    h.run();
+    assert_eq!(h.state().cells[k], "# the kick\nkick_m = \"1 ~ 1 ~\"  # four on the floor");
+    // Nicht lesbarer Text bleibt unangetastet
+    h.state_mut().cells[k] = "kick_m  =  \"1 1\" +".into();
+    h.state_mut().commit_formatted(k);
+    assert_eq!(h.state().cells[k], "kick_m  =  \"1 1\" +");
+}
