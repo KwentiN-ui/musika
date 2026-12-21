@@ -123,6 +123,7 @@ fn loop_has_the_same_level_in_every_bar() {
         src: include_str!("../../../stuecke/01-house-groove.mus").into(),
         def: None,
         bars: 4,
+        from: 0,
     };
     let (buf, bar) = musika_app::render::render_job(&job).unwrap();
     let n = (bar * 44100.0) as usize;
@@ -206,4 +207,27 @@ fn autocomplete_offers_typed_suggestions_and_tab_inserts() {
     h.state_mut().cells[k] = "w = 1 | lowpass(50 ms)".into();
     h.run();
     assert!(h.state().lint[k].iter().any(|m| m.contains("expects a frequency")), "{:?}", h.state().lint[k]);
+}
+
+#[test]
+fn flow_cell_shows_the_arrangement_bar() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source(include_str!("../../../stuecke/13-ganzer-song.mus"));
+    h.run();
+    let k = cell_index(h.state(), "flow");
+    let musika_app::analysis::Probe::Flow(f) = &h.state().analysis.infos[k].probe else { panic!("no flow probe") };
+    assert_eq!(f.sections.len(), 8);
+    assert_eq!(f.total, 104.0);
+    assert!(
+        f.lanes.iter().any(|l| l.name == "drum_parts"),
+        "{:?}",
+        f.lanes.iter().map(|l| &l.name).collect::<Vec<_>>()
+    );
+    assert!(f.sections.iter().any(|s| s.name == "r3"), "named sections show their names");
+    h.state_mut().scroll_to = Some(k);
+    h.run();
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("flow");
 }

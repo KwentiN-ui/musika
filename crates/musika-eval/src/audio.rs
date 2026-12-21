@@ -55,7 +55,8 @@ pub enum Au {
     Echo {
         x: Rc<Au>,
         secs: f64,
-        fb: f64,
+        /// Rückgabe, fest oder als Verlauf (je Abtastwert gelesen, auf ±0.99 begrenzt)
+        fb: Rc<Au>,
     },
     Hall(Rc<Au>, f64),
     Limit(Rc<Au>),
@@ -116,7 +117,7 @@ enum K {
     Filt(FiltKind, usize, usize, usize),
     Pan(usize, usize),
     Sum(Vec<usize>),
-    Echo { x: usize, fb: f64 },
+    Echo { x: usize, fb: usize },
     Hall(usize),
     Limit(usize),
 }
@@ -195,7 +196,7 @@ impl Proc {
             Au::Echo { x, secs, fb } => {
                 let n = ((secs * SR) as usize).max(1);
                 st.bufs.push((vec![0.0; n * 2], 0));
-                K::Echo { x: self.add(x, memo), fb: *fb }
+                K::Echo { x: self.add(x, memo), fb: self.add(fb, memo) }
             }
             Au::Hall(x, size) => {
                 let size = size.clamp(0.1, 2.0);
@@ -387,7 +388,7 @@ impl Proc {
                 for ch in 0..2 {
                     let d = buf[*pos * 2 + ch];
                     o[ch] = vals[*x][ch] + d;
-                    buf[*pos * 2 + ch] = vals[*x][ch] + d * *fb;
+                    buf[*pos * 2 + ch] = vals[*x][ch] + d * vals[*fb][0].clamp(-0.99, 0.99);
                 }
                 *pos = (*pos + 1) % n;
                 o
@@ -462,15 +463,15 @@ pub fn add_into(dst: &mut Buf, src: &Buf, at: usize) {
 }
 
 impl Track {
-    /// `secs` Sekunden ab Song-Beginn; `bar_s`: Sekunden je Takt.
+    /// `secs` Sekunden ab dem Takt `from` (Songzeit; 0 = Song-Beginn); `bar_s`: Sekunden je Takt.
     /// `limit`: nur Ereignisse, die vor diesem Zeitpunkt (Sekunden) beginnen, werden gespielt;
     /// ihr Ausklang läuft bis `secs` weiter (für Schleifen).
-    pub fn render(&self, secs: f64, limit: f64, bar_s: f64) -> Result<Buf, String> {
+    pub fn render(&self, secs: f64, limit: f64, bar_s: f64, from: f64) -> Result<Buf, String> {
         let n = (secs * SR) as usize;
         match self {
-            Track::Play { events, voice, interp } => interp.render_play(events, voice.as_ref(), n, limit, bar_s),
+            Track::Play { events, voice, interp } => interp.render_play(events, voice.as_ref(), n, limit, bar_s, from),
             Track::Gain(t, g) => {
-                let mut b = t.render(secs, limit, bar_s)?;
+                let mut b = t.render(secs, limit, bar_s, from)?;
                 // feste Verstärkung einmal rechnen, Signale je Abtastwert lesen
                 let fixed = match g {
                     crate::value::Value::Sig(_) => None,
@@ -480,7 +481,7 @@ impl Track {
                     let k = match fixed {
                         Some(k) => k,
                         None => {
-                            let tb = quant(i as f64 / SR / bar_s);
+                            let tb = quant(from + i as f64 / SR / bar_s);
                             crate::interp::sample(g, tb).and_then(|v| crate::interp::to_gain(&v).ok()).unwrap_or(0.0)
                         }
                     };
@@ -492,13 +493,13 @@ impl Track {
             Track::Sum(v) => {
                 let mut acc = vec![[0.0; 2]; n];
                 for t in v {
-                    add_into(&mut acc, &t.render(secs, limit, bar_s)?, 0);
+                    add_into(&mut acc, &t.render(secs, limit, bar_s, from)?, 0);
                 }
                 Ok(acc)
             }
             Track::Fx(t, g) => {
-                let b = t.render(secs, limit, bar_s)?;
-                let mut p = Proc::new(g, 0.0, 1.0 / bar_s);
+                let b = t.render(secs, limit, bar_s, from)?;
+                let mut p = Proc::new(g, from, 1.0 / bar_s);
                 Ok(p.run(b.len(), b.len(), Some(&b)))
             }
         }

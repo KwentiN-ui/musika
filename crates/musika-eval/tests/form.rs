@@ -120,3 +120,61 @@ fn each_maps_a_list() {
     let Value::List(l) = value("x = [1, 2] | each(a -> a * 2)", "x") else { panic!() };
     assert_eq!(l.items.iter().map(|v| v.to_string()).collect::<Vec<_>>(), ["2", "4"]);
 }
+
+#[test]
+fn curve_between_and_notes() {
+    let src = "c = curve([at(0 bar, 0), at(4 bar, 1), at(8 bar, 0)])\nb = \"1*4\" | between(1 bar, 2 bar)\nn = notes({ start: 0 bar, duration: 1/4 bar, value: 5 }, { start: 3 bar, duration: 1/2 bar, value: 6 })";
+    assert_eq!(at(src, "c", Ratio::from_integer(2)).as_deref(), Some("0.5"));
+    assert_eq!(at(src, "c", Ratio::from_integer(6)).as_deref(), Some("0.5"));
+    assert_eq!(at(src, "c", Ratio::from_integer(20)).as_deref(), Some("0"));
+    assert_eq!(events(src, "b", 0, 4), ["1@1", "1@5/4", "1@3/2", "1@7/4"]);
+    assert_eq!(events(src, "n", 0, 8), ["5@0", "6@3"], "notes play once, no loop");
+}
+
+#[test]
+fn euclid_step_and_crossfade() {
+    let src = "k = curve([at(0 bar, 0), at(2 bar, 8)])\ne = euclid(k: k | round, n: 8)\ns = \"1 2 3\" | step(1/8 bar)\nx = crossfade(\"1*8\", \"2*8\", amount: 0, seed: 1)\ny = crossfade(\"1*8\", \"2*8\", amount: 1, seed: 1)";
+    assert!(events(src, "e", 0, 1).is_empty(), "k=0 at bar 0 has no hits");
+    assert_eq!(events(src, "e", 1, 2).len(), 4, "k=4 at bar 1");
+    assert_eq!(events(src, "s", 0, 1), ["1@0", "2@1/8", "3@1/4", "1@3/8", "2@1/2", "3@5/8", "1@3/4", "2@7/8"]);
+    assert!(events(src, "x", 0, 1).iter().all(|e| e.starts_with('1')));
+    assert!(events(src, "y", 0, 1).iter().all(|e| e.starts_with('2')));
+}
+
+#[test]
+fn more_scales() {
+    let src = "d = scale(d3, dorian)";
+    let Value::List(l) = value(src, "d") else { panic!() };
+    let hz: Vec<i64> = l.items.iter().map(|v| v.as_f64().unwrap().round() as i64).collect();
+    assert_eq!(hz, [147, 165, 175, 196, 220, 247, 262]);
+}
+
+#[test]
+fn curve_keeps_its_unit() {
+    let src = "c = curve([at(0 bar, 100 Hz), at(2 bar, 200 Hz)])";
+    assert_eq!(at(src, "c", Ratio::from_integer(1)).as_deref(), Some("150 Hz"));
+}
+
+#[test]
+fn shapes_and_plain_notes_are_checked() {
+    let lib =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bibliothek/standard.mus"))
+            .unwrap();
+    for (src, what) in [
+        ("x = [1, 2] | each(square(0.3))", "shape"),
+        ("n = notes({ start: 100 Hz, duration: 1 bar, value: 5 })", "a frequency as a time"),
+    ] {
+        let p = parse_with_library(&lib, src);
+        let bad = !p.errors.is_empty() || {
+            let c = musika_core::check::check(&p.project);
+            c.diagnostics.iter().any(|d| d.class == musika_core::check::Class::Fehler)
+        };
+        assert!(bad, "{what} should be rejected");
+    }
+}
+
+#[test]
+fn drop_sometimes_and_echo_accept_signals() {
+    let src = "p = curve([at(0 bar, 0), at(2 bar, 1)])\nd = \"1*8\" | drop_sometimes(p)";
+    assert!(events(src, "d", 0, 1).len() >= 6, "p is about 0 in bar 0");
+}

@@ -80,6 +80,8 @@ pub enum FuncRef {
     Def(Id<Def>),
     /// Lambda: Knoten und die Typen der umgebenden Namen werden beim Prüfer gehalten.
     Closure(Id<Node>),
+    /// Schwingungsform mit Parametern (`square(0.3)` ohne Frequenz): geht in `oscillator`, ist nicht aufrufbar.
+    Shape,
 }
 
 impl PartialEq for FuncRef {
@@ -88,6 +90,7 @@ impl PartialEq for FuncRef {
             (FuncRef::Builtin(a), FuncRef::Builtin(b)) => a == b,
             (FuncRef::Def(a), FuncRef::Def(b)) => a == b,
             (FuncRef::Closure(a), FuncRef::Closure(b)) => a == b,
+            (FuncRef::Shape, FuncRef::Shape) => true,
             _ => false,
         }
     }

@@ -1,5 +1,6 @@
 # Stück 13: Ein ganzer Song (104 Takte, 3:21 bei Tempo 124)
 # Abgeschrieben aus docs/stuecke.md.
+#! stage1: riff hooks vocals roll verse hook intro bridge outro s2 r2 r3 flow interjections tension key chords opening drum_parts bass melody pad duck output
 
 tempo  = 124
 key = flow.key | fallback(scale(a3, minor))
@@ -7,7 +8,18 @@ key = flow.key | fallback(scale(a3, minor))
 # --- Material ---------------------------------------------------------------
 riff   = "1 ~ 1 3 ~ 1 5 ~"                                   # ein Takt, wiederholt sich
 hooks  = "8 8 7 5 | 6 ~ 5 ~ | 8 8 7 5 | 3 ~ ~ ~"             # vier Takte, ausgeschrieben
-vocals = notes(...)                                          # 16 Takte, im Notenblatt gezeichnet, keine Schleife
+vocals = notes(                                          # 16 Takte, linear, keine Schleife
+    { start: 0 bar, duration: 1/2 bar, value: 5 }, { start: 1/2 bar, duration: 1/4 bar, value: 6 }, { start: 3/4 bar, duration: 1/4 bar, value: 5 },
+    { start: 1 bar, duration: 1 bar, value: 3 }, { start: 2 bar, duration: 1/2 bar, value: 5 }, { start: 5/2 bar, duration: 1/2 bar, value: 6 },
+    { start: 3 bar, duration: 1 bar, value: 8 }, { start: 4 bar, duration: 1/2 bar, value: 6 }, { start: 9/2 bar, duration: 1/4 bar, value: 5 },
+    { start: 19/4 bar, duration: 1/4 bar, value: 3 }, { start: 5 bar, duration: 1 bar, value: 5 }, { start: 6 bar, duration: 1/2 bar, value: 3 },
+    { start: 13/2 bar, duration: 1/2 bar, value: 1 }, { start: 7 bar, duration: 1 bar, value: 3 }, { start: 8 bar, duration: 1/2 bar, value: 5 },
+    { start: 17/2 bar, duration: 1/4 bar, value: 6 }, { start: 35/4 bar, duration: 1/4 bar, value: 5 }, { start: 9 bar, duration: 1 bar, value: 3 },
+    { start: 10 bar, duration: 1/2 bar, value: 5 }, { start: 21/2 bar, duration: 1/2 bar, value: 6 }, { start: 11 bar, duration: 1 bar, value: 8 },
+    { start: 12 bar, duration: 1/2 bar, value: 9 }, { start: 25/2 bar, duration: 1/4 bar, value: 8 }, { start: 51/4 bar, duration: 1/4 bar, value: 6 },
+    { start: 13 bar, duration: 1 bar, value: 5 }, { start: 14 bar, duration: 1/2 bar, value: 6 }, { start: 29/2 bar, duration: 1/2 bar, value: 3 },
+    { start: 15 bar, duration: 1 bar, value: 5 },
+)
 root_note  = stack("1 ~ ~ ~ 1 ~ ~ ~", "~ ~ 2 ~ ~ ~ 2 ~", "3*8")
 roll = "2*4 2*8 2*16 2*16" | with(strength: ramp(0.3, 1))
 
@@ -25,21 +37,21 @@ s2 = verse | change(
 r2 = hook | change(drum_parts: stack(root_note, "~ 4 ~ 4"))
 r3 = hook | change(key: scale(b3, minor))                                                  # Rückung
 
-flow = sequence([intro, s1: verse, r1: hook, s2, r2, bridge, r3, outro])
-       | each(a -> a | at_end(1 bar, drum_parts: roll))      # Wirbel vor jedem Wechsel
+fill(a) = a | at_end(1 bar, drum_parts: roll)              # Wirbel vor jedem Wechsel
+flow = sequence([fill(intro), s1: fill(verse), r1: fill(hook), fill(s2), fill(r2), bridge: fill(bridge), r3: fill(r3), fill(outro)])
 
 # --- Einmaliges -------------------------------------------------------------
 interjections = arrangement([
     at(flow.r1.start, "5"),                              # Becken auf den ersten Refrain
     at(flow.r3.start - 1 bar, "~"),                        # ein Takt Luft vor dem letzten Refrain
 ])
-tension = curve(...)                                        # über den ganzen Song gezeichnet, an Abschnittsgrenzen verankert
+tension = curve([at(0 bar, 0.3), at(flow.r1.start, 0.6), at(flow.bridge.start, 0.4), at(flow.r3.start, 1), at(flow.length, 0.5)])   # über den ganzen Song, an Abschnittsgrenzen verankert
 
 # --- Stimmen ----------------------------------------------------------------
 chords  = flow.chords
 opening  = flow.opening | fallback(1)
 drum_parts = flow.drum_parts | overlay(interjections) | pick(kit) | play
-bass     = flow.bass + (chords - 1) - 14 | pick(key) | play(acid, voices: 1)
+bass     = flow.bass + (chords - 1) - 14 | pick(key) | with(accent: 0) | play(acid, voices: 1)
          | lowpass(150 Hz + 5 oct * opening * tension)
 melody  = flow.melody | pick(key) | play(glass)
 pad   = (chords + [0, 2, 4]) | where(flow.pad) | pick(key) | play(wide)

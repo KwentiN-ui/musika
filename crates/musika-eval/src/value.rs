@@ -12,6 +12,10 @@ pub enum ScaleKind {
     Moll,
     PentatonikDur,
     PentatonikMoll,
+    Dorisch,
+    Mixolydisch,
+    Phrygisch,
+    Lydisch,
 }
 
 impl ScaleKind {
@@ -21,6 +25,10 @@ impl ScaleKind {
             ScaleKind::Moll => &[0.0, 2.0, 3.0, 5.0, 7.0, 8.0, 10.0],
             ScaleKind::PentatonikDur => &[0.0, 2.0, 4.0, 7.0, 9.0],
             ScaleKind::PentatonikMoll => &[0.0, 3.0, 5.0, 7.0, 10.0],
+            ScaleKind::Dorisch => &[0.0, 2.0, 3.0, 5.0, 7.0, 9.0, 10.0],
+            ScaleKind::Mixolydisch => &[0.0, 2.0, 4.0, 5.0, 7.0, 9.0, 10.0],
+            ScaleKind::Phrygisch => &[0.0, 1.0, 3.0, 5.0, 7.0, 8.0, 10.0],
+            ScaleKind::Lydisch => &[0.0, 2.0, 4.0, 6.0, 7.0, 9.0, 11.0],
         }
     }
 }

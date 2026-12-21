@@ -26,6 +26,8 @@ pub struct App {
     autoplay: bool,
     pub status: String,
     pub bars: i64,
+    /// erster Takt des Schleifenfensters (0-basiert)
+    pub from_bar: i64,
     /// Cell to scroll into view (jump from "used by")
     pub scroll_to: Option<usize>,
     pub looping: bool,
@@ -57,7 +59,7 @@ impl App {
         };
         let cells = split_cells(START);
         let committed = cells.clone();
-        let analysis = analyze(LIBRARY, &cells, 8);
+        let analysis = analyze(LIBRARY, &cells, 8, 0);
         let mut app = App {
             cells,
             committed,
@@ -70,6 +72,7 @@ impl App {
             autoplay: false,
             status,
             bars: 8,
+            from_bar: 0,
             scroll_to: None,
             popup: None,
             dismissed: None,
@@ -100,7 +103,7 @@ impl App {
     }
 
     pub fn reanalyze(&mut self) {
-        self.analysis = analyze(&self.lib, &self.cells, self.bars);
+        self.analysis = analyze(&self.lib, &self.cells, self.bars, self.from_bar);
     }
 
     pub fn load_source(&mut self, src: &str) {
@@ -116,7 +119,7 @@ impl App {
             return;
         }
         let src = join_cells(&self.committed);
-        self.pending = Some(self.worker.submit(&self.lib, &src, self.solo.clone(), self.bars));
+        self.pending = Some(self.worker.submit(&self.lib, &src, self.solo.clone(), self.bars, self.from_bar));
         self.status = "rechnet ...".into();
     }
 
@@ -278,6 +281,13 @@ impl App {
                 self.reanalyze();
                 self.request_render();
             }
+            let mut from = self.from_bar + 1;
+            if ui.add(egui::DragValue::new(&mut from).range(1..=999).prefix("from bar ")).changed() {
+                self.from_bar = from - 1;
+                self.seek_fraction(0.0);
+                self.reanalyze();
+                self.request_render();
+            }
             let hearing = match &self.solo {
                 Some(n) => format!("listening: {n}"),
                 None => "listening: output".into(),
@@ -350,7 +360,7 @@ impl App {
                 p.text(
                     egui::pos2(x + 3.0, rect.top() + 1.0),
                     egui::Align2::LEFT_TOP,
-                    (b + 1).to_string(),
+                    (self.from_bar + b + 1).to_string(),
                     egui::FontId::proportional(10.0),
                     Color32::from_gray(150),
                 );
@@ -539,7 +549,9 @@ impl App {
                 for m in &msgs {
                     ui.label(RichText::new(m).monospace().color(Color32::from_rgb(220, 110, 110)));
                 }
-                if let Some(f) = draw_probe(ui, &i.probe, self.analysis.probe_bars, self.playhead()) {
+                if let Some(f) =
+                    draw_probe(ui, &i.probe, self.analysis.probe_bars, self.analysis.probe_from, self.playhead())
+                {
                     self.seek_fraction(f);
                 }
             }
@@ -551,10 +563,14 @@ impl App {
     }
 }
 
-fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64, playhead: Option<f32>) -> Option<f32> {
+fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64, from: i64, playhead: Option<f32>) -> Option<f32> {
     let h = 64.0;
     match probe {
         Probe::None => None,
+        Probe::Flow(f) => {
+            draw_flow(ui, f, from, bars);
+            None
+        }
         Probe::Text(t) => {
             ui.label(RichText::new(t).weak());
             None
@@ -636,4 +652,57 @@ fn finish_probe(p: &egui::Painter, rect: egui::Rect, resp: &egui::Response, play
         return resp.interact_pointer_pos().map(|pos| (pos.x - rect.left()) / rect.width());
     }
     None
+}
+
+/// Ablaufleiste: Abschnitte als Blöcke über die Songzeit, darunter je Feld eine Spur.
+/// Der Schleifenbereich (die ersten `loop_bars` Takte) ist markiert. Nur lesend.
+fn draw_flow(ui: &mut Ui, f: &crate::analysis::FlowView, from: i64, loop_bars: i64) {
+    let lane_h = 9.0;
+    let h = 22.0 + lane_h * f.lanes.len() as f32 + 4.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 2.0, Color32::from_gray(24));
+    let total = f.total.max(1.0) as f32;
+    let x_of = |t: f64| rect.left() + t as f32 / total * rect.width();
+    let palette = [
+        Color32::from_rgb(70, 110, 170),
+        Color32::from_rgb(90, 150, 110),
+        Color32::from_rgb(170, 120, 80),
+        Color32::from_rgb(140, 100, 160),
+    ];
+    for (i, s) in f.sections.iter().enumerate() {
+        let r = egui::Rect::from_min_max(
+            egui::pos2(x_of(s.start), rect.top() + 2.0),
+            egui::pos2(x_of(s.start + s.len) - 1.0, rect.top() + 20.0),
+        );
+        p.rect_filled(r, 2.0, palette[i % palette.len()]);
+        p.text(
+            r.left_center() + egui::vec2(3.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            &s.name,
+            egui::FontId::proportional(10.0),
+            Color32::WHITE,
+        );
+    }
+    for (n, lane) in f.lanes.iter().enumerate() {
+        let top = rect.top() + 22.0 + lane_h * n as f32;
+        for (start, len, d) in &lane.spans {
+            let r = egui::Rect::from_min_max(
+                egui::pos2(x_of(*start), top + 1.0),
+                egui::pos2(x_of(start + len) - 1.0, top + lane_h - 1.0),
+            );
+            p.rect_filled(r, 1.0, Color32::from_rgb(90, (120.0 + 120.0 * d) as u8, 200));
+        }
+        p.text(
+            egui::pos2(rect.left() + 3.0, top + lane_h / 2.0),
+            egui::Align2::LEFT_CENTER,
+            &lane.name,
+            egui::FontId::proportional(8.0),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 150),
+        );
+    }
+    // Schleifenbereich
+    let (l0, l1) = (x_of(from as f64).min(rect.right()), x_of((from + loop_bars) as f64).min(rect.right()));
+    let win = egui::Rect::from_min_max(egui::pos2(l0, rect.top()), egui::pos2(l1.max(l0 + 1.0), rect.bottom()));
+    p.rect_stroke(win, 0.0, egui::Stroke::new(1.5, Color32::from_rgb(240, 180, 60)), egui::StrokeKind::Inside);
 }
