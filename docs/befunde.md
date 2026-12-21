@@ -103,3 +103,13 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 ## Stufe 1, PR D
 - **Kreuztest** (`crates/musika-eval/tests/kreuz.rs`): für alle `stufe1`-Definitionen passt die Art des ausgewerteten Werts zum geprüften Typ. Stücke 1, 2, 3, 5, 8 sind damit auch dynamisch abgedeckt. Dazu ein Test, dass Zufall unabhängig von der Abfragegröße ist.
 - **Gemeinsames `rules.rs`** (Review P2.1) bleibt offen: Der Kreuztest fängt Abweichungen der Form ab; die Rechnung steht einmal im Auswerter (`arith.rs`) und die Typregeln im Prüfer (`Dim::add/times/over` sind schon gemeinsam). Zusammenführen lohnt, sobald Stufe 2 weitere Funktionen bringt.
+
+## Stufe 2 (Klang)
+- **Aufbau:** `audio.rs` beschreibt Klang als Graph (`Au`) mit Knoten für Oszillatoren, Rauschen, `abfall`, `adsr`, `glätten`, Filter, `pan`, `hall`, `echo`, Grenze; `Proc` rechnet ihn je Abtastwert (44,1 kHz, Paare links/rechts, gemeinsame Knoten einmal). Jedes Ereignis bekommt beim Rendern einen frischen Graphen aus dem Stimmenfunktionsaufruf (`e.wert`, `e.stärke`, `e.tor` als Tor-Knoten, `e.beginn`, `e.dauer`, eigene Felder). Ein Vorrat von Stimmeninstanzen ist offline unnötig; `stimmen: 1` (Legato) wird noch ignoriert.
+- **Spuren:** `spielen` liefert eine `Spur`; `*` mit Zahl oder Signal verstärkt (`bass * ducken`), `+` und `summe` mischen, Wirkungen (`tiefpass`, `hall`, `begrenzen`, ...) auf Spuren laufen als Graph mit Eingang. Wirkungen verteilen sich über Listen (`[links, rechts] | tiefpass(...)`).
+- **`ausgang`:** Spur, oder Liste mit zwei Spuren (links, rechts), oder Liste beliebig vieler Spuren (Summe).
+- **`auslösen(ereignisse, kurve)`** rechnet die Kurve einmal in eine Tabelle (1 kHz, 4 s) und liest sie ab dem letzten Ereignis. Vor dem ersten Ereignis ist der Wert 0.
+- **Tempo:** `tempo` in Schlägen je Minute, 4/4: ein Takt dauert `240 / tempo` Sekunden. Ohne `tempo` 120.
+- **Abfall** fällt auf -40 dB (0,01) nach der angegebenen Zeit. `adsr` ist linear.
+- **CLI:** `musika render <datei> <aus.wav> [sekunden] [name]` schreibt 16-Bit-Stereo-WAV; wird es lauter als 0,95, zieht der Befehl die Datei herunter (ein `begrenzen` im Stück ist besser).
+- **Noch nicht:** `breit` (Listenverteilung in `oszillator`), `wählen` über Funktionen mit Überblenden, `verzögerung`, `integral`, `pegel`, Kompressor, `spiele` (Echtzeit). Der Echtzeitweg kommt mit der Werkbank (Stufe 3) auf der alten Audio-Ringlogik aus `alt/musika-audio`.
