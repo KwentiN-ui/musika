@@ -593,6 +593,12 @@ impl App {
                 for m in &msgs {
                     ui.label(RichText::new(m).monospace().color(Color32::from_rgb(220, 110, 110)));
                 }
+                if !live {
+                    if let Some(new) = tile_row(ui, &self.cells[k]) {
+                        self.cells[k] = new;
+                        self.commit(k);
+                    }
+                }
                 if let Some(f) =
                     draw_probe(ui, &i.probe, self.analysis.probe_bars, self.analysis.probe_from, self.playhead())
                 {
@@ -605,6 +611,32 @@ impl App {
             frame.response.scroll_to_me(Some(egui::Align::Center));
         }
     }
+}
+
+/// Kacheln eines flachen Musterliterals: Klick schaltet ein/aus, Mausrad ändert Zahlen.
+/// Gibt den neuen Zellentext zurück, wenn eine Kachel geändert wurde.
+fn tile_row(ui: &mut Ui, text: &str) -> Option<String> {
+    let t = crate::tiles::find(text)?;
+    let mut new = None;
+    let out = &mut new;
+    ui.horizontal_wrapped(|ui| {
+        for (i, tok) in t.tokens.iter().enumerate() {
+            let on = tok != "~";
+            let fill = if on { Color32::from_rgb(70, 200, 170) } else { Color32::from_gray(40) };
+            let label = RichText::new(tok).monospace().color(if on { Color32::BLACK } else { Color32::from_gray(120) });
+            let resp = ui.add(egui::Button::new(label).fill(fill).min_size(egui::vec2(28.0, 22.0)));
+            if resp.clicked() {
+                *out = crate::tiles::toggle(text, i);
+            }
+            if resp.hovered() {
+                let dy = ui.input(|inp| inp.smooth_scroll_delta.y);
+                if dy.abs() > 0.5 {
+                    *out = crate::tiles::bump(text, i, if dy > 0.0 { 1 } else { -1 }).or(out.take());
+                }
+            }
+        }
+    });
+    new
 }
 
 fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64, from: i64, playhead: Option<f32>) -> Option<f32> {
