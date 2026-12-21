@@ -594,7 +594,7 @@ impl App {
                     ui.label(RichText::new(m).monospace().color(Color32::from_rgb(220, 110, 110)));
                 }
                 if !live {
-                    if let Some(new) = tile_row(ui, &self.cells[k]) {
+                    if let Some(new) = knob_row(ui, &self.cells[k]).or_else(|| tile_row(ui, &self.cells[k])) {
                         self.cells[k] = new;
                         self.commit(k);
                     }
@@ -611,6 +611,23 @@ impl App {
             frame.response.scroll_to_me(Some(egui::Align::Center));
         }
     }
+}
+
+/// Regler für `name = zahl [einheit]`; gibt den neuen Zellentext zurück, wenn er bewegt wurde.
+fn knob_row(ui: &mut Ui, text: &str) -> Option<String> {
+    let k = crate::knob::find(text)?;
+    let (lo, hi) = k.bounds();
+    let mut v = k.value;
+    let log = matches!(k.unit.trim(), "Hz" | "kHz");
+    let step = 10f64.powi(-(k.digits() as i32));
+    let resp = ui.add(
+        egui::Slider::new(&mut v, lo.min(k.value)..=hi.max(k.value))
+            .logarithmic(log)
+            .step_by(step)
+            .suffix(k.unit.clone())
+            .clamping(egui::SliderClamping::Never),
+    );
+    resp.changed().then(|| k.set(text, v))
 }
 
 /// Kacheln eines flachen Musterliterals: Klick schaltet ein/aus, Mausrad ändert Zahlen.

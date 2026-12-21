@@ -182,3 +182,7 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 ## Stufe 5a: Kacheln (erster Fach-Editor)
 - Zellen, deren erstes Zeichenkettenliteral nur aus einfachen Kacheln besteht (Zahlen, Namen, Notennamen, `~`), zeigen eine Kachelreihe: Klick schaltet ein/aus (Pause wird zum letzten Wert der Zeile, sonst `1`), Mausrad ändert Zahlen. Das Literal wird im Zellentext umgeschrieben (`tiles.rs`), danach wie ein Tippen übernommen; der Text bleibt die Wahrheit.
 - Bewusst klein: Gruppen, `*`, `/`, `<>`, Schritte mit Länge bleiben Text (keine Kacheln). Nächste Schritte: Kacheln für diese Formen, Regler für Zahlenliterale (`SetLiteral`), Notenblatt für `notes(...)`, Kurve für `curve(...)`, "nur hier".
+
+## Stufe 5b: Regler
+- Zellen der Form `name = zahl [einheit]` (erste Codezeile; Kommentar dahinter erlaubt) zeigen einen Regler (`knob.rs`): Hz und kHz logarithmisch, ms, s, dB, % mit festem Bereich, sonst 0..1 oder 0..2×Wert. Bewegen schreibt die Zahl in den Text (Nachkommastellen des Originals, bei Zahlen bis 1 ohne Einheit zwei) und rechnet neu; während der Wiedergabe hört man die Änderung nach dem Nachrechnen der Schleife. Werte außerhalb des Bereichs bleiben erlaubt (Eintippen).
+- Noch nicht: Regler für Literale mitten in Ausdrücken (`SetLiteral` auf einem Knoten, Pult aus `regler`).
