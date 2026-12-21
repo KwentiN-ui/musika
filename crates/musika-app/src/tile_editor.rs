@@ -36,7 +36,7 @@ pub fn layout(root: &Tile, rect: Rect) -> Vec<TileBox> {
 fn lay(t: &Tile, rect: Rect, out: &mut Vec<TileBox>) {
     let kind = match &t.kind {
         TileKind::Rest => BoxKind::Rest,
-        TileKind::Value { value: Value::Degree(d), .. } => BoxKind::Leaf(*d),
+        TileKind::Value { value: Value::Index(d), .. } => BoxKind::Leaf(*d),
         TileKind::Value { .. } => BoxKind::Rest,
         TileKind::Seq(_) => BoxKind::Seq,
         TileKind::Alt(_) => BoxKind::Alt,
@@ -163,7 +163,7 @@ pub fn neighbour_leaf(boxes: &[TileBox], from: Id<Tile>, step: i32) -> Option<Id
 
 /// Rein: Ereignisse in einem Rechteck über `cycles` Durchläufe (Zeit 0..cycles*length).
 pub fn preview_layout(events: &[Event], rect: Rect, total_bars: f32) -> Vec<(Rect, i32)> {
-    let degs = || events.iter().filter_map(|e| if let Value::Degree(d) = e.value { Some(d) } else { None });
+    let degs = || events.iter().filter_map(|e| if let Value::Index(d) = e.value { Some(d) } else { None });
     // Zeilenbereich folgt den vorkommenden Stufen (mindestens 1..8), Oktaven darüber/darunter bleiben sichtbar.
     let lo = degs().min().unwrap_or(1).min(1);
     let hi = degs().max().unwrap_or(8).max(8);
@@ -171,7 +171,7 @@ pub fn preview_layout(events: &[Event], rect: Rect, total_bars: f32) -> Vec<(Rec
     events
         .iter()
         .filter_map(|e| {
-            let Value::Degree(d) = e.value else { return None };
+            let Value::Index(d) = e.value else { return None };
             let x0 =
                 rect.left() + rect.width() * (*e.span.start.numer() as f32 / *e.span.start.denom() as f32) / total_bars;
             let x1 =

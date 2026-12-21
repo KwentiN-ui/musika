@@ -12,15 +12,43 @@ pub enum Container {
     Stack,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundParam {
+    Level,
+    Tune,
+    Decay,
+}
+
 #[derive(Clone, Debug)]
 pub enum Command {
     SetNumber {
         source: Id<SourceNode>,
         value: f64,
     },
-    SetKey {
+    /// Tonart einer `List::Scale` ändern.
+    SetScale {
         source: Id<SourceNode>,
         key: Key,
+    },
+    /// Eintrag einer `Values`- oder `Kit`-Liste ersetzen; `at == Länge` hängt an.
+    SetListItem {
+        source: Id<SourceNode>,
+        at: usize,
+        value: Value,
+    },
+    SetSoundParam {
+        source: Id<SourceNode>,
+        at: usize,
+        param: SoundParam,
+        value: f32,
+    },
+    /// Eingang `from` von `pick` auf ein anderes Binding richten.
+    SetPickSource {
+        call: Id<CallNode>,
+        target: Id<Binding>,
+    },
+    AddTrack {
+        template: TrackTemplate,
     },
     SetInput {
         call: Id<CallNode>,
@@ -34,7 +62,7 @@ pub enum Command {
     /// `None` macht die Kachel zur Pause.
     SetTileValue {
         tile: Id<Tile>,
-        degree: Option<i32>,
+        index: Option<i32>,
     },
     SetTileStrength {
         tile: Id<Tile>,
@@ -88,6 +116,16 @@ pub enum CommandError {
 
 pub fn apply(project: &Project, cmd: &Command) -> Result<Project, CommandError> {
     let mut p = project.clone();
+    match cmd {
+        Command::AddTrack { template } => {
+            p.add_track(*template);
+            return Ok(p);
+        }
+        Command::SetPickSource { target, .. } if p.binding(*target).is_none() => {
+            return Err(CommandError::NotFound("Liste existiert nicht"));
+        }
+        _ => {}
+    }
     let mut next = p.next_id;
     let done = run(&mut p.bindings, cmd, &mut next)?;
     if !done {
@@ -177,8 +215,63 @@ fn edit_expr(e: &mut Expr, cmd: &Command, next: &mut u64) -> Result<bool, Comman
             *v = *value;
             Ok(true)
         }
-        (Command::SetKey { source, key }, Expr::Source { id, source: Source::Key(k) }) if id == source => {
+        (Command::SetScale { source, key }, Expr::Source { id, source: Source::List(List::Scale(k)) })
+            if id == source =>
+        {
             *k = *key;
+            Ok(true)
+        }
+        (Command::SetListItem { source, at, value }, Expr::Source { id, source: Source::List(l) }) if id == source => {
+            match l {
+                List::Values(v) => {
+                    if *at > v.len() {
+                        return Err(CommandError::Invalid("Position hinter dem Listenende"));
+                    }
+                    let kind = std::mem::discriminant(value);
+                    if v.first().is_some_and(|f| std::mem::discriminant(f) != kind) {
+                        return Err(CommandError::Invalid("Liste mischt verschiedene Arten"));
+                    }
+                    if *at == v.len() {
+                        v.push(*value);
+                    } else {
+                        v[*at] = *value;
+                    }
+                }
+                List::Kit(k) => {
+                    let Value::Sound(snd) = value else {
+                        return Err(CommandError::Invalid("Kit enthält nur Klänge"));
+                    };
+                    if *at > k.sounds.len() {
+                        return Err(CommandError::Invalid("Position hinter dem Listenende"));
+                    }
+                    if *at == k.sounds.len() {
+                        k.sounds.push(*snd);
+                    } else {
+                        k.sounds[*at] = *snd;
+                    }
+                }
+                List::Scale(_) => return Err(CommandError::Invalid("Tonart hat keine Einträge")),
+            }
+            Ok(true)
+        }
+        (
+            Command::SetSoundParam { source, at, param, value },
+            Expr::Source { id, source: Source::List(List::Kit(k)) },
+        ) if id == source => {
+            let Some(s) = k.sounds.get_mut(*at) else { return Err(CommandError::Invalid("Kein solcher Klang")) };
+            match param {
+                SoundParam::Level => s.level_db = value.clamp(-60.0, 12.0),
+                SoundParam::Tune => s.tune_semitones = value.clamp(-24.0, 24.0),
+                SoundParam::Decay => s.decay = value.clamp(0.1, 4.0),
+            }
+            Ok(true)
+        }
+        (Command::SetPickSource { call, target }, Expr::Call { id, func: FuncId::Pick, inputs }) if id == call => {
+            let new = Arc::new(Expr::Ref { id: Id::new(fresh()), target: *target });
+            match inputs.iter_mut().find(|(n, _)| n == "from") {
+                Some(slot) => slot.1 = new,
+                None => inputs.push(("from".into(), new)),
+            }
             Ok(true)
         }
         (Command::SetInput { call, name, expr }, Expr::Call { id, inputs, func }) if id == call => {
@@ -202,7 +295,7 @@ fn edit_expr(e: &mut Expr, cmd: &Command, next: &mut u64) -> Result<bool, Comman
             pos_len(*length)?;
             let mut mk = |kind| Tile { id: Id::new(fresh()), weight: 1, kind };
             let kids = [1, 3, 5, 3]
-                .map(|d| mk(TileKind::Value { value: Value::Degree(d), strength: 1.0 }))
+                .map(|d| mk(TileKind::Value { value: Value::Index(d), strength: 1.0 }))
                 .into_iter()
                 .collect();
             let root = mk(TileKind::Seq(kids));
@@ -272,7 +365,7 @@ fn wrap(t: &mut Tile, kind: Container, extra: Vec<Tile>, fresh: &mut dyn FnMut()
 fn edit_tile(t: &mut Tile, id: Id<Tile>, cmd: &Command, fresh: &mut dyn FnMut() -> u64) -> Result<bool, CommandError> {
     if t.id == id {
         match cmd {
-            Command::SetTileValue { degree, .. } => {
+            Command::SetTileValue { index, .. } => {
                 let strength = match &t.kind {
                     TileKind::Value { strength, .. } => *strength,
                     _ => 1.0,
@@ -281,8 +374,8 @@ fn edit_tile(t: &mut Tile, id: Id<Tile>, cmd: &Command, fresh: &mut dyn FnMut() 
                     TileKind::Rest | TileKind::Value { .. } => {}
                     _ => return Err(CommandError::Invalid("Nur Blatt-Kacheln tragen Werte")),
                 }
-                t.kind = match degree {
-                    Some(d) => TileKind::Value { value: Value::Degree(*d), strength },
+                t.kind = match index {
+                    Some(d) => TileKind::Value { value: Value::Index(*d), strength },
                     None => TileKind::Rest,
                 };
             }
@@ -401,11 +494,11 @@ mod tests {
     fn set_value_and_rest() {
         let p = Project::startup();
         let k = tiles_of(&p);
-        let p2 = apply(&p, &Command::SetTileValue { tile: k[1].id, degree: Some(6) }).unwrap();
-        assert!(matches!(tiles_of(&p2)[1].kind, TileKind::Value { value: Value::Degree(6), .. }));
+        let p2 = apply(&p, &Command::SetTileValue { tile: k[1].id, index: Some(6) }).unwrap();
+        assert!(matches!(tiles_of(&p2)[1].kind, TileKind::Value { value: Value::Index(6), .. }));
         // Original unverändert
-        assert!(matches!(tiles_of(&p)[1].kind, TileKind::Value { value: Value::Degree(3), .. }));
-        let p3 = apply(&p2, &Command::SetTileValue { tile: k[1].id, degree: None }).unwrap();
+        assert!(matches!(tiles_of(&p)[1].kind, TileKind::Value { value: Value::Index(3), .. }));
+        let p3 = apply(&p2, &Command::SetTileValue { tile: k[1].id, index: None }).unwrap();
         assert!(matches!(tiles_of(&p3)[1].kind, TileKind::Rest));
     }
 
@@ -432,7 +525,7 @@ mod tests {
         let p2 = apply(&p, &Command::WrapTile { tile: k[2].id, container: Container::Alt }).unwrap();
         assert!(matches!(tiles_of(&p2)[2].kind, TileKind::Alt(_)));
         assert_eq!(
-            apply(&p, &Command::SetTileValue { tile: Id::new(9999), degree: None }).unwrap_err(),
+            apply(&p, &Command::SetTileValue { tile: Id::new(9999), index: None }).unwrap_err(),
             CommandError::NotFound("Ziel existiert nicht")
         );
         assert!(apply(&p, &Command::SetTileWeight { tile: k[0].id, weight: 0 }).is_err());
@@ -454,6 +547,50 @@ mod tests {
             }
         }
         assert_eq!(err, Some(CommandError::Invalid("Zu feine Unterteilung")));
+    }
+
+    fn source_of(p: &Project, id: Id<Binding>) -> Id<SourceNode> {
+        match &*p.binding(id).unwrap().expr {
+            Expr::Source { id, .. } => *id,
+            _ => panic!(),
+        }
+    }
+
+    fn list_of(p: &Project, id: Id<Binding>) -> List {
+        match &*p.binding(id).unwrap().expr {
+            Expr::Source { source: Source::List(l), .. } => l.clone(),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn tracks_and_lists() {
+        let p = Project::startup();
+        let p = apply(&p, &Command::AddTrack { template: TrackTemplate::Drums }).unwrap();
+        assert_eq!(p.tracks.len(), 2);
+        assert!(crate::check(&Arc::new(p.clone())).diagnostics().is_empty());
+
+        // Tonart ändern
+        let key = Key { root: 9, scale: Scale::Minor };
+        let p = apply(&p, &Command::SetScale { source: source_of(&p, p.key), key }).unwrap();
+        assert_eq!(list_of(&p, p.key), List::Scale(key));
+
+        // Kit: Klang austauschen und Regler setzen, Werte hinten anhängen verweigern
+        let ks = source_of(&p, p.kit);
+        let p = apply(&p, &Command::SetListItem { source: ks, at: 0, value: Value::Sound(Sound::new(SoundKind::Rim)) })
+            .unwrap();
+        let p = apply(&p, &Command::SetSoundParam { source: ks, at: 0, param: SoundParam::Tune, value: -3.0 }).unwrap();
+        let List::Kit(k) = list_of(&p, p.kit) else { panic!() };
+        assert_eq!((k.sounds[0].kind, k.sounds[0].tune_semitones), (SoundKind::Rim, -3.0));
+        assert!(apply(&p, &Command::SetListItem { source: ks, at: 0, value: Value::Index(1) }).is_err());
+        assert!(apply(
+            &p,
+            &Command::SetListItem { source: ks, at: 99, value: Value::Sound(Sound::new(SoundKind::Hat)) }
+        )
+        .is_err());
+
+        // Ziel der Liste ändern und auf fehlende Ziele prüfen
+        assert!(apply(&p, &Command::SetPickSource { call: Id::new(1), target: Id::new(9999) }).is_err());
     }
 
     #[test]

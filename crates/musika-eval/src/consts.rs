@@ -1,5 +1,5 @@
 //! Feste Werte auflösen (Zahlen und Tonarten, ggf. über Namen).
-use musika_core::{Expr, Key, Project, Source};
+use musika_core::{Expr, List, Project, Source};
 
 const MAX_DEPTH: u32 = 32;
 
@@ -18,17 +18,18 @@ fn const_number_d(p: &Project, e: &Expr, depth: u32) -> Option<f64> {
     }
 }
 
-pub fn const_key(p: &Project, e: &Expr) -> Option<Key> {
-    const_key_d(p, e, 0)
+/// Liste hinter einem Ausdruck (ggf. über Namen). Gibt eine Referenz zurück, legt nichts an.
+pub fn const_list<'a>(p: &'a Project, e: &'a Expr) -> Option<&'a List> {
+    const_list_d(p, e, 0)
 }
 
-fn const_key_d(p: &Project, e: &Expr, depth: u32) -> Option<Key> {
+fn const_list_d<'a>(p: &'a Project, e: &'a Expr, depth: u32) -> Option<&'a List> {
     if depth > MAX_DEPTH {
         return None;
     }
     match e {
-        Expr::Source { source: Source::Key(k), .. } => Some(*k),
-        Expr::Ref { target, .. } => const_key_d(p, &p.binding(*target)?.expr, depth + 1),
+        Expr::Source { source: Source::List(l), .. } => Some(l),
+        Expr::Ref { target, .. } => const_list_d(p, &p.binding(*target)?.expr, depth + 1),
         _ => None,
     }
 }

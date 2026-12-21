@@ -76,7 +76,7 @@ fn silence_outside_notes() {
     let ids = tile_ids(&p);
     let mut p = set_input(&p, FuncId::Synth, "release", 0.05);
     for id in &ids[1..] {
-        p = apply(&p, &Command::SetTileValue { tile: *id, degree: None }).unwrap();
+        p = apply(&p, &Command::SetTileValue { tile: *id, index: None }).unwrap();
     }
     let sr = 48000;
     let buf = render_offline(&Arc::new(p), Span::new(t(0, 1), t(1, 1)), sr);

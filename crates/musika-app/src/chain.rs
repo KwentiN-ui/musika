@@ -42,13 +42,13 @@ pub fn show(
             if i > 0 {
                 ui.label(">");
             }
-            card(ui, e, checked, entry, &mut cmds);
+            card(ui, project, e, checked, entry, &mut cmds);
         }
     });
     cmds
 }
 
-fn card(ui: &mut Ui, e: &Expr, checked: &CheckedProject, entry: Option<Id<Entry>>, cmds: &mut Cmds) {
+fn card(ui: &mut Ui, project: &Project, e: &Expr, checked: &CheckedProject, entry: Option<Id<Entry>>, cmds: &mut Cmds) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.vertical(|ui| match e {
             Expr::Source { id, source: Source::Arrangement(a) } => {
@@ -101,8 +101,9 @@ fn card(ui: &mut Ui, e: &Expr, checked: &CheckedProject, entry: Option<Id<Entry>
                         (Expr::Source { id: sid, source: Source::Number(v, unit) }, Content::Number(_)) => {
                             number_field(ui, spec.label, spec.name, *func, *sid, *v, *unit, cmds);
                         }
-                        (Expr::Ref { .. }, Content::Key) => {
-                            ui.label(format!("{}: global", spec.label));
+                        (Expr::Ref { target, .. }, Content::List(_)) => {
+                            let name = project.binding(*target).map(|b| b.name.as_str()).unwrap_or("fehlt");
+                            ui.label(format!("{}: {name}", spec.label));
                         }
                         _ => {
                             ui.label(format!("{}: (Ausdruck)", spec.label));
@@ -153,7 +154,7 @@ fn number_field(
             Unit::Fraction => (0.01, 0.0..=1.0, 2),
             Unit::Db => (0.2, -60.0..=12.0, 1),
             Unit::Bpm => (0.5, 20.0..=300.0, 0),
-            Unit::None => (0.1, 0.0..=8.0, 0),
+            Unit::None => (0.1, -8.0..=8.0, 0),
         };
         let suffix = if unit.label().is_empty() { String::new() } else { format!(" {}", unit.label()) };
         if ui.add(egui::DragValue::new(&mut x).speed(speed).range(range).fixed_decimals(dec).suffix(suffix)).changed() {
