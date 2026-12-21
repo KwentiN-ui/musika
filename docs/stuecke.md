@@ -355,9 +355,84 @@ Wo es weh tut, und was daraus folgt:
 Antwort auf die Frage: Ja, es hält, aber nur mit drei Dingen, die über ein Notebook hinausgehen:
 lineare Quellen, die Gesamtansicht und die Regel "nur hier". Sie sind jetzt Teil von Sprache und Werkbank.
 
+## 14. Langes Stück ohne Abschnitte (160 Takte, allmähliche Entwicklung)
+
+Gegenprobe zu Stück 13: keine Strophen, keine Refrains. Die Form entsteht aus langsamen Verläufen und
+aus Schichten, die kommen und gehen.
+
+```
+tempo = 128
+marken = { einstieg: 16 T, höhepunkt: 96 T, abbau: 128 T, ende: 160 T }
+
+dichte = kurve([0 T: 0, marken.einstieg: 0.3, marken.höhepunkt: 1, marken.abbau: 0.5, marken.ende: 0])
+
+kick  = "1*4" | zwischen(marken.einstieg, marken.abbau)
+hüte  = "3*16" | manchmal_weg(1 - dichte, saat: 4) | mit(stärke: 0.4 + 0.6 * zufall(saat: 9))
+klick = euklid(k: 3 + 8 * dichte | runden, n: 16) | mal_wert(4)
+trommeln = stapeln(kick, hüte, klick) | wählen(kit) | spielen
+
+fünfer  = "1 4 3 6 5" | schrittweite(1/16 T)                 # verschiebt sich gegen den Takt
+siebener = "8 6 9 6 11 6 9" | schrittweite(1/16 T)
+linie   = überblenden(fünfer, siebener, anteil: dichte, saat: 2)
+ton     = linie | wählen(skala(f, dorisch)) | spielen(zupfen)
+        | tiefpass(300 Hz + 5 okt * dichte) | echo(abstand: 3/16 T, rückgabe: 0.3 + 0.4 * dichte)
+
+ausgang = [trommeln, ton] | summe | begrenzen
+```
+
+Funde:
+- **F52** Form ohne Abschnitte funktioniert über **Marken** (benannte Zeitpunkte) und **Kurven**, die an Marken hängen.
+  Verschiebt man den Höhepunkt, folgt alles. Das ist dieselbe Parametrik wie bei Abschnitten, nur stufenlos.
+- **F53** Auch Eingänge von Musterfunktionen nehmen Verläufe (`euklid(k: ...)`, `manchmal_weg(1 - dichte)`).
+  Das Muster bleibt rein, es hängt nur zusätzlich von der Songzeit ab. Damit entwickelt sich ein Muster,
+  statt sich zu wiederholen: das eigentliche Gegenmittel zur Schleife.
+- **F54** `überblenden(a, b, anteil)` wählt je Ereignis zufällig aus zwei Mustern. Allmählicher Übergang zwischen Mustern.
+- **F55** "Nur hier" gilt auch ohne Abschnitte: Die Ausnahme wird als `ersetzen(ab, bis, ...)` an die Stimme gehängt.
+
+## 15. Ballade: fremde Akkorde, Auftakt, Triolen, freies Tempo
+
+```
+tempo  = 72 * (1 - 0.35 * (ablauf.schluss.verlauf | sonst(0)))      # wird im Schluss langsamer
+tonart = skala(c, dur)
+
+moll7 = [0, 3, 7, 10] * 1 ht
+dom7  = [0, 4, 7, 10] * 1 ht
+dur7  = [0, 4, 7, 11] * 1 ht
+
+a_teil = {
+    länge:   4 T,
+    stufen:  "2 5 1 6",
+    arten:   "1 2 3 2" | wählen([moll7, dom7, dur7]),               # A7 statt Am7: Ton außerhalb der Tonart
+    melodie: "~ ~ ~ [5 6 7] | 8 ~ [7 6 5] 6 | 5 ~ ~ 3# | 5 ~ ~ ~" | schwung(62 %),
+    auftakt: 1/4 T,
+}
+schluss = a_teil | ändern(länge: 6 T)
+ablauf  = folge([a_teil, a_teil, schluss: schluss])
+
+grundton = ablauf.stufen | wählen(tonart)
+akkord   = grundton + ablauf.arten                                  # Liste von vier Frequenzen
+klavier  = akkord | lage_halten | spielen(weiches_klavier)          # nächstliegende Umkehrung
+gesang   = ablauf.melodie | tonhöhe(tonart)
+         | mit(stärke: 0.5 + 0.4 * ablauf.verlauf) | spielen(glas)
+```
+
+Funde:
+- **F56** Akkorde außerhalb der Tonart: Grundton aus der Tonart wählen, dann eine Liste von **Intervallen** addieren.
+  Die Akkordart ist selbst ein Muster. Hier zahlt sich aus, dass Intervalle ein eigener Typ sind.
+- **F57** Vorzeichen: `3#` in der Kurzschreibweise setzt ein Feld `versatz`. Die Bibliotheksfunktion
+  `tonhöhe(tonart)` ist `wählen(tonart)` plus Versatz. `wählen` selbst bleibt allgemein.
+- **F58** Der Auftakt liegt vor dem Beginn seines Abschnitts. Behälter müssen das zulassen: Feld `auftakt`
+  erlaubt Ereignisse bis zu dieser Dauer vor dem Beginn. Abgeschnitten wird nur am Ende.
+- **F59** `lage_halten` braucht den vorigen Akkord. Musterfunktionen mit **Vorgeschichte** (auch Laufsumme,
+  Zufallsweg, Markow-Kette) rechnen ab dem Beginn ihres Behälters und werden zwischengespeichert.
+  So bleiben sie anspringbar, ohne vom Songanfang rechnen zu müssen.
+- **F60** Langsamer werden ist ein Verlauf auf `tempo`. Freies Tempo ist möglich, aber mühsam zu zeichnen.
+  Dafür später: Tempo aus einer eingespielten Klopfspur ableiten.
+- **F61** Triolen und Schwung sind Unterteilung bzw. eine Musterfunktion. Nichts Neues nötig.
+
 ## Was die Stücke über die Sprache sagen
 
-1. Alle dreizehn Stücke ließen sich mit Zahlen, Listen, Bündeln, Funktionen und zwei Zeitformen schreiben.
+1. Alle fünfzehn Stücke ließen sich mit Zahlen, Listen, Bündeln, Funktionen und zwei Zeitformen schreiben.
 2. Mehrere frühere Sonderfunktionen sind verschwunden: Arpeggio, Akkord, Transponieren, Sidechain, LFO,
    FM, Abwürgen, Vorgaben-Kaskade, Kit, Tonart, Automation, Wavetable, Körnersynthese, Sample-Zerschneiden.
 3. Neu und tragend sind: Stimme als Bündel von Signalen mit Tor, Verteilen über Listen, Struktur von links,

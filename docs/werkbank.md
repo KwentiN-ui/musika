@@ -96,6 +96,7 @@ Geprüft am ganzen Song in `stuecke.md`, Stück 13. Ein reines Notebook würde i
 
 1. **Ablaufleiste**, fest am oberen Rand jedes Blatts: die Abschnitte des Songs über der Zeit, mit Abspielposition.
    Klick springt, Auswahl setzt die Schleife, Doppelklick öffnet den Abschnitt. Der Song ist immer als Ganzes im Blick.
+   Marken (benannte Zeitpunkte) erscheinen dort als Fähnchen und lassen sich ziehen; Kurven über den Song liegen darunter.
 2. **Gesamtansicht**: die groß gestellte Sonde auf `ablauf`. Zeilen sind die Felder (Trommeln, Bass, Melodie ...),
    die waagerechte Achse ist die Songzeit. Sie sieht aus wie das Arrangement einer DAW, hat aber keine eigenen Daten.
    Abwandlungen sind farblich abgesetzt, Ausnahmen markiert.

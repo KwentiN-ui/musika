@@ -124,6 +124,11 @@ Nicht alles ist eine Schleife. Neben dem zyklischen Muster gibt es:
 - Auf Listen: `jeder(f)` wendet eine Funktion auf jedes Element an (z. B. Übergänge für alle Abschnitte).
 - `ersetzen(ab, bis, durch)` tauscht einen Zeitbereich. `überlagern(b)` legt Ereignisse dazu.
 - In jedem Behälter steht `exemplar` bereit: die laufende Nummer der Verwendung.
+- **Marken** sind benannte Zeitpunkte (`{ höhepunkt: 96 T }`). `kurve([marke: wert, ...])` hängt ihre Punkte daran,
+  `zwischen(von, bis)` lässt Ereignisse nur in einem Bereich durch.
+- Eingänge von Musterfunktionen nehmen Verläufe. Ein Muster darf sich so über den Song entwickeln und bleibt rein.
+- Ein Behälter darf einen `auftakt` haben: Ereignisse bis zu dieser Dauer vor seinem Beginn. Abgeschnitten wird nur am Ende.
+- Musterfunktionen mit Vorgeschichte (`lage_halten`, `laufsumme`, `zufallsweg`) rechnen ab dem Beginn ihres Behälters.
 
 ### Bedeutung geben
 `wählen(nummer, aus: Liste<T>)` macht aus Zahlen Werte. Die Nummer darf ein Muster oder ein Signal sein,
@@ -131,6 +136,8 @@ die Liste darf sich über die Zeit ändern.
 Gebrochene Nummern mischen benachbarte Elemente, sofern T mischbar ist (Zahlen, Kurven).
 
 Tonart: `skala(grundton, art)` ist eine Liste von Frequenzen mit Oktav-Fortsetzung.
+`tonhöhe(tonart)` ist `wählen(tonart)` plus Vorzeichen (`3#`, `7b` setzen ein Feld `versatz`).
+Akkorde außerhalb der Tonart: Grundton wählen, dann eine Liste von Intervallen addieren (`[0, 4, 7, 10] * 1 ht`).
 Akkord: `stufe + [0, 2, 4]`. Kit: Liste von Klängen. Umsortieren: Liste von Zahlen.
 
 ### Rechnen
@@ -168,7 +175,8 @@ x | f(y) | g                            # Kette: x wird erster Eingang von f, da
 m -> m | schnell(2)                     # Funktion als Wert
 ```
 
-`|` bindet am schwächsten. Kommentare mit `#`. Die Textform ist eine Darstellung:
+`|` bindet am schwächsten. Kommentare mit `#`. Typen werden abgeleitet und nie verlangt.
+Eingänge stehen mit Namen, außer dem Haupteingang und höchstens einem weiteren je Funktion. Die Textform ist eine Darstellung:
 Beim Einlesen werden Namen zu IDs aufgelöst, beim Anzeigen wieder eingesetzt.
 
 ## 8. Funktionskatalog (erste Fassung)
@@ -180,7 +188,7 @@ Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschri
 
 **Muster, zeitlich**: `schnell`°, `langsam`, `versetzen`°, `umkehren`°, `ausschnitt`°, `stapeln`°, `folge`°,
 `jede(n, f)`, `manchmal(p, f)`, `manchmal_weg(p)`, `wo(bedingung)`°, `euklid(k, n)`, `schwung(anteil)`, `schrittweite(dauer)`,
-`vermenschlichen(zeit, stärke)`, `echo(n, abstand, f)`, `raster(teilung)`, `binden(feld)`°, `abschneiden(gruppe)`°.
+`vermenschlichen(zeit, stärke)`, `überblenden(a, b, anteil)`, `zwischen(von, bis)`, `echo(n, abstand, f)`, `raster(teilung)`, `binden(feld)`°, `abschneiden(gruppe)`°.
 
 **Muster, Werte**: `+ - * /`°, Vergleiche°, `wählen(aus)`°, `mit(feld: ...)`°, `runden`, `bereich(von, bis)`,
 `zufall(saat)`°, `rampe(von, bis)`, `sonst(vorgabe)`, `wenn(bedingung, dann, sonst)`°.
@@ -206,6 +214,7 @@ Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschri
 ## 9. Fehler
 
 Fehler sind Teil der Sprache, im Stil des Rust-Compilers: genaue Stelle, erwarteter und gefundener Typ, Vorschlag.
+Der vollständige Katalog mit Hinweisen und Laufzeitmeldungen steht in `fehler.md`.
 
 ```
 Fehler: tiefpass erwartet für `grenze` eine Frequenz, gefunden: Zeit (50 ms)

@@ -5,8 +5,9 @@ Stand: 2026-12-21. Ersetzt Entwurf 5. Diese Datei ist die Landkarte; die Einzelh
 | Datei | Inhalt | Status |
 |---|---|---|
 | `sprache.md` | Die Sprache: Typen, Regeln, Schreibweise, Funktionskatalog | maßgeblich |
-| `stuecke.md` | Dreizehn Stücke auf dem Papier, darunter ein ganzer Song, mit Funden | maßgeblich, wird fortgeschrieben |
+| `stuecke.md` | Fünfzehn Stücke auf dem Papier, darunter drei lange, mit Funden | maßgeblich, wird fortgeschrieben |
 | `werkbank.md` | Arbeitsumgebung: Zellen, Sonden, Tastaturgrammatik | maßgeblich |
+| `fehler.md` | Fehler, Hinweise, Laufzeitmeldungen an typischen Irrtümern | maßgeblich |
 | `durchspiel.md` | Frühere Anwendungsfälle (Runden 1 bis 8) | Hintergrund |
 | `oberflaeche.md` | Arbeitsbereiche und Kartenkette (Entwurf 3) | überholt, nur der Kachel-Editor bleibt gültig |
 | `architektur-stufe1.md`, `spec-listen.md` | Umsetzung bisher | Kern gültig, Oberflächenteile ausgesetzt |
