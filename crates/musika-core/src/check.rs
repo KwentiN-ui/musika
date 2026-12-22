@@ -665,7 +665,7 @@ impl Cx<'_> {
                 Tiles::Stack(v) | Tiles::Alt(v) | Tiles::Bars(v) => v.iter().for_each(|t| collect(t, out)),
                 Tiles::Fast(t, _) | Tiles::Slow(t, _) | Tiles::Maybe(t, _) => collect(t, out),
                 Tiles::Euclid { tile, .. } => collect(tile, out),
-                Tiles::Rest => {}
+                Tiles::Rest(_) => {}
             }
         }
         collect(t, &mut leaves);

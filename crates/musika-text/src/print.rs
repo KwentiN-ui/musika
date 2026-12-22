@@ -138,7 +138,7 @@ impl<'a> Printer<'a> {
             Tiles::Stack(v) | Tiles::Alt(v) | Tiles::Bars(v) => v.iter().for_each(|t| self.collect_tiles(t)),
             Tiles::Fast(t, _) | Tiles::Slow(t, _) | Tiles::Maybe(t, _) => self.collect_tiles(t),
             Tiles::Euclid { tile, .. } => self.collect_tiles(tile),
-            Tiles::Rest => {}
+            Tiles::Rest(_) => {}
         }
     }
 
@@ -356,6 +356,17 @@ impl<'a> Printer<'a> {
             }
             if let (BuiltinId::Neg, Some(x), 1) = (b, get(musika_core::BuiltinParam::In), args.len()) {
                 return Shape::Neg(x);
+            }
+            // `m | pick(scale(a, b))` heißt kurz `m | scale(a, b)`
+            if let (BuiltinId::Wählen, Some(m), Some(of), 2) =
+                (b, get(musika_core::BuiltinParam::Nummer), get(musika_core::BuiltinParam::Aus), args.len())
+            {
+                if let Expr::Call { func: f2, args: a2 } = &of.expr {
+                    if matches!(f2.expr, Expr::Builtin(BuiltinId::Skala)) && a2.len() == 2 {
+                        let parts = a2.iter().map(|a| Part { key: None, val: &a.value }).collect();
+                        return Shape::Chain { main: m, callee: "scale".to_string(), parts };
+                    }
+                }
             }
         }
         let callee = match &func.expr {
@@ -575,7 +586,7 @@ impl<'a> Printer<'a> {
 
     fn tile(&self, t: &Tiles) -> String {
         match t {
-            Tiles::Rest => "~".into(),
+            Tiles::Rest(dash) => if *dash { "-" } else { "~" }.into(),
             Tiles::Atom(n) => self.leaf(n),
             Tiles::Seq(steps) => format!("[{}]", self.steps(steps)),
             Tiles::Stack(v) => format!("[{}]", v.iter().map(|t| self.tiles_top(t)).collect::<Vec<_>>().join(", ")),
