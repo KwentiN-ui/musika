@@ -605,11 +605,7 @@ impl App {
             }
             if let Some(n) = self.song_bars() {
                 if ui.button("Whole song").on_hover_text("Loop over the whole flow, from bar 1").clicked() {
-                    self.bars = n.clamp(1, 512);
-                    self.from_bar = 0;
-                    self.seek_fraction(0.0);
-                    self.reanalyze();
-                    self.request_render();
+                    self.set_range(0, n);
                 }
             }
             let mut from = self.from_bar + 1;
@@ -629,7 +625,7 @@ impl App {
             }
             if let Some(c) = &self.core {
                 let bar = c.position_secs() / self.bar_secs;
-                ui.label(format!("Bar {:.2}", bar + 1.0));
+                ui.label(format!("Bar {:.2}", self.from_bar as f64 + bar + 1.0));
             }
             ui.separator();
             ui.label(&self.status);
@@ -669,9 +665,19 @@ impl App {
         if (from, bars) == (self.from_bar, self.bars) {
             return;
         }
+        // Liegt die Marke im neuen Bereich, bleibt sie dort stehen
+        let at = self.core.as_ref().map(|c| self.from_bar as f64 + c.position_secs() / self.bar_secs);
         self.from_bar = from;
         self.bars = bars;
-        self.seek_fraction(0.0);
+        match at.filter(|a| *a >= from as f64 && *a < (from + bars) as f64) {
+            Some(a) => {
+                let secs = ((a - from as f64) * self.bar_secs).min((self.buffer_bars() as f64 - 0.01) * self.bar_secs);
+                if let Some(c) = &self.core {
+                    c.seek_secs(secs.max(0.0));
+                }
+            }
+            None => self.seek_fraction(0.0),
+        }
         self.reanalyze();
         self.request_render();
     }
@@ -772,6 +778,14 @@ impl App {
             }
         }
         // Aufziehen im oberen Streifen: Vorschau auf Taktgrenzen
+        if resp.hovered() && ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| h.y < rect.top() + 10.0) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            p.rect_filled(
+                egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.top() + 10.0)),
+                0.0,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+            );
+        }
         let top_strip = |y: f32| y < rect.top() + 10.0;
         let id = resp.id.with("range_drag");
         if resp.drag_started() {
@@ -787,6 +801,10 @@ impl App {
                 let b = bar_at(pos.x).clamp(0, total - 1);
                 picking = Some((a.min(b), a.max(b) + 1));
             }
+        }
+        if picking.is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            picking = None;
+            ui.data_mut(|d| d.insert_temp(id, None::<i64>));
         }
         if resp.drag_stopped() {
             if let Some((a, e)) = picking.take() {
@@ -1371,7 +1389,8 @@ fn draw_flow(
 ) -> Option<f32> {
     let lane_h = 9.0;
     let h = 22.0 + lane_h * f.lanes.len() as f32 + 4.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click_and_drag());
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(crate::sheet::sheet_width(ui), h), egui::Sense::click_and_drag());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 2.0, Color32::from_gray(24));
     let total = f.total.max(1.0) as f32;
@@ -1427,7 +1446,7 @@ fn draw_flow(
     }
     // Doppelklick auf einen Abschnitt: genau diesen Abschnitt in Schleife legen
     if resp.double_clicked() {
-        let pos = resp.interact_pointer_pos()?;
+        let pos = resp.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.latest_pos()))?;
         let bar = ((pos.x - rect.left()) / rect.width()) as f64 * total as f64;
         if let Some(sec) = f.sections.iter().find(|sec| sec.start <= bar && bar < sec.start + sec.len) {
             let (a, b) = (sec.start.round() as i64, (sec.start + sec.len).round() as i64);
