@@ -357,6 +357,17 @@ impl<'a> Printer<'a> {
             if let (BuiltinId::Neg, Some(x), 1) = (b, get(musika_core::BuiltinParam::In), args.len()) {
                 return Shape::Neg(x);
             }
+            // `m | pick(scale(a, b))` heißt kurz `m | scale(a, b)`
+            if let (BuiltinId::Wählen, Some(m), Some(of), 2) =
+                (b, get(musika_core::BuiltinParam::Nummer), get(musika_core::BuiltinParam::Aus), args.len())
+            {
+                if let Expr::Call { func: f2, args: a2 } = &of.expr {
+                    if matches!(f2.expr, Expr::Builtin(BuiltinId::Skala)) && a2.len() == 2 {
+                        let parts = a2.iter().map(|a| Part { key: None, val: &a.value }).collect();
+                        return Shape::Chain { main: m, callee: "scale".to_string(), parts };
+                    }
+                }
+            }
         }
         let callee = match &func.expr {
             Expr::Builtin(b) => builtin_name(*b).to_string(),

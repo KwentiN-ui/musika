@@ -216,3 +216,8 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - Zellen werden den Definitionen nach Reihenfolge zugeordnet (k-te Zelle mit Definitionszeile = k-te eigene Definition), nicht mehr über den Namen im Text.
 - Stummschalter im Kopf (`#- ` vor jede Zeile, `Unmute`); Namen `_N` sind reserviert (Lesefehler beim Schreiben und Verweisen); eine namenlose Funktion braucht einen Namen.
 - **Offen:** Umbenennen einer namenlosen Zeile (F2), Verweis "used by `_1`" zeigt den Zahlennamen, stummgeschaltete Zeile verliert nach Speichern und Laden ihre eigene Zelle, Mute ist kein eigener Rückgängig-Schritt.
+
+## K-b: Muster und Tonleiter (2026-12-22)
+- `-` als Pause (Pat-Leser), `scale` in der Kette (Auflöser + Drucker), `step` berichtigt (`Pat` trägt die Schrittzahl des Literals, `step` = `slow(d * Schritte)`). Stück 10 und 14 klingen unverändert.
+- Abweichung von `kuerze.md`: der Formatierer schreibt `-` als `~` (Rest ist im Baum nur eine Pause), und `m | pick(scale(..))` wird zur kurzen Form `m | scale(..)`.
+- `step` hinter `+`/Stapel/`*n` außerhalb der Anführungszeichen: Schrittzahl unbekannt, Fehler.

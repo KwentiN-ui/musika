@@ -269,3 +269,23 @@ fn numbered_names_are_reserved_and_functions_need_a_name() {
     let p = musika_text::parse_project("m -> m | sum\n");
     assert!(p.errors.iter().any(|e| e.message.contains("needs a name")), "{:?}", p.errors);
 }
+
+#[test]
+fn a_lone_dash_in_a_pattern_is_a_rest() {
+    let a = musika_text::parse_project("x = \"1 - -2 <7 6> -\"\n");
+    let b = musika_text::parse_project("x = \"1 ~ -2 <7 6> ~\"\n");
+    assert!(a.errors.is_empty(), "{:?}", a.errors);
+    assert_eq!(musika_text::print_project(&a.project), musika_text::print_project(&b.project));
+}
+
+#[test]
+fn scale_in_a_chain_picks_and_prints_short() {
+    let short = musika_text::parse_project("x = \"1 3 5\" | scale(c4, minor)\n");
+    let long = musika_text::parse_project("x = \"1 3 5\" | pick(scale(c4, minor))\n");
+    assert!(short.errors.is_empty(), "{:?}", short.errors);
+    let a = musika_text::print_project(&short.project);
+    assert_eq!(a, musika_text::print_project(&long.project));
+    assert!(a.contains("| scale(c4, minor)") && !a.contains("pick"), "{a}");
+    // `scale(c4, minor)` allein bleibt eine Liste von Frequenzen
+    assert!(musika_text::parse_project("k = scale(c4, minor)\n").errors.is_empty());
+}

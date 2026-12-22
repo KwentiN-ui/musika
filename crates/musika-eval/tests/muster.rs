@@ -106,3 +106,30 @@ fn chunk_independence() {
     assert_eq!(whole, parts);
     assert!(!whole.is_empty());
 }
+
+#[test]
+fn step_gives_every_top_level_step_the_same_length_rests_included() {
+    // Vier Schritte à 1/4 Takt, `<7 6>` wechselt je Durchlauf, die Pause zählt mit
+    assert_eq!(
+        events("m = \"1 - 2 <7 6>\" | step(1/4 bar)", "m", 2),
+        ["1@0 1", "2@1/2 1", "7@3/4 1", "1@1 1", "2@3/2 1", "6@7/4 1"]
+    );
+    // Schrittzahl bleibt über umformende Funktionen bekannt
+    assert_eq!(events("m = \"1 - 2\" | with(value: 5) | step(1/8 bar)", "m", 1).len(), 5);
+}
+
+#[test]
+fn step_needs_a_known_number_of_steps() {
+    let p = parse_project("m = \"1 2, 3 4 5\" | step(1/4 bar)");
+    let id = p.project.defs.iter().find(|d| d.name == "m").unwrap().id;
+    let it = Interp::new(p.project);
+    assert!(it.def_value(id).is_err());
+}
+
+#[test]
+fn scale_in_a_chain_gives_the_same_events_as_pick() {
+    let a = events("m = \"1 3 5 8\" | scale(c4, minor)", "m", 1);
+    let b = events("m = \"1 3 5 8\" | pick(scale(c4, minor))", "m", 1);
+    assert_eq!(a, b);
+    assert_eq!(a.len(), 4);
+}

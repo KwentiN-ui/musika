@@ -576,6 +576,21 @@ impl Resolver {
     }
 
     fn call(&mut self, callee: &A, main: Option<Arc<Node>>, args: &[AArg]) -> R<Arc<Node>> {
+        // `m | scale(c4, minor)` wählt aus der Tonleiter: dasselbe wie `m | pick(scale(c4, minor))`
+        if let (Some(m), AK::Name(n), true) =
+            (&main, &callee.kind, args.len() == 2 && args.iter().all(|a| a.name.is_none()))
+        {
+            if n == "scale" && matches!(self.lookup(n, callee.pos), Ok(Found::Builtin(BuiltinId::Skala))) {
+                let inner = self.call(callee, None, args)?;
+                let pick = self.node(Expr::Builtin(BuiltinId::Wählen));
+                let key = |k| ParamKey::Builtin(k);
+                let call_args = vec![
+                    Arg { key: key(musika_core::BuiltinParam::Nummer), value: m.clone() },
+                    Arg { key: key(musika_core::BuiltinParam::Aus), value: inner },
+                ];
+                return Ok(self.node(Expr::Call { func: pick, args: call_args }));
+            }
+        }
         let (func, sig, fname) = match &callee.kind {
             AK::Name(n) => {
                 let f = self.lookup(n, callee.pos)?;

@@ -926,27 +926,14 @@ impl Interp {
                 if d <= Ratio::from_integer(0) {
                     return Err("step: duration must be greater than zero".into());
                 }
-                // Bewusst eine Momentaufnahme von Takt 0: die Länge eines Durchlaufs hängt von der Zahl der
-                // Elemente ab, ein Muster mit wechselnder Elementzahl hätte keinen festen Takt (siehe befunde.md 4c).
-                let one_cycle = p.query(Span::new(Ratio::from_integer(0), one()));
-                let count = one_cycle.len() as i64;
-                if count == 0 {
-                    return Ok(Value::Events(Pat::empty()));
-                }
-                let items: Vec<Event> = one_cycle;
-                let period = d * Ratio::from_integer(count);
-                Ok(Value::Events(Pat::new(move |span, out| {
-                    let c0 = (span.start / period).floor().to_integer() - 1;
-                    let c1 = (span.end / period).ceil().to_integer() + 1;
-                    for c in c0..=c1 {
-                        for (i, e) in items.iter().enumerate() {
-                            let st = period * Ratio::from_integer(c) + d * Ratio::from_integer(i as i64);
-                            if span.contains(st) {
-                                out.push(Event { start: st, dur: d, ..e.clone() });
-                            }
-                        }
-                    }
-                })))
+                // Jeder Schritt der obersten Ebene des Musterliterals dauert `d`; Pausen zählen mit, `<a b>` wechselt je
+                // Durchlauf. Die Schrittzahl kennt nur das Literal (und was es Ereignis für Ereignis umformt).
+                let Some(steps) = p.2 else {
+                    return Err(
+                        "step: the number of steps is unknown here; put `step` directly after the pattern".into()
+                    );
+                };
+                Ok(Value::Events(p.slow(d * Ratio::from_integer(steps))))
             }
             B::Überblenden => {
                 let (Value::Events(x), Value::Events(y)) = (self.need(&args, P::A)?, self.need(&args, P::B)?) else {

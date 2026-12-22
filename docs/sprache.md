@@ -214,6 +214,16 @@ Eine Definition darf ihren Namen weglassen: eine Zeile in der ersten Spalte, die
 - Umsetzung: `musika_text::parse_with_auto_output` hängt `output = [_1, _3] | sum | limit` ans Textende an; welche
   Zeilen Klang sind, sagt der Rechner (`musika_eval::sound_flags`).
 
+### 7b. Kürzere Muster und Tonleitern (`kuerze.md` K3, K4)
+
+- Ein allein stehendes `-` im Muster ist eine Pause wie `~`; `-2` bleibt eine negative Zahl. Der Drucker schreibt
+  `-` als `~` (das Muster steht als Baum, nicht als Text).
+- `m | scale(c4, minor)` ist `m | pick(scale(c4, minor))`: `scale` mit drei Eingängen in einer Kette wählt aus der
+  Tonleiter. Der Drucker schreibt die kurze Form. `scale(c4, minor)` allein bleibt eine Liste von Frequenzen.
+- `step(d)`: jeder Schritt der obersten Ebene des Musterliterals dauert `d`, Pausen zählen mit, `<a b>` wechselt je
+  Durchlauf (Durchlauf = Schrittzahl mal `d`, gerechnet als `slow`). Die Schrittzahl kennt nur ein Musterliteral
+  (und was es Ereignis für Ereignis umformt, wie `with`, `pick`); sonst Fehler "the number of steps is unknown here".
+
 ## 8. Funktionskatalog (erste Fassung)
 
 Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschrieben und damit öffnbar sein.
