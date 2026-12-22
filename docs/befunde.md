@@ -221,3 +221,8 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - `-` als Pause (Pat-Leser), `scale` in der Kette (Auflöser + Drucker), `step` berichtigt (`Pat` trägt die Schrittzahl des Literals, `step` = `slow(d * Schritte)`). Stück 10 und 14 klingen unverändert.
 - Abweichung von `kuerze.md`: `m | pick(scale(..))` wird beim Formatieren zur kurzen Form `m | scale(..)`. `-` bleibt stehen (`Tiles::Rest(bool)`).
 - `step` hinter einem Stapel (`"a, b"`), `|`-Takten oder `*n` außerhalb der Anführungszeichen: Schrittzahl unbekannt, Fehler (Idee: kgV der Schichten). Hinter `+` gilt die Schrittzahl von links. `"<1 - 2 3>*4"` und `step` stimmen überein, solange kein `< >` verschachtelt ist; ein verschachteltes `<7 6>` wechselt bei `step` je Durchlauf des ganzen Musters.
+
+## K-c: Instrumente (2026-12-22)
+- Stimmen heißen jetzt `bass_voice`, `pad_voice`, `strings_voice`, … (vorher `saw_bass`, `soft_pad`, `wide`); Stücke und Tests nachgezogen. Wo ein Stück eine eigene Zelle `bass`/`pad`/`glass` hat, bleibt `play(x_voice)`.
+- `fallback` greift jetzt auch bei fehlenden Ereignisfeldern (`e.accent | fallback(0.5)`).
+- Gefunden: `oscillator(Liste, ...)` verteilt nicht über Listen (Regel 4 fehlt dort); `wide` hat deshalb nie geklungen. `strings_voice` nutzt fünf einzelne Oszillatoren. Stereo-Listen aus `pan` lassen sich im Prüfer nicht mit `lowpass`/`times` verketten (Fehlermeldung "signal and number"): offen.

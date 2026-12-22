@@ -593,7 +593,11 @@ impl Interp {
                 }),
             ),
             B::Sonst => {
-                let x = self.need(&args, P::In)?;
+                // Fehlt dem Ereignis das Feld (`e.accent | fallback(0.5)`), gilt die Vorgabe
+                let x = match self.need(&args, P::In) {
+                    Err(m) if m == "Field missing" => return self.need(&args, P::Vorgabe),
+                    x => x?,
+                };
                 let d = self.need(&args, P::Vorgabe)?;
                 Ok(match x {
                     Value::Sig(s) => Value::Sig(SigV::new(move |t| s.at(t).or_else(|| Some(d.clone())))),

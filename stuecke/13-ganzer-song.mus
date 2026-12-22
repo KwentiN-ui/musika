@@ -51,10 +51,10 @@ tension = curve([at(0 bar, 0.3), at(flow.r1.start, 0.6), at(flow.bridge.start, 0
 chords  = flow.chords
 opening  = flow.opening | fallback(1)
 drum_parts = flow.drum_parts | overlay(interjections) | pick(kit) | play
-bass     = flow.bass + (chords - 1) - 14 | pick(key) | with(accent: 0) | play(acid, voices: 1)
+bass     = flow.bass + (chords - 1) - 14 | pick(key) | with(accent: 0) | play(acid_voice, voices: 1)
          | lowpass(150 Hz + 5 oct * opening * tension)
-melody  = flow.melody | pick(key) | play(glass)
-pad   = (chords + [0, 2, 4]) | where(flow.pad) | pick(key) | play(wide)
+melody  = flow.melody | pick(key) | glass
+pad   = (chords + [0, 2, 4]) | where(flow.pad) | pick(key) | strings
 
 duck   = 1 - 0.7 * (flow.drum_parts | where(value == 1) | trigger(decay(160 ms)))
 output  = [drum_parts, bass * duck, melody, pad * duck * 0.6]

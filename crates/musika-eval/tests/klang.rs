@@ -116,7 +116,7 @@ fn units_are_checked() {
 
 #[test]
 fn unnamed_sound_lines_form_the_output_by_themselves() {
-    let src = "tempo = 120\nkey = scale(c4, minor)\n\"1 3 5 3\" | pick(key) | play(saw_bass)\n\"1 ~ 5 ~\" | pick(key) | play(pluck)\n\"1 2 3\"\n";
+    let src = "tempo = 120\nkey = scale(c4, minor)\n\"1 3 5 3\" | pick(key) | bass\n\"1 ~ 5 ~\" | pick(key) | pluck\n\"1 2 3\"\n";
     let p = musika_text::parse_with_auto_output(&lib(), src, &musika_eval::sound_flags);
     assert!(p.errors.is_empty(), "{:?}", p.errors);
     let out = p.project.output.expect("auto output");
@@ -124,9 +124,25 @@ fn unnamed_sound_lines_form_the_output_by_themselves() {
     let b = it.render_def(out, 1.0).unwrap();
     assert!(rms(&b) > 0.01, "the two sound lines are audible");
     // Mit eigener Definition `output` bleiben namenlose Zeilen stumm
-    let own = format!("{src}lead = \"1\" | pick(key) | play(pluck)\noutput = [lead] | sum | limit\n");
+    let own = format!("{src}lead = \"1\" | pick(key) | pluck\noutput = [lead] | sum | limit\n");
     let p = musika_text::parse_with_auto_output(&lib(), &own, &musika_eval::sound_flags);
     let named = p.project.defs.iter().find(|d| d.name == "output" && !d.library).unwrap().id;
     assert_eq!(p.project.output, Some(named));
     assert_eq!(p.project.defs.iter().filter(|d| d.name == "output").count(), 1);
+}
+
+#[test]
+fn every_library_instrument_sounds_from_a_pattern() {
+    for name in ["piano", "epiano", "organ", "pluck", "bell", "pad", "strings", "lead", "bass", "acid", "glass"] {
+        let src = format!("tempo = 120\nx = \"1 3 5 3\" | scale(c3, minor) | {name}\n");
+        let b = render(&src, "x", 2.0);
+        let r = rms(&b);
+        assert!(r.is_finite() && r > 0.003, "{name}: rms {r}");
+        assert!(b.iter().all(|s| s[0].is_finite() && s[0].abs() < 8.0), "{name} stays finite");
+    }
+    let b = render("tempo = 120\nx = \"1 2 3 4\" | drums\ny = [x] | sum\n", "y", 2.0);
+    assert!(rms(&b) > 0.003, "drums");
+    // mit Klangregler
+    let b = render("tempo = 120\nx = \"1 3\" | scale(c3, minor) | piano(bright: 0.9)\n", "x", 1.0);
+    assert!(rms(&b) > 0.003);
 }

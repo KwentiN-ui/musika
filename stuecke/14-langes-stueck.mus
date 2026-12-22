@@ -15,7 +15,7 @@ drum_parts = stack(kick, hats, click) | pick(kit) | play
 fives  = "1 4 3 6 5" | step(1/16 bar)                 # verschiebt sich gegen den Takt
 sevens = "8 6 9 6 11 6 9" | step(1/16 bar)
 line   = crossfade(fives, sevens, amount: density, seed: 2)
-tone     = line | pick(scale(f3, dorian)) | play(pluck)
+tone     = line | pick(scale(f3, dorian)) | pluck
         | lowpass(300 Hz + 5 oct * density) | echo(spacing: 3/16 bar, feedback: 0.3 + 0.4 * density)
 
 output = [drum_parts, tone] | sum | limit

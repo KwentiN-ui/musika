@@ -19,7 +19,7 @@ kick    = kick_m | pick(kit) | play
 extras = stack(hat_m, clap_m) | pick(kit) | play
 
 bass_m = "1 ~ 1 3 ~ 1 5 ~" - 14
-bass   = bass_m | pick(key) | play(saw_bass)
+bass   = bass_m | pick(key) | play(bass_voice)
 
 duck = 1 - 0.8 * (kick_m | trigger(decay(180 ms)))
 output = [kick, extras, bass * duck] | sum | limit
@@ -44,7 +44,7 @@ acid(e) =
     hk  = decay(200 ms, gate: e.gate) * (0.5 + 0.5 * e.accent)
     oscillator(f, saw) | lowpass(300 Hz + 4 oct * hk, q: 0.85) | times(hk)
 
-acid = line | pick(key) | play(acid, voices: 1)
+acid = line | pick(key) | play(acid_voice, voices: 1)
 ```
 
 Funde:
@@ -66,7 +66,7 @@ dabs  = "1*8" | drop_sometimes(0.6, seed: 3) | with(value: dice)
 glass(e) = sine(e.value) * sine(e.value * 2.01) | times(decay(3 s)) | times(e.strength)
 
 left  = dabs | pick(key) | play(glass)
-right = dabs | fast(1.01) | pick(key) | play(glass)     # driftet langsam weg
+right = dabs | fast(1.01) | pick(key) | glass     # driftet langsam weg
 
 pad = [left, right] | lowpass(600 Hz + 2 oct * sine(0.03 Hz)) | reverb(size: 0.9)
 output = pad
@@ -100,10 +100,10 @@ flow = sequence([verse, verse, hook, verse, hook, ending])
 key   = flow.key | fallback(scale(d3, minor))
 triad = (flow.chords + [0, 2, 4]) | pick(key)     # Liste von drei Frequenzen, wechselt je Akkord
 
-bass    = flow.bass + (flow.chords - 1) - 7 | pick(key) | play(saw_bass)   # 1 = Akkordgrundton
-melody = flow.melody  | pick(key) | play(glass)
-pad  = triad | play(soft_pad)
-arp     = "1 2 3 2" | fast(4) | pick(triad) | play(pluck)
+bass    = flow.bass + (flow.chords - 1) - 7 | pick(key) | play(bass_voice)   # 1 = Akkordgrundton
+melody = flow.melody  | pick(key) | glass
+pad  = triad | play(pad_voice)
+arp     = "1 2 3 2" | fast(4) | pick(triad) | pluck
 
 output = [bass, melody, pad * 0.6, arp * 0.5] | sum
 ```
@@ -188,7 +188,7 @@ call_response = sequence([motif, answer])
 fill = call_response | every(4, m -> m | fast(2) | with(strength: ramp(0.4, 1)))
 
 intensity = knob(0.5)                          # erscheint als Knopf auf dem Pult
-bass = fill - 7 | pick(key) | play(acid, voices: 1)
+bass = fill - 7 | pick(key) | play(acid_voice, voices: 1)
      | distort(drive: intensity * 24 dB)
 ```
 
@@ -210,7 +210,7 @@ drop   = { length: 16 bar, drum_parts: groove, speed: 1 }
 flow = sequence([buildup, drop])
 
 speed  = flow.speed | fallback(1)
-bass   = bass_m | pick(key) | play(saw_bass) | lowpass(200 Hz + 5 oct * speed)
+bass   = bass_m | pick(key) | play(bass_voice) | lowpass(200 Hz + 5 oct * speed)
 hiss = noise | bandpass(500 Hz + 4 oct * speed) | times(if(speed < 1, speed, 0))
 ```
 
@@ -318,10 +318,10 @@ tension = curve(...)                                        # über den ganzen S
 chords  = flow.chords
 opening  = flow.opening | fallback(1)
 drum_parts = flow.drum_parts | overlay(interjections) | pick(kit) | play
-bass     = flow.bass + (chords - 1) - 14 | pick(key) | play(acid, voices: 1)
+bass     = flow.bass + (chords - 1) - 14 | pick(key) | play(acid_voice, voices: 1)
          | lowpass(150 Hz + 5 oct * opening * tension)
-melody  = flow.melody | pick(key) | play(glass)
-pad   = (chords + [0, 2, 4]) | where(flow.pad) | pick(key) | play(wide)
+melody  = flow.melody | pick(key) | glass
+pad   = (chords + [0, 2, 4]) | where(flow.pad) | pick(key) | strings
 
 duck   = 1 - 0.7 * (flow.drum_parts | where(value == 1) | trigger(decay(160 ms)))
 output  = [drum_parts, bass * duck, melody, pad * duck * 0.6]
@@ -376,7 +376,7 @@ drum_parts = stack(kick, hats, click) | pick(kit) | play
 fives  = "1 4 3 6 5" | step(1/16 bar)                 # verschiebt sich gegen den Takt
 sevens = "8 6 9 6 11 6 9" | step(1/16 bar)
 line   = crossfade(fives, sevens, amount: density, seed: 2)
-tone     = line | pick(scale(f3, dorisch)) | play(pluck)
+tone     = line | pick(scale(f3, dorisch)) | pluck
         | lowpass(300 Hz + 5 oct * density) | echo(spacing: 3/16 bar, feedback: 0.3 + 0.4 * density)
 
 output = [drum_parts, tone] | sum | limit
@@ -415,7 +415,7 @@ root = flow.crush | pick(key)
 chord   = root + flow.arten                                  # Liste von vier Frequenzen
 piano  = chord | lage_halten | play(weiches_klavier)          # nächstliegende Umkehrung
 vocals   = flow.melody | pitch(key)
-         | with(strength: 0.5 + 0.4 * flow.progress) | play(glass)
+         | with(strength: 0.5 + 0.4 * flow.progress) | glass
 ```
 
 Funde:

@@ -18,5 +18,5 @@ drop   = { length: 16 bar, drum_parts: groove, speed: 1 }
 flow = sequence([buildup, drop])
 
 speed  = flow.speed | fallback(1)
-bass   = bass_m | pick(key) | play(saw_bass) | lowpass(200 Hz + 5 oct * speed)
+bass   = bass_m | pick(key) | play(bass_voice) | lowpass(200 Hz + 5 oct * speed)
 hiss = noise | bandpass(500 Hz + 4 oct * speed) | times(if(speed < 1, speed, 0))
