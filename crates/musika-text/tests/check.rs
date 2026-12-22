@@ -74,7 +74,7 @@ fn error_2_pattern_without_tonart() {
     let src = "glass(e) = sine(e.value) | times(decay(3 s))\nlinks = \"1 3 5\" | play(glass)";
     let r = report(src);
     assert!(r.contains("`sine` expects a frequency for `freq`, found: integer"), "{r}");
-    assert!(r.contains("Missing `pick(key)`?"), "{r}");
+    assert!(r.contains("Missing `pick(key)` or a scale"), "{r}");
     assert!(r.contains("in `glass`") && r.contains("called from:") && r.contains("play(glass)"), "{r}");
     // Mit Tonart klingt es
     let ok = format!("key = scale(a3, minor)\n{}", src.replace("\"1 3 5\" |", "\"1 3 5\" | pick(key) |"));
@@ -212,4 +212,19 @@ fn long_form_helpers_have_types() {
     assert!(r.contains("expects a musical time"), "{r}");
     let r = report("m = \"1\" | overlay(3)");
     assert!(r.contains("expects events"), "{r}");
+}
+
+#[test]
+fn an_instrument_without_a_scale_says_where_to_put_one() {
+    let lib =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bibliothek/standard.mus"))
+            .unwrap();
+    let p = musika_text::parse_with_library(&lib, "x = \"1 3 5\" | piano\n");
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let (_c, d) = p.check();
+    let r = d.iter().map(|x| render_diagnostic(&p.project, x)).collect::<String>();
+    assert!(r.contains("expects a frequency") && r.contains("`| scale(c4, minor)` before the instrument"), "{r}");
+    assert!(r.contains("called from: `\"1 3 5\" | piano`"), "{r}");
+    let ok = musika_text::parse_with_library(&lib, "x = \"1 3 5\" | scale(c4, minor) | piano\n");
+    assert!(ok.check().1.is_empty());
 }

@@ -137,6 +137,7 @@ fn every_library_instrument_sounds_from_a_pattern() {
         let src = format!("tempo = 120\nx = \"1 3 5 3\" | scale(c3, minor) | {name}\n");
         let b = render(&src, "x", 2.0);
         let r = rms(&b);
+        assert!((0.2..0.5).contains(&r), "{name}: Pegel {r} ist nicht abgeglichen");
         assert!(r.is_finite() && r > 0.003, "{name}: rms {r}");
         assert!(b.iter().all(|s| s[0].is_finite() && s[0].abs() < 8.0), "{name} stays finite");
     }
@@ -145,4 +146,13 @@ fn every_library_instrument_sounds_from_a_pattern() {
     // mit Klangregler
     let b = render("tempo = 120\nx = \"1 3\" | scale(c3, minor) | piano(bright: 0.9)\n", "x", 1.0);
     assert!(rms(&b) > 0.003);
+}
+
+#[test]
+fn fallback_replaces_a_missing_event_field_but_not_a_present_one() {
+    let voice = "v(e) = sine(e.value) * (e.accent | fallback(1)) * e.gate\n";
+    let without = render(&format!("{voice}x = \"1\" | with(value: 440 Hz) | play(v)"), "x", 0.5);
+    assert!(rms(&without) > 0.1, "ohne Feld gilt die Vorgabe");
+    let zero = render(&format!("{voice}x = \"1\" | with(value: 440 Hz, accent: 0) | play(v)"), "x", 0.5);
+    assert!(rms(&zero) < 1e-9, "mit Feld gilt das Feld");
 }

@@ -873,7 +873,9 @@ impl Cx<'_> {
                 }
                 _ => "did you mean `1 / {0}`?".to_string(),
             }),
-            (Expect::Freq, Ty::Int) => Some("Missing `pick(key)`?".to_string()),
+            (Expect::Freq, Ty::Int) => {
+                Some("Missing `pick(key)` or a scale, e.g. `| scale(c4, minor)` before the instrument?".to_string())
+            }
             (Expect::Bool, Ty::Int | Ty::Num(_)) => Some("Comparison missing, e.g. `{0} > 0.5`".to_string()),
             _ => None,
         };

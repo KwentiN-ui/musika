@@ -48,12 +48,12 @@ line = "1 1 8 1 4 1 ~ 6" - 7
       | with(accent: "0 0 1 0 0 1 0 0", tied: "0 0 0 1 0 0 0 1")
       | tie(field: tied)                  # gebundene Note reicht bis in die nächste
 
-acid(e) =
+acid_voice(e) =
     f   = e.value | smooth(60 ms)              # Gleiten: nur hörbar, wenn Noten überlappen
     hk  = decay(200 ms, gate: e.gate) * (0.5 + 0.5 * e.accent)
     oscillator(f, saw) | lowpass(300 Hz + 4 oct * hk, q: 0.85) | times(hk)
 
-acid = line | pick(key) | play(acid_voice, voices: 1)
+acid_line = line | pick(key) | play(acid_voice, voices: 1)
 ```
 
 Funde:
@@ -82,7 +82,7 @@ dabs  = "1*8" | drop_sometimes(0.6, seed: 3) | with(value: dice)
 glass(e) = sine(e.value) * sine(e.value * 2.01) | times(decay(3 s)) | times(e.strength)
 
 left  = dabs | pick(key) | play(glass)
-right = dabs | fast(1.01) | pick(key) | glass     # driftet langsam weg
+right = dabs | fast(1.01) | pick(key) | play(glass)     # driftet langsam weg
 
 pad = [left, right] | lowpass(600 Hz + 2 oct * sine(0.03 Hz)) | reverb(size: 0.9)
 output = pad
