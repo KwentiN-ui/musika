@@ -19,9 +19,9 @@ flow = sequence([verse, verse, hook, verse, hook, ending])
 key   = flow.key | fallback(scale(d3, minor))
 triad = (flow.chords + [0, 2, 4]) | pick(key)     # Liste von drei Frequenzen, wechselt je Akkord
 
-bass    = flow.bass + (flow.chords - 1) - 7 | pick(key) | play(saw_bass)   # 1 = Akkordgrundton
-melody = flow.melody  | pick(key) | play(glass)
-pad  = triad | play(soft_pad)
-arp     = "1 2 3 2" | fast(4) | pick(triad) | play(pluck)
+bass    = flow.bass + (flow.chords - 1) - 7 | pick(key) | play(bass_voice)   # 1 = Akkordgrundton
+melody = flow.melody  | pick(key) | glass
+pad  = triad | play(pad_voice)
+arp     = "1 2 3 2" | fast(4) | pick(triad) | pluck
 
 output = [bass, melody, pad * 0.6, arp * 0.5] | sum | limit

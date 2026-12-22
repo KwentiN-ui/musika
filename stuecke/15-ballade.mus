@@ -22,4 +22,4 @@ grundton = flow.stufen | pick(key)
 chord   = grundton + flow.arten                                  # Liste von vier Frequenzen
 piano  = chord | lage_halten | play(weiches_klavier)          # nächstliegende Umkehrung
 vocals   = flow.melody | pitch(key)
-         | with(strength: 0.5 + 0.4 * flow.progress) | play(glass)
+         | with(strength: 0.5 + 0.4 * flow.progress) | glass

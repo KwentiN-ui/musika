@@ -750,8 +750,7 @@ fn double_clicking_a_section_in_the_flow_view_loops_that_section() {
 fn cells_without_a_name_sound_by_themselves_and_are_marked_when_output_exists() {
     let mut h = harness();
     wait_for_render(&mut h);
-    h.state_mut()
-        .load_source("tempo = 120\nkey = scale(c4, minor)\n\"1 3 5 3\" | pick(key) | play(saw_bass)\n\"1 2 3\"\n");
+    h.state_mut().load_source("tempo = 120\nkey = scale(c4, minor)\n\"1 3 5 3\" | pick(key) | bass\n\"1 2 3\"\n");
     h.run();
     h.run();
     let a = &h.state().analysis;
@@ -763,7 +762,7 @@ fn cells_without_a_name_sound_by_themselves_and_are_marked_when_output_exists() 
     wait_for_render(&mut h);
     // mit eigener Definition `output` sind namenlose Zeilen stumm und tragen den Hinweis
     h.state_mut().load_source(
-        "tempo = 120\nkey = scale(c4, minor)\n\"1 3 5 3\" | pick(key) | play(saw_bass)\noutput = \"1\" | pick(key) | play(saw_bass) | limit\n",
+        "tempo = 120\nkey = scale(c4, minor)\n\"1 3 5 3\" | pick(key) | bass\noutput = \"1\" | pick(key) | bass | limit\n",
     );
     h.run();
     h.run();

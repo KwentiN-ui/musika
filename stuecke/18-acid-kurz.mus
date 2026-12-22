@@ -1,0 +1,5 @@
+#! stage1: line
+# Stück 2 in Kurzform (docs/stuecke.md): Tonleiter in der Kette, Pause als `-`.
+tempo = 124
+line = ("1 1 8 1 4 1 - 6" - 7) | scale(a2, minor) | with(accent: "0 0 1 0 0 1 0 0") | play(acid_voice, voices: 1)
+output = line | limit

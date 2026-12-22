@@ -1,0 +1,6 @@
+#! stage1: _1 _2 _3
+# Stück 1 in Kurzform (docs/stuecke.md, ohne Sidechain): drei Zeilen ohne Namen.
+tempo = 124
+"1 1 1 1" | drums
+"~ 3 ~ 3, ~ 2 ~ 2" | drums
+("1 ~ 1 3 ~ 1 5 ~" - 14) | scale(a3, minor) | bass

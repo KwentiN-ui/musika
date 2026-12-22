@@ -131,17 +131,15 @@ impl Interp {
                 self.eval(result, &e)
             }
             Expr::Field { of, field } => match self.eval(of, env)? {
-                Value::Bundle(b) => b
-                    .iter()
-                    .find(|(k, _)| k == field)
-                    .map(|(_, v)| v.clone())
-                    .ok_or_else(|| "Field missing".to_string()),
+                Value::Bundle(b) => {
+                    b.iter().find(|(k, _)| k == field).map(|(_, v)| v.clone()).ok_or_else(|| FIELD_MISSING.to_string())
+                }
                 Value::Flow(fl) => flow_field(&fl, *field),
                 v => Err(format!("Field of {}", v.kind())),
             },
             Expr::EventField(k) => {
                 let e = env.ev.as_ref().ok_or("Kein Ereignis im Blick")?;
-                event_field(e, *k).ok_or_else(|| "Field missing".to_string())
+                event_field(e, *k).ok_or_else(|| FIELD_MISSING.to_string())
             }
             Expr::FieldName(_) => Err("Field name as value".into()),
             Expr::Invalid(m) => Err(m.clone()),
@@ -593,7 +591,11 @@ impl Interp {
                 }),
             ),
             B::Sonst => {
-                let x = self.need(&args, P::In)?;
+                // Fehlt dem Ereignis das Feld (`e.accent | fallback(0.5)`), gilt die Vorgabe
+                let x = match self.need(&args, P::In) {
+                    Err(m) if m == FIELD_MISSING => return self.need(&args, P::Vorgabe),
+                    x => x?,
+                };
                 let d = self.need(&args, P::Vorgabe)?;
                 Ok(match x {
                     Value::Sig(s) => Value::Sig(SigV::new(move |t| s.at(t).or_else(|| Some(d.clone())))),
@@ -1134,6 +1136,9 @@ fn to_pat(v: &Value) -> R<Pat> {
 }
 
 /// Eine Funktion auf den Wert in jeder Form anwenden: fest, Signal oder Ereignisse.
+/// Meldung für ein fehlendes Ereignisfeld; `fallback` erkennt sie daran.
+const FIELD_MISSING: &str = "Field missing";
+
 fn lift1(v: &Value, f: Rc<dyn Fn(&Value) -> R>) -> R {
     match v {
         Value::Events(p) => Ok(Value::Events(p.clone().map_events(move |mut e| {

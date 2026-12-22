@@ -10,5 +10,5 @@ call_response = sequence([motif, answer])
 fill = call_response | every(4, m -> m | fast(2) | with(strength: ramp(0.4, 1)))
 
 intensity = knob(0.5)                          # erscheint als Knopf auf dem Pult
-bass = fill - 7 | pick(key) | play(acid, voices: 1)
+bass = fill - 7 | pick(key) | play(acid_voice, voices: 1)
      | distort(drive: intensity * 24 dB)

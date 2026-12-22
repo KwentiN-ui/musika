@@ -12,25 +12,66 @@ hat_open(e) = noise | highpass(7 kHz) | times(adsr(e.gate, 1 ms, 400 ms, 0, 30 m
 kit = [kick, snare, hat, hat_open]
 
 # --- Stimmen --------------------------------------------------------------------
-saw_bass(e) = saw(e.value) | lowpass(400 Hz, q: 0.3) | times(adsr(e.gate, 5 ms, 120 ms, 0.6, 80 ms))
+bass_voice(e) = saw(e.value) | lowpass(400 Hz, q: 0.3) | times(adsr(e.gate, 5 ms, 120 ms, 0.6, 80 ms))
 
-acid(e) =
+acid_voice(e) =
     f   = e.value | smooth(60 ms)
-    hk  = decay(200 ms, gate: e.gate) * (0.5 + 0.5 * e.accent)
+    hk  = decay(200 ms, gate: e.gate) * (0.5 + 0.5 * (e.accent | fallback(0.5)))
     oscillator(f, saw) | lowpass(300 Hz + 4 oct * hk, q: 0.85) | times(hk)
 
-glass(e) = sine(e.value) * sine(e.value * 2.01) | times(decay(3 s)) | times(e.strength)
+glass_voice(e) = sine(e.value) * sine(e.value * 2.01) | times(decay(3 s)) | times(e.strength)
 
-soft_pad(e) = sine(e.value) + saw(e.value) * 0.3 | lowpass(1.2 kHz) | times(adsr(e.gate, 400 ms, 300 ms, 0.8, 800 ms))
+pad_voice(e) = sine(e.value) + saw(e.value) * 0.3 | lowpass(1.2 kHz) | times(adsr(e.gate, 400 ms, 300 ms, 0.8, 800 ms))
 
-pluck(e) = sine(e.value) + sine(e.value * 2) * 0.4 | times(decay(600 ms))
+pluck_voice(e) = sine(e.value) + sine(e.value * 2) * 0.4 | times(decay(600 ms))
 
 shapes = [sine, triangle, saw, square(0.3)]
 
-wide(e) =
-    pos  = 1 + 3 * e.progress
-    detune = [-12, -5, 0, 5, 12] * 1 cent
-    oscillator(e.value + detune, pick(pos, of: shapes))
-      | pan([-1, -0.5, 0, 0.5, 1]) | sum
+strings_voice(e) =
+    pos  = 1 + 3 * (e.progress | fallback(0.5))
+    shape = pick(pos, of: shapes)
+    osc(c) = oscillator(e.value + c * 1 cent, shape)
+    osc(-12) + osc(-5) * 0.7 + osc(0) * 0.5 + osc(5) * 0.7 + osc(12)
       | lowpass(e.value + 3 oct * adsr(e.gate, 10 ms, 300 ms, 0.3, 500 ms))
       | times(adsr(e.gate, 5 ms, 100 ms, 0.8, 400 ms))
+
+# --- Instrumente ------------------------------------------------------------------
+# Alle Instrumente sind auf etwa gleichen Pegel abgeglichen (Effektivwert um 0.3 bis 0.4 bei vollen Noten).
+# Ein Instrument ist eine Funktion von Ereignissen nach Signal: `muster | piano`, `muster | piano(bright: 0.8)`.
+# Zahlen brauchen davor eine Tonleiter: `m | scale(c4, minor) | piano`. Die Stimme steht jeweils als `..._voice`
+# offen (für `play(x_voice, voices: 1)`).
+
+piano_voice(e, bright) =
+    tone = sine(e.value) + sine(e.value * 2.003) * 0.5 * bright + sine(e.value * 3.01) * 0.2 * bright
+    knock = (noise | bandpass(2 kHz)) * decay(12 ms) * 0.15
+    tone * decay(1.4 s) * e.strength + knock
+piano(in, bright: 0.5) = (in | play(e -> piano_voice(e, bright))) * 0.9
+
+epiano_voice(e, bell) = (sine(e.value) + sine(e.value * 14) * 0.08 * bell * decay(150 ms)) * decay(1.8 s) * e.strength
+epiano(in, bell: 0.5) = (in | play(e -> epiano_voice(e, bell))) * 0.8
+
+organ_voice(e, drawbars) =
+    sum_tones = sine(e.value) + sine(e.value * 2) * 0.6 * drawbars + sine(e.value * 3) * 0.4 * drawbars + sine(e.value * 4) * 0.25 * drawbars
+    sum_tones * 0.5 | times(adsr(e.gate, 5 ms, 50 ms, 0.9, 60 ms))
+organ(in, drawbars: 0.5) = in | play(e -> organ_voice(e, drawbars))
+
+pluck(in) = (in | play(pluck_voice)) * 1.25
+
+bell_voice(e, ring) = (sine(e.value) + sine(e.value * 2.76) * 0.5 + sine(e.value * 5.4) * 0.25) * decay(ring) * e.strength
+bell(in, ring: 3 s) = (in | play(e -> bell_voice(e, ring))) * 0.6
+
+pad(in) = (in | play(pad_voice)) * 0.7
+
+strings(in) = (in | play(strings_voice)) * 0.32
+
+lead_voice(e, cutoff) =
+    saw(e.value) + saw(e.value * 1.005) | lowpass(cutoff + 2 oct * decay(300 ms), q: 0.3) | times(adsr(e.gate, 8 ms, 150 ms, 0.7, 120 ms))
+lead(in, cutoff: 2 kHz) = (in | play(e -> lead_voice(e, cutoff))) * 0.55
+
+bass(in) = (in | play(bass_voice)) * 1.7
+
+acid(in) = (in | play(acid_voice)) * 3
+
+glass(in) = (in | play(glass_voice)) * 0.9
+
+drums(in) = in | pick(kit) | play

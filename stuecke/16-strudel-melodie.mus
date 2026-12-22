@@ -1,0 +1,5 @@
+#! stage1: _1 _2
+# Stück 16: Strudel-Melodie in drei Zeilen (kuerze.md §1). Ohne `output`: die namenlosen Zeilen klingen zusammen.
+tempo = 200
+"<-1 - 2 - 3 - <8 7> - 6>*6" | scale(c4, major_pentatonic) | piano | reverb(0.6)
+"<1 - 9 ->*6" + "<-1 0 3 0 3>/2" | scale(c2, major_pentatonic) | piano | reverb(0.8)

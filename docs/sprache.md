@@ -226,6 +226,15 @@ Eine Definition darf ihren Namen weglassen: eine Zeile in der ersten Spalte, die
   streckt den ganzen Ausdruck); sonst Fehler "the number of steps is unknown here". Wer nur die linke Seite strecken
   will, klammert: `("1 - 2" | step(..)) + "<0 3>"`. Ein `<a b>` im Muster wechselt je Durchlauf des ganzen Musters.
 
+### 7c. Instrumente (`kuerze.md` K5)
+
+Ein Instrument ist eine Bibliotheksfunktion von Ereignissen nach Signal (`bibliothek/standard.mus`): `piano`, `epiano`,
+`organ`, `pluck`, `bell`, `pad`, `strings`, `lead`, `bass`, `acid`, `glass`, `drums`. Aufruf als letztes Kettenglied:
+`"1 3 5" | scale(c4, minor) | piano`, mit Klangreglern `| piano(bright: 0.8)`. Jedes Instrument steht auch als offene
+Stimme `x_voice` da (`play(x_voice, voices: 1)`). Eigene Definitionen mit gleichem Namen haben Vorrang. Felder, die ein
+Muster nicht liefert (`accent`, `progress`), ersetzt `fallback` in den Stimmen durch einen Vorgabewert.
+`strings` ist vorläufig einstimmig-mono (Verstimmung ohne Stereobreite, bis `width` in Stufe 7 kommt).
+
 ## 8. Funktionskatalog (erste Fassung)
 
 Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschrieben und damit öffnbar sein.
