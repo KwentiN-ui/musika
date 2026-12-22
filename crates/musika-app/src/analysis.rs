@@ -228,10 +228,15 @@ fn ratio_f(t: Time) -> f64 {
 /// (so bekommen auch Zellen ohne Namen ihren Namen `_1`, `_2`, ...). Stimmen die Zahlen nicht, gilt der Text der Zelle.
 fn cell_names(cells: &[String], parsed: &musika_text::Parsed) -> Vec<Option<String>> {
     let has_def = |c: &String| c.lines().any(musika_text::format::starts_def);
-    let own: Vec<&str> = parsed.project.defs.iter().filter(|d| !d.library).map(|d| d.name.as_str()).collect();
-    let n_cells = cells.iter().filter(|c| has_def(c)).count();
     // Ein von selbst gebildeter Ausgang steht am Ende und gehört zu keiner Zelle.
-    let own = if own.len() == n_cells + 1 && own.last() == Some(&"output") { &own[..n_cells] } else { &own[..] };
+    let own: Vec<&str> = parsed
+        .project
+        .defs
+        .iter()
+        .filter(|d| !d.library && Some(d.id) != parsed.auto_output)
+        .map(|d| d.name.as_str())
+        .collect();
+    let n_cells = cells.iter().filter(|c| has_def(c)).count();
     if own.len() != n_cells {
         return cells.iter().map(|c| cell_name(c)).collect();
     }

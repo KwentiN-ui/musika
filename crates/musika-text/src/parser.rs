@@ -186,7 +186,7 @@ impl Parser {
                                 return matches!(self.peek_at(n + 1), Tok::Sym("="));
                             }
                         }
-                        Tok::Eof => return false,
+                        Tok::Eof | Tok::Newline => return false,
                         _ => {}
                     }
                     n += 1;
@@ -202,6 +202,9 @@ impl Parser {
             return self.err("Eine Definition beginnt in der ersten Spalte");
         }
         let body = self.expr()?;
+        if matches!(body.kind, AK::Lambda(..)) {
+            return Err(ParseError::at(pos.line, pos.col, pos.len, "A function needs a name: `name = m -> ...`"));
+        }
         match self.peek() {
             Tok::Newline | Tok::Eof => {}
             t => return self.err(format!("End of the definition expected, found {}", describe(t))),
@@ -218,6 +221,14 @@ impl Parser {
         let Tok::Ident(name) = self.bump().tok else {
             return Err(ParseError::at(pos.line, pos.col, pos.len, "Name of the definition expected"));
         };
+        if musika_core::is_unnamed(&name) {
+            return Err(ParseError::at(
+                pos.line,
+                pos.col,
+                pos.len,
+                format!("Names like `{name}` are reserved for lines without a name"),
+            ));
+        }
         let params = if self.is_sym("(") { Some(self.params()?) } else { None };
         Ok((name, pos, params))
     }

@@ -214,4 +214,5 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 ## K-a: Zeilen ohne Namen (2026-12-22)
 - Umgesetzt wie `docs/kuerze.md` K1 und `sprache.md` 7a: Leser nummeriert `_1`, `_2`; Drucker gibt nur den Ausdruck aus; `parse_with_auto_output` bildet den Ausgang von selbst (hängt `output = [...] | sum | limit` an das Textende, der Rechner sagt über `sound_flags`, welche Zeilen Klang sind); Zellenkopf zeigt "(unnamed)" und "not in output".
 - Zellen werden den Definitionen nach Reihenfolge zugeordnet (k-te Zelle mit Definitionszeile = k-te eigene Definition), nicht mehr über den Namen im Text.
-- **Offen:** Stummschalter im Zellenkopf (`#` vor die Zeile), Umbenennen einer namenlosen Zeile (F2), Verweis "used by `_1`" zeigt den Zahlennamen.
+- Stummschalter im Kopf (`#- ` vor jede Zeile, `Unmute`); Namen `_N` sind reserviert (Lesefehler beim Schreiben und Verweisen); eine namenlose Funktion braucht einen Namen.
+- **Offen:** Umbenennen einer namenlosen Zeile (F2), Verweis "used by `_1`" zeigt den Zahlennamen, stummgeschaltete Zeile verliert nach Speichern und Laden ihre eigene Zelle, Mute ist kein eigener Rückgängig-Schritt.

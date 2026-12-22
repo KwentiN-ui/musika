@@ -899,6 +899,16 @@ impl App {
                     if own_output && info.as_ref().is_some_and(|i| i.sound) {
                         ui.label(RichText::new("not in output").color(Color32::from_rgb(200, 150, 70)));
                     }
+                    if ui.small_button("Mute").on_hover_text("Comment the line out (#-)").clicked() {
+                        self.cells[k] = crate::doc::mute_cell(&self.cells[k]);
+                        self.commit(k);
+                    }
+                } else if crate::doc::is_muted(&self.cells[k]) {
+                    ui.label(RichText::new("(muted)").weak());
+                    if ui.small_button("Unmute").clicked() {
+                        self.cells[k] = crate::doc::unmute_cell(&self.cells[k]);
+                        self.commit(k);
+                    }
                 } else {
                     ui.label(RichText::new(&name).strong());
                 }

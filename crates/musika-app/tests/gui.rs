@@ -767,6 +767,18 @@ fn cells_without_a_name_sound_by_themselves_and_are_marked_when_output_exists() 
     );
     h.run();
     h.run();
+    let a = &h.state().analysis;
+    assert!(a.infos[2].sound && a.infos[3].name.as_deref() == Some("output"), "the hint needs both");
     #[cfg(target_os = "linux")]
     h.snapshot("unnamed");
+    // Stummschalten und wieder einschalten
+    h.get_by_label("Mute").click();
+    h.run();
+    h.run();
+    assert!(h.state().cells[2].starts_with("#- "), "{}", h.state().cells[2]);
+    h.get_by_label("Unmute").click();
+    h.run();
+    h.run();
+    assert!(h.state().cells[2].starts_with("\"1 3 5 3\""), "{}", h.state().cells[2]);
+    assert!(h.state().analysis.infos[2].sound);
 }

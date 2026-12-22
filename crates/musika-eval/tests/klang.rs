@@ -124,7 +124,7 @@ fn unnamed_sound_lines_form_the_output_by_themselves() {
     let b = it.render_def(out, 1.0).unwrap();
     assert!(rms(&b) > 0.01, "the two sound lines are audible");
     // Mit eigener Definition `output` bleiben namenlose Zeilen stumm
-    let own = format!("{src}output = [_1] | sum | limit\n");
+    let own = format!("{src}lead = \"1\" | pick(key) | play(pluck)\noutput = [lead] | sum | limit\n");
     let p = musika_text::parse_with_auto_output(&lib(), &own, &musika_eval::sound_flags);
     let named = p.project.defs.iter().find(|d| d.name == "output" && !d.library).unwrap().id;
     assert_eq!(p.project.output, Some(named));

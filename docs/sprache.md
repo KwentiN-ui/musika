@@ -199,13 +199,17 @@ Eine Definition darf ihren Namen weglassen: eine Zeile in der ersten Spalte, die
 `name(parameter) =` beginnt, ist ein Ausdruck und damit eine **Definition ohne Namen** (Entscheidung Quentin 2026-12-22).
 
 - Der Leser nummeriert sie in Dateireihenfolge `_1`, `_2`, ... Diese Namen sind für den Leser, nicht zum Schreiben:
-  im Text steht nie `_1 =`, der Drucker gibt nur den Ausdruck aus. Verweisen kann man auf eine solche Zeile nicht,
+  im Text steht nie `_1 =`, der Drucker gibt nur den Ausdruck aus. Namen der Form `_` und Ziffern sind
+  **reserviert**: `_1 = 5` und ein Verweis auf `_1` sind Lesefehler (nur der von selbst gebildete Ausgang darf sie nennen).
+  Ein Ausdruck, der eine Funktion ist (`m -> ...`), braucht einen Namen. Verweisen kann man auf eine solche Zeile nicht,
   wer sie anderswo braucht, schreibt `name = ` davor.
 - Zeilen mit Folge-Zeilen (`| ...`, eingerückt) gehören dazu wie bei benannten Definitionen. Ein Block (`=` mit
   eingerückten Zeilen) braucht einen Namen.
 - **Ausgang von selbst** (`kuerze.md` K1): Gibt es keine Definition `output`, ist der Ausgang die Summe aller
   namenlosen Zeilen, die Klang ergeben, begrenzt mit `limit`. Gibt es `output`, gilt nur sie; namenlose Zeilen sind dann
   stumm, die Werkbank markiert sie mit "not in output". Benannte Zellen klingen nie von selbst.
+- **Stummschalter** im Zellenkopf: schreibt `#- ` vor jede Zeile der Zelle (bleibt ein Kommentar), `Unmute` nimmt es
+  zurück. Nach dem Speichern und Laden hängt die stummgeschaltete Zeile als Kommentar an der Zelle davor.
 - Namenlose Zeilen mit anderem Wert (Muster, Zahl, Kurve) zeigen nur ihre Sonde.
 - Umsetzung: `musika_text::parse_with_auto_output` hängt `output = [_1, _3] | sum | limit` ans Textende an; welche
   Zeilen Klang sind, sagt der Rechner (`musika_eval::sound_flags`).

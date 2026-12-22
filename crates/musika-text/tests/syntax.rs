@@ -259,3 +259,13 @@ fn an_error_in_a_nameless_line_stays_in_that_line() {
     assert_eq!(p.errors[0].line, 2);
     assert!(p.project.defs.iter().any(|d| d.name == "y"));
 }
+
+#[test]
+fn numbered_names_are_reserved_and_functions_need_a_name() {
+    let p = musika_text::parse_project("_1 = 5\n");
+    assert!(p.errors.iter().any(|e| e.message.contains("reserved")), "{:?}", p.errors);
+    let p = musika_text::parse_project("[1, 2] | sum\nx = _1\n");
+    assert!(p.errors.iter().any(|e| e.message.contains("cannot be referred to")), "{:?}", p.errors);
+    let p = musika_text::parse_project("m -> m | sum\n");
+    assert!(p.errors.iter().any(|e| e.message.contains("needs a name")), "{:?}", p.errors);
+}

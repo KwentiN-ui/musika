@@ -25,6 +25,8 @@ pub struct Parsed {
     pub occurrences: Vec<resolve::Occ>,
     /// Alle Ausdrücke des Stücks mit Textbereich (für die Pfad-Leiste)
     pub nodes: Vec<resolve::NodeSpan>,
+    /// Der von selbst gebildete Ausgang (`parse_with_auto_output`); gehört zu keiner Zelle
+    pub auto_output: Option<musika_core::Id<musika_core::Def>>,
 }
 
 pub fn parse_project(src: &str) -> Parsed {
@@ -33,6 +35,10 @@ pub fn parse_project(src: &str) -> Parsed {
 
 /// Liest zuerst die Bibliothek (Datei 1), dann das Stück (Datei 0). Fehler tragen ihre Datei.
 pub fn parse_with_library(lib: &str, src: &str) -> Parsed {
+    parse_inner(lib, src, false)
+}
+
+fn parse_inner(lib: &str, src: &str, allow_reserved: bool) -> Parsed {
     let mut errors = vec![];
     let mut defs = vec![];
     for (file, text) in [(1u8, lib), (0u8, src)] {
@@ -46,18 +52,19 @@ pub fn parse_with_library(lib: &str, src: &str) -> Parsed {
             defs.push(d);
         }
     }
-    let (project, resolve_errs, occurrences, nodes) = resolve::resolve_file(defs);
+    let (project, resolve_errs, occurrences, nodes) = resolve::resolve_file(defs, allow_reserved);
     errors.extend(resolve_errs);
     errors.sort_by_key(|e| (e.file, e.line, e.col));
-    Parsed { project, errors, headers: headers(src), occurrences, nodes }
+    Parsed { project, errors, headers: headers(src), occurrences, nodes, auto_output: None }
 }
 
-/// Wie `parse_with_library`; gibt es keine Definition `output`, aber Definitionen ohne Namen, die Klang ergeben, bildet
-/// der Ausgang sich von selbst: `output = [_1, _3] | sum | limit`. `sounds` sagt zu den Definitionen ohne Namen, welche
-/// davon Klang sind (das weiß erst der Rechner). Die Definition steht am Ende des Quelltexts und verschiebt nichts.
 /// Sagt zu Definitionen, welche davon Klang ergeben.
 pub type SoundTest<'a> = &'a dyn Fn(&Project, &[musika_core::Id<musika_core::Def>]) -> Vec<bool>;
 
+/// Wie `parse_with_library`; gibt es keine Definition `output`, aber Definitionen ohne Namen, die Klang ergeben, bildet
+/// der Ausgang sich von selbst: `output = [_1, _3] | sum | limit`. `sounds` sagt zu den Definitionen ohne Namen, welche
+/// davon Klang sind (das weiß erst der Rechner). Die Definition steht am Ende des Quelltexts und verschiebt nichts;
+/// `Parsed::auto_output` nennt sie.
 pub fn parse_with_auto_output(lib: &str, src: &str, sounds: SoundTest) -> Parsed {
     let parsed = parse_with_library(lib, src);
     if parsed.project.output.is_some() {
@@ -74,9 +81,10 @@ pub fn parse_with_auto_output(lib: &str, src: &str, sounds: SoundTest) -> Parsed
         return parsed;
     }
     let extra = format!("{}\noutput = [{}] | sum | limit\n", src.trim_end(), names.join(", "));
-    let mut again = parse_with_library(lib, &extra);
-    // Fehler der angehängten Zeile gibt es nicht; Stellen der übrigen Zellen bleiben gleich
+    let mut again = parse_inner(lib, &extra, true);
+    // Stellen der übrigen Zellen bleiben gleich
     again.headers = parsed.headers;
+    again.auto_output = again.project.output;
     again
 }
 
