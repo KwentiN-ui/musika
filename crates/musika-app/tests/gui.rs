@@ -1064,3 +1064,22 @@ fn the_pattern_sheet_shows_groups_as_locked_blocks_and_keeps_the_dash_for_rests(
     let t = h.state().cells[k].clone();
     assert!(t.contains("[2 3] <4 5>*2 -2 -\"") && !t.contains('~'), "{t}");
 }
+
+#[test]
+fn the_pattern_sheet_opens_the_outer_form_and_keeps_blocks_locked() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\nm = \"<-1 - 2 - 3 - <8 7> - 6>*6\"\n");
+    h.run();
+    h.run();
+    let k = cell_index(h.state(), "m");
+    #[cfg(target_os = "linux")]
+    h.snapshot("sheet_outer_form");
+    // Rechtsklick auf den Block `<8 7>` (Spalte 7 von 9) löscht ihn nicht
+    pointer(&mut h, 24.0 + 6.5 * 106.0, 300.0, None);
+    pointer_with(&mut h, 24.0 + 6.5 * 106.0, 300.0, Some(true), egui::PointerButton::Secondary);
+    pointer_with(&mut h, 24.0 + 6.5 * 106.0, 300.0, Some(false), egui::PointerButton::Secondary);
+    h.step();
+    let t = h.state().cells[k].clone();
+    assert!(t.contains("<-1 - 2 - 3 - <8 7> - 6>*6"), "{t}");
+}

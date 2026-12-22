@@ -173,6 +173,13 @@ fn value(tok: &str) -> Option<i64> {
 pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text: &str) -> Option<SheetOut> {
     let t = tiles::find(text)?;
     let (mut notes, mut cols) = tiles::notes_of(&t.tokens);
+    // Nur gesperrte Blöcke: das Blatt hätte nichts zu bieten, bearbeitet wird im Text
+    if !notes.is_empty()
+        && notes.iter().all(|n| tiles::is_opaque(&n.tok))
+        && t.tokens.iter().all(|x| tiles::is_opaque(x))
+    {
+        return None;
+    }
     let orig = notes.clone();
     let orig_cols = cols;
     // Zeilenbereich: kleinster bis größter Wert plus zwei Zeilen Rand. Während eines Zugs bleibt er fest,
@@ -199,6 +206,13 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
     let row_h = if rows <= 8 { 16.0f32 } else { 12.0 };
     let height = rows.min(16) as f32 * row_h;
     let mut result = SheetOut { text: None, finished: false };
+    if let Some(w) = &t.wrap {
+        ui.weak(format!(
+            "inside {}{}",
+            w.text,
+            w.per_cycle.map_or(String::new(), |n| format!(": {n} steps per bar, thick lines mark the bars"))
+        ));
+    }
     let scroll = rows > 16;
     let mut draw = |ui: &mut Ui| {
         let (rect, resp) = area(ui, egui::vec2(sheet_width(ui), rows as f32 * row_h), sheet_id.with("area"));
@@ -221,13 +235,21 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
         draw_row_labels(&p, labels, rect, lo, rows, row_h, false);
         for c in 0..=cols {
             let x = rect.left() + c as f32 * cw;
-            let g = if c % 4 == 0 { 62 } else { 40 };
+            let every = t.wrap.as_ref().and_then(|w| w.per_cycle).unwrap_or(4);
+            let g = if c % every == 0 { 62 } else { 40 };
             p.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
                 egui::Stroke::new(1.0, Color32::from_gray(g)),
             );
         }
         let rect_of = |n: &Note| {
+            if tiles::is_opaque(&n.tok) {
+                // Blöcke gehören zu keinem Wert: sie reichen über die ganze Höhe
+                return egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + n.start as f32 * cw + 1.0, rect.top() + 1.0),
+                    egui::vec2(n.len as f32 * cw - 2.0, rect.height() - 2.0),
+                );
+            }
             let y = value(&n.tok).map_or(rect.bottom() - row_h, y_of);
             egui::Rect::from_min_size(
                 egui::pos2(rect.left() + n.start as f32 * cw + 1.0, y + 1.0),
@@ -238,14 +260,20 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
             let r = rect_of(n);
             // Was das Blatt nicht zerlegt (`<a b>*2`, `[1 2]`), steht gesperrt als blasser Block (Regel 9)
             let opaque = tiles::is_opaque(&n.tok);
-            p.rect_filled(
-                r,
-                2.0,
-                if opaque { Color32::from_rgb(70, 90, 130) } else { Color32::from_rgb(70, 200, 170) },
-            );
+            if opaque {
+                p.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(90, 115, 170, 60));
+                p.rect_stroke(
+                    r,
+                    2.0,
+                    egui::Stroke::new(1.0, Color32::from_rgb(90, 115, 170)),
+                    egui::StrokeKind::Inside,
+                );
+            } else {
+                p.rect_filled(r, 2.0, Color32::from_rgb(70, 200, 170));
+            }
             p.with_clip_rect(r.shrink2(egui::vec2(1.0, 0.0))).text(
-                r.left_center() + egui::vec2(4.0, 0.0),
-                egui::Align2::LEFT_CENTER,
+                if opaque { r.left_top() + egui::vec2(4.0, 2.0) } else { r.left_center() + egui::vec2(4.0, 0.0) },
+                if opaque { egui::Align2::LEFT_TOP } else { egui::Align2::LEFT_CENTER },
                 &n.tok,
                 egui::FontId::monospace(10.0),
                 if opaque { Color32::from_gray(225) } else { Color32::BLACK },
@@ -253,7 +281,10 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
         }
         draw_row_labels(&p, labels, rect, lo, rows, row_h, true);
         let at = |notes: &[Note], c: usize| notes.iter().position(|n| n.start <= c && c < n.start + n.len);
-        let near_edge = |n: &Note, x: f32| x > rect.left() + (n.start + n.len) as f32 * cw - EDGE;
+        let weights = t.wrap.as_ref().is_none_or(|w| w.weights);
+        let near_edge = |n: &Note, x: f32| {
+            weights && !tiles::is_opaque(&n.tok) && x > rect.left() + (n.start + n.len) as f32 * cw - EDGE
+        };
         if let Some(pos) = resp.hover_pos() {
             if at(&notes, col_of(pos.x)).is_some_and(|i| near_edge(&notes[i], pos.x)) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -331,6 +362,7 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
                 let c = col_of(pos.x);
                 match at(&notes, c) {
                     // Gelöscht wird nur mit Rechtsklick; ein Linksklick wählt
+                    Some(i) if resp.secondary_clicked() && tiles::is_opaque(&notes[i].tok) => {}
                     Some(i) if resp.secondary_clicked() => {
                         let s = notes.remove(i).start;
                         sel.retain(|&v| v != s);
@@ -340,10 +372,11 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
                         sel = if shift { toggled(sel.clone(), s) } else { vec![s] };
                     }
                     None if resp.clicked() => {
-                        let tok = if notes.iter().any(|n| value(&n.tok).is_some()) || notes.is_empty() {
+                        let plain = || notes.iter().rev().find(|n| !tiles::is_opaque(&n.tok));
+                        let tok = if notes.iter().any(|n| value(&n.tok).is_some()) || plain().is_none() {
                             value_of(pos.y).to_string()
                         } else {
-                            notes.last().map_or("1".into(), |n| n.tok.clone())
+                            plain().map_or("1".into(), |n| n.tok.clone())
                         };
                         notes.push(Note { start: c, len: 1, tok });
                         sel = vec![c];
@@ -370,8 +403,8 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
                 }
             }
             if keys.delete {
-                notes.retain(|n| !sel.contains(&n.start));
-                sel.clear();
+                notes.retain(|n| !sel.contains(&n.start) || tiles::is_opaque(&n.tok));
+                sel.retain(|s| notes.iter().any(|n| n.start == *s));
                 result.finished = true;
             }
             if keys.duplicate {

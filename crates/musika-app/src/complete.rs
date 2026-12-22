@@ -9,6 +9,8 @@ pub struct Item {
     pub insert: String,
     /// Typ oder Signatur
     pub detail: String,
+    /// Ein Satz Erklärung (leer, wenn es keine gibt)
+    pub doc: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,23 +78,33 @@ fn function_items(scope: &Scope) -> Vec<Item> {
     let mut v: Vec<Item> = BuiltinId::ALL
         .iter()
         .filter(|b| !builtins::info(**b).params.is_empty() && builtins::all_names().any(|n| n == b.name()))
-        .map(|b| Item { label: b.name().into(), insert: b.name().into(), detail: signature(*b) })
+        .map(|b| Item {
+            label: b.name().into(),
+            insert: b.name().into(),
+            detail: signature(*b),
+            doc: describe(b.name()).into(),
+        })
         .collect();
     v.extend(scope.names.iter().filter(|(_, t)| t == "function").map(|(n, t)| Item {
         label: n.clone(),
         insert: n.clone(),
         detail: t.clone(),
+        doc: String::new(),
     }));
     v
 }
 
 fn value_items(scope: &Scope) -> Vec<Item> {
-    let mut v: Vec<Item> =
-        scope.names.iter().map(|(n, t)| Item { label: n.clone(), insert: n.clone(), detail: t.clone() }).collect();
+    let mut v: Vec<Item> = scope
+        .names
+        .iter()
+        .map(|(n, t)| Item { label: n.clone(), insert: n.clone(), detail: t.clone(), doc: String::new() })
+        .collect();
     v.extend(BuiltinId::ALL.iter().filter(|b| builtins::all_names().any(|n| n == b.name())).map(|b| Item {
         label: b.name().into(),
         insert: b.name().into(),
         detail: signature(*b),
+        doc: describe(b.name()).into(),
     }));
     v
 }
@@ -129,11 +141,18 @@ pub fn complete(text: &str, cursor: usize, scope: &Scope) -> Option<Completion> 
                 &word,
                 BuiltinField::ALL
                     .iter()
-                    .map(|f| Item { label: f.label().into(), insert: f.label().into(), detail: "field".into() })
+                    .map(|f| Item {
+                        label: f.label().into(),
+                        insert: f.label().into(),
+                        detail: "field".into(),
+                        doc: String::new(),
+                    })
                     .collect(),
             )
         }
         Some('|') => pick(&word, function_items(scope)),
+        // nach einer Zahl und Leerzeichen: die Einheiten
+        Some(d) if d.is_ascii_digit() && start > p && !unit_items(&word).is_empty() => unit_items(&word),
         _ if word.is_empty() => return None,
         _ => {
             let mut items = vec![];
@@ -148,6 +167,73 @@ pub fn complete(text: &str, cursor: usize, scope: &Scope) -> Option<Completion> 
         return None;
     }
     Some(Completion { start, items })
+}
+
+const UNITS: &[(&str, &str)] = &[
+    ("Hz", "frequency in hertz"),
+    ("kHz", "frequency in kilohertz"),
+    ("ms", "time in milliseconds"),
+    ("s", "time in seconds"),
+    ("dB", "level in decibels"),
+    ("ht", "pitch in half tones"),
+    ("oct", "pitch in octaves"),
+    ("cent", "pitch in cents"),
+    ("%", "percent"),
+    ("bar", "time in bars"),
+];
+
+fn unit_items(word: &str) -> Vec<Item> {
+    UNITS
+        .iter()
+        .filter(|(u, _)| u.to_lowercase().starts_with(&word.to_lowercase()))
+        .map(|(u, d)| Item { label: (*u).into(), insert: (*u).into(), detail: "unit".into(), doc: (*d).into() })
+        .collect()
+}
+
+/// Ein Satz zu einer eingebauten Funktion.
+pub fn describe(name: &str) -> &'static str {
+    match name {
+        "fast" => "plays the pattern faster by a factor",
+        "slow" => "plays the pattern slower by a factor",
+        "shift" => "moves the pattern in time",
+        "reverse" => "plays the pattern backwards",
+        "stack" => "plays several patterns at once",
+        "every" => "applies a function to every n-th cycle",
+        "sometimes" => "applies a function to a random share of events",
+        "euclid" => "spreads k hits evenly over n steps",
+        "swing" => "delays every second step",
+        "step" => "sets the step length of a pattern",
+        "humanize" => "adds small random timing and strength errors",
+        "pick" => "turns indices into values of a list",
+        "scale" => "turns degrees into notes of a scale",
+        "with" => "sets or adds fields of every event",
+        "play" => "turns events into sound with a voice",
+        "lowpass" => "lets low frequencies pass",
+        "highpass" => "lets high frequencies pass",
+        "bandpass" => "lets a band around the cutoff pass",
+        "reverb" => "adds room",
+        "echo" => "repeats the sound with decay",
+        "pan" => "places the sound between left and right",
+        "saw" => "sawtooth oscillator",
+        "sine" => "sine oscillator",
+        "square" => "square oscillator",
+        "triangle" => "triangle oscillator",
+        "noise" => "noise source",
+        "adsr" => "envelope with attack, decay, sustain and release",
+        "ramp" => "goes linearly from one value to another",
+        "curve" => "signal drawn through points",
+        "notes" => "list of notes with start, duration and value",
+        "knob" => "a value you can turn",
+        "fallback" => "uses a default where a value is missing",
+        "round" => "rounds values to whole numbers",
+        "range" => "maps 0 to 1 onto a range",
+        "each" => "applies a function to every element of a list",
+        "sum" => "adds up a list",
+        "saturate" => "soft clipping",
+        "distort" => "hard distortion",
+        "compressor" => "evens out loud and quiet parts",
+        _ => "",
+    }
 }
 
 /// Eingänge der umgebenden Funktion, die noch nicht belegt sind.
@@ -176,6 +262,7 @@ fn param_items(cs: &[char], upto: usize) -> Vec<Item> {
                         label: format!("{}:", p.id.label()),
                         insert: format!("{}: ", p.id.label()),
                         detail: format!("input of {name}{}", if p.optional { " (optional)" } else { "" }),
+                        doc: String::new(),
                     })
                     .collect();
             }
@@ -250,6 +337,19 @@ mod tests {
         assert!(complete(t, 4, &scope()).is_none());
         let t = "x = 1.5";
         assert!(complete(t, 7, &scope()).is_none());
+    }
+
+    #[test]
+    fn units_after_a_number_and_docs_for_builtins() {
+        let t = "x = lowpass(1, cutoff: 800 H";
+        let c = complete(t, t.chars().count(), &scope());
+        assert_eq!(labels(&c).first().map(String::as_str), Some("Hz"));
+        let t = "x = 3 ";
+        let t2 = format!("{t}k");
+        assert_eq!(labels(&complete(&t2, t2.chars().count(), &scope())), vec!["kHz".to_string()]);
+        let t = "x = m | rev";
+        let c = complete(t, t.chars().count(), &scope()).unwrap();
+        assert!(!c.items[0].doc.is_empty());
     }
 
     #[test]

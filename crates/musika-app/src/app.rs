@@ -1047,8 +1047,12 @@ impl App {
                             egui::Frame::popup(ui.style()).show(ui, |ui| {
                                 for (n, it) in comp.items.iter().enumerate() {
                                     let text = format!("{}   {}", it.label, it.detail);
-                                    if ui.selectable_label(n == sel, text).clicked() {
+                                    let r = ui.selectable_label(n == sel, text);
+                                    if r.clicked() {
                                         clicked = Some(it.clone());
+                                    }
+                                    if n == sel && !it.doc.is_empty() {
+                                        ui.weak(format!("   {}", it.doc));
                                     }
                                 }
                                 ui.weak("Tab inserts, Up/Down select, Esc closes");
