@@ -32,6 +32,15 @@ Funde:
 - **F2** Es braucht `trigger(curve)`: Ereignisse starten jeweils eine Kurve. Das ist die Brücke Ereignisse → Signal neben dem Halten.
 - **F3** Die Mischung ist kein eigenes Konzept. `output` ist die Definition, die klingt; das Mischpult ist ein Editor für diesen Ausdruck.
 
+Kurzform (`stuecke/17-house-kurz.mus`, ohne Sidechain; Zeilen ohne Namen, kein `output` nötig, `drums` wählt aus `kit`):
+
+```
+tempo = 124
+"1 1 1 1" | drums
+"~ 3 ~ 3, ~ 2 ~ 2" | drums
+("1 ~ 1 3 ~ 1 5 ~" - 14) | scale(a3, minor) | bass
+```
+
 ## 2. Acid-Linie (einstimmig, mit Gleiten und Akzent)
 
 ```
@@ -54,6 +63,13 @@ Funde:
 - **F5** Frequenz ist eine logarithmische Größe: `300 Hz + 4 oct * hk` muss typisiert funktionieren
   (Frequenz + Intervall = Frequenz). Das ersetzt jedes "von–bis" an Reglern.
 - **F6** `tie` nutzt, dass Muster vorausschauen können: Die Dauer einer Note darf von der nächsten abhängen.
+
+Kurzform (`stuecke/18-acid-kurz.mus`): Tonleiter in der Kette, `-` als Pause.
+
+```
+line = ("1 1 8 1 4 1 - 6" - 7) | scale(a2, minor) | with(accent: "0 0 1 0 0 1 0 0") | play(acid_voice, voices: 1)
+output = line | limit
+```
 
 ## 3. Generatives Ambient mit Phasenverschiebung
 
