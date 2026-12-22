@@ -6,7 +6,12 @@ use musika_app::App;
 use std::time::{Duration, Instant};
 
 fn harness() -> Harness<'static, App> {
+    harness_dt(1.0 / 4.0)
+}
+
+fn harness_dt(dt: f32) -> Harness<'static, App> {
     Harness::builder()
+        .with_step_dt(dt)
         .with_accessibility_check(false)
         .with_size(Vec2::new(1000.0, 800.0))
         .build_ui_state(|ui, app| app.ui(ui), App::new(false))
@@ -663,4 +668,80 @@ fn song_vocals_and_tension_show_their_editors() {
         #[cfg(target_os = "linux")]
         h.snapshot(format!("song_{name}"));
     }
+}
+
+#[test]
+fn dragging_in_the_upper_ruler_strip_picks_a_loop_range_and_the_lower_strip_still_scrubs() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source(&song13());
+    h.run();
+    h.run();
+    assert_eq!((h.state().from_bar, h.state().bars), (0, 104));
+    // Ruler: x 16..992 für 104 Takte (9,4 px je Takt), oberer Streifen y 58..68
+    pointer(&mut h, 96.0, 62.0, None);
+    pointer(&mut h, 96.0, 62.0, Some(true));
+    pointer(&mut h, 130.0, 62.0, None);
+    pointer(&mut h, 161.0, 62.0, None);
+    h.step();
+    assert_eq!(h.state().from_bar, 0, "not applied while dragging");
+    pointer(&mut h, 161.0, 62.0, Some(false));
+    h.step();
+    assert_eq!((h.state().from_bar, h.state().bars), (8, 8));
+    // Scrubben im unteren Streifen ändert den Bereich nicht
+    pointer(&mut h, 120.0, 74.0, None);
+    pointer(&mut h, 120.0, 74.0, Some(true));
+    pointer(&mut h, 140.0, 74.0, None);
+    pointer(&mut h, 140.0, 74.0, Some(false));
+    h.step();
+    assert_eq!((h.state().from_bar, h.state().bars), (8, 8));
+    #[cfg(target_os = "linux")]
+    h.snapshot("loop_range");
+}
+
+#[test]
+fn alt_i_o_l_set_the_loop_range_from_the_marker() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source(&song13());
+    h.run();
+    h.run();
+    h.state_mut().set_range(8, 8);
+    h.run();
+    h.state_mut().seek_fraction(0.5);
+    h.run();
+    h.key_press_modifiers(Modifiers::ALT, Key::O);
+    h.run();
+    assert_eq!((h.state().from_bar, h.state().bars), (8, 5), "end after the bar of the marker");
+    h.key_press_modifiers(Modifiers::ALT, Key::L);
+    h.run();
+    assert_eq!((h.state().from_bar, h.state().bars), (0, 104));
+}
+
+#[test]
+fn double_clicking_a_section_in_the_flow_view_loops_that_section() {
+    let mut h = harness_dt(0.05);
+    wait_for_render(&mut h);
+    h.state_mut().load_source(&song13());
+    h.run();
+    let k = cell_index(h.state(), "flow");
+    h.state_mut().scroll_to = Some(k);
+    h.run();
+    h.run();
+    // Abschnitt `s1` (Takt 9 bis 24) im Ablauf doppelt anklicken: beide Klicks in einem Bild, sonst ist der Abstand zu lang
+    let pos = egui::pos2(172.0, 421.0);
+    h.event(egui::Event::PointerMoved(pos));
+    h.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        h.step();
+    }
+    assert_eq!((h.state().from_bar, h.state().bars), (8, 16));
 }

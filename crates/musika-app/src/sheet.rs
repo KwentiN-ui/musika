@@ -505,6 +505,6 @@ pub fn curve_sheet(ui: &mut Ui, text: &str, times: &[Option<f64>]) -> Option<She
 
 /// Breite eines Blatts: der freie Platz, aber nicht über den sichtbaren Rand hinaus (eine lange Textzeile in der
 /// Zelle macht die Zelle sonst breiter als das Fenster, und das Blatt liefe rechts hinaus).
-fn sheet_width(ui: &Ui) -> f32 {
+pub fn sheet_width(ui: &Ui) -> f32 {
     (ui.clip_rect().right() - ui.cursor().left()).clamp(80.0, ui.available_width().max(80.0))
 }
