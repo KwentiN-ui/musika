@@ -12,6 +12,7 @@ Stand: 2026-12-21. Ersetzt Entwurf 5. Diese Datei ist die Landkarte; die Einzelh
 | `oberflaeche.md` | Arbeitsbereiche und Kartenkette (Entwurf 3) | überholt, nur der Kachel-Editor bleibt gültig |
 | `standort.md` | Prüfung des Prototyps gegen das Leitbild, Stufen 6 (Editorhilfe am Knoten) und 7 (Klangtiefe) | maßgeblich für die Umsetzung ab jetzt |
 | `fach-editoren.md` | Design für Musterblatt, Notenblatt, Kurve, Zahl (direktes Ziehen) | maßgeblich für die Umsetzung |
+| `kuerze.md` | Kurzschreibweise: namenlose Zellen klingen, fertige Instrumente, `scale` in der Kette | maßgeblich für die Umsetzung |
 | `bauplan.md` | Spezifikation für den Umbau in fünf Stufen | umgesetzt, Stufen 1 bis 5 |
 | `architektur-stufe1.md`, `spec-listen.md` | Umsetzung bisher | abgelöst durch `bauplan.md`, als Hintergrund |
 | `befunde.md` | Rückmeldungen aus der Umsetzung | läuft weiter |
