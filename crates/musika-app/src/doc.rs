@@ -51,6 +51,29 @@ pub fn cell_name(text: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// Marke vor stummgeschalteten Zeilen (bleibt ein Kommentar, ist aber eindeutig zu erkennen).
+const MUTE: &str = "#- ";
+
+/// Schaltet eine Zelle ohne Namen stumm: `#- ` vor jede Zeile ab der Definition. Kommentare darüber bleiben.
+pub fn mute_cell(text: &str) -> String {
+    let at = text.lines().position(starts_def).unwrap_or(0);
+    text.lines()
+        .enumerate()
+        .map(|(i, l)| if i >= at && !l.trim().is_empty() { format!("{MUTE}{l}") } else { l.to_string() })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Ist die Zelle stummgeschaltet (keine Definition mehr, aber Zeilen mit der Marke)?
+pub fn is_muted(text: &str) -> bool {
+    !text.lines().any(starts_def) && text.lines().any(|l| l.starts_with(MUTE))
+}
+
+/// Nimmt die Marke wieder weg.
+pub fn unmute_cell(text: &str) -> String {
+    text.lines().map(|l| l.strip_prefix(MUTE).unwrap_or(l)).collect::<Vec<_>>().join("\n")
+}
+
 /// Dreht die Zahl am Cursor (Zeichenindex) um einen Schritt nach oben oder unten.
 /// Gibt den neuen Text und die neue Cursorposition (Zeichenindex) zurück.
 pub fn bump_number(text: &str, cursor: usize, up: bool) -> Option<(String, usize)> {
@@ -123,6 +146,15 @@ mod tests {
         assert_eq!(cell_name(&cells[1]).as_deref(), Some("bass"));
         assert_eq!(cell_name(&cells[2]).as_deref(), Some("f"));
         assert_eq!(split_cells(&join_cells(&cells)), cells);
+    }
+
+    #[test]
+    fn mute_and_unmute_roundtrip() {
+        let t = "# Bass\n\"1 2\" | pick(key)\n    | play(saw_bass)";
+        let m = mute_cell(t);
+        assert_eq!(m, "# Bass\n#- \"1 2\" | pick(key)\n#-     | play(saw_bass)");
+        assert!(is_muted(&m) && !is_muted(t));
+        assert_eq!(unmute_cell(&m), t);
     }
 
     #[test]

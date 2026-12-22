@@ -7,6 +7,6 @@ pub mod pat;
 pub mod value;
 pub mod wav;
 
-pub use interp::{Env, Interp};
+pub use interp::{sound_flags, Env, Interp};
 pub use pat::Pat;
 pub use value::{Event, ListV, ScaleKind, SigV, Value};

@@ -745,3 +745,40 @@ fn double_clicking_a_section_in_the_flow_view_loops_that_section() {
     }
     assert_eq!((h.state().from_bar, h.state().bars), (8, 16));
 }
+
+#[test]
+fn cells_without_a_name_sound_by_themselves_and_are_marked_when_output_exists() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut()
+        .load_source("tempo = 120\nkey = scale(c4, minor)\n\"1 3 5 3\" | pick(key) | play(saw_bass)\n\"1 2 3\"\n");
+    h.run();
+    h.run();
+    let a = &h.state().analysis;
+    let names: Vec<_> = a.infos.iter().map(|i| i.name.clone().unwrap_or_default()).collect();
+    assert_eq!(names, ["tempo", "key", "_1", "_2"]);
+    assert!(a.has_output, "the sound line forms the output");
+    assert!(a.infos[2].sound && !a.infos[3].sound);
+    assert!(a.infos[2].messages.is_empty() && a.infos[3].messages.is_empty(), "{:?}", a.infos);
+    wait_for_render(&mut h);
+    // mit eigener Definition `output` sind namenlose Zeilen stumm und tragen den Hinweis
+    h.state_mut().load_source(
+        "tempo = 120\nkey = scale(c4, minor)\n\"1 3 5 3\" | pick(key) | play(saw_bass)\noutput = \"1\" | pick(key) | play(saw_bass) | limit\n",
+    );
+    h.run();
+    h.run();
+    let a = &h.state().analysis;
+    assert!(a.infos[2].sound && a.infos[3].name.as_deref() == Some("output"), "the hint needs both");
+    #[cfg(target_os = "linux")]
+    h.snapshot("unnamed");
+    // Stummschalten und wieder einschalten
+    h.get_by_label("Mute").click();
+    h.run();
+    h.run();
+    assert!(h.state().cells[2].starts_with("#- "), "{}", h.state().cells[2]);
+    h.get_by_label("Unmute").click();
+    h.run();
+    h.run();
+    assert!(h.state().cells[2].starts_with("\"1 3 5 3\""), "{}", h.state().cells[2]);
+    assert!(h.state().analysis.infos[2].sound);
+}

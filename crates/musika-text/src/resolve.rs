@@ -112,6 +112,8 @@ pub struct Resolver {
     spans: Vec<NodeSpan>,
     occ: Vec<Occ>,
     cur_file: u8,
+    /// Verweise auf `_1`, `_2`, ... erlaubt (nur für den von selbst gebildeten Ausgang)
+    allow_reserved: bool,
     pub project: Project,
     globals: HashMap<String, Vec<Id<Def>>>,
     def_sigs: HashMap<Id<Def>, Vec<SigParam>>,
@@ -142,7 +144,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
 }
 
 /// Löst alle Definitionen einer Datei auf. Fehlerhafte Definitionen bleiben als `Invalid` erhalten.
-pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>, Vec<Occ>, Vec<NodeSpan>) {
+pub fn resolve_file(defs: Vec<ADef>, allow_reserved: bool) -> (Project, Vec<ParseError>, Vec<Occ>, Vec<NodeSpan>) {
     let mut r = Resolver {
         project: Project::default(),
         globals: HashMap::new(),
@@ -155,6 +157,7 @@ pub fn resolve_file(defs: Vec<ADef>) -> (Project, Vec<ParseError>, Vec<Occ>, Vec
         occ: vec![],
         spans: vec![],
         cur_file: 0,
+        allow_reserved,
     };
     let mut errors = vec![];
     // Erst alle Köpfe: Namen, IDs, Signaturen
@@ -338,6 +341,12 @@ impl Resolver {
     }
 
     fn lookup(&mut self, name: &str, pos: Pos) -> R<Found> {
+        if !self.allow_reserved && musika_core::is_unnamed(name) {
+            return Err(perr(
+                pos,
+                format!("`{name}` is a line without a name and cannot be referred to; give that line a name"),
+            ));
+        }
         if self.event_depth > 0
             && (self.known_fields.contains(name) || builtins::BuiltinField::from_label(name).is_some())
         {

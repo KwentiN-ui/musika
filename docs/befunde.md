@@ -210,3 +210,9 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - Fach-Editoren fehlen noch für Notennamen (Klaviatur) und Wellenformen (`saw`, ...); Ziehen direkt auf der Zahl fehlt. Die Skalenliste in `node_editor` ist fest verdrahtet (besser aus der Signaturtabelle lesen).
 - Brüche `3/4`: Zähler, Nenner und Division haben denselben Textbereich; gewählt wird der Zähler (`Int(3)`) statt der Division.
 - Eine Auswahl in Zelle k bleibt nur über `reanalyze` gültig (Text unverändert); `first_line` nutzt jetzt den übernommenen Text.
+
+## K-a: Zeilen ohne Namen (2026-12-22)
+- Umgesetzt wie `docs/kuerze.md` K1 und `sprache.md` 7a: Leser nummeriert `_1`, `_2`; Drucker gibt nur den Ausdruck aus; `parse_with_auto_output` bildet den Ausgang von selbst (hängt `output = [...] | sum | limit` an das Textende, der Rechner sagt über `sound_flags`, welche Zeilen Klang sind); Zellenkopf zeigt "(unnamed)" und "not in output".
+- Zellen werden den Definitionen nach Reihenfolge zugeordnet (k-te Zelle mit Definitionszeile = k-te eigene Definition), nicht mehr über den Namen im Text.
+- Stummschalter im Kopf (`#- ` vor jede Zeile, `Unmute`); Namen `_N` sind reserviert (Lesefehler beim Schreiben und Verweisen); eine namenlose Funktion braucht einen Namen.
+- **Offen:** Umbenennen einer namenlosen Zeile (F2), Verweis "used by `_1`" zeigt den Zahlennamen, stummgeschaltete Zeile verliert nach Speichern und Laden ihre eigene Zelle, Mute ist kein eigener Rückgängig-Schritt.

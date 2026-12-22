@@ -116,9 +116,11 @@ pub fn format_cell(lib: &str, src: &str, first_line: usize, cell: &str) -> Resul
     if parsed.errors.iter().any(|e| e.file == 0 && e.line >= a && e.line < b) {
         return Err("cell has errors".into());
     }
-    let mut found = parsed.project.defs.iter().filter(|d| !d.library && d.name == name.split('~').next().unwrap_or(""));
-    let (Some(def), None) = (found.next(), found.next()) else {
-        return Err(format!("`{name}` is not unique"));
+    // Die Definition dieser Zelle: jede Definitionszeile des Quelltexts ergibt genau eine eigene Definition, in
+    // dieser Reihenfolge (so findet man auch Zellen ohne Namen).
+    let ordinal = src.lines().take(first_line - 1 + def_at).filter(|l| starts_def(l)).count();
+    let Some(def) = parsed.project.defs.iter().filter(|d| !d.library).nth(ordinal) else {
+        return Err(format!("`{name}` was not found"));
     };
     if matches!(def.body.expr, musika_core::Expr::Invalid(_)) {
         return Err("cell is not readable".into());

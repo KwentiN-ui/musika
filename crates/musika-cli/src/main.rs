@@ -91,6 +91,12 @@ fn main() -> ExitCode {
             let secs: f64 = args.get(3).and_then(|b| b.parse().ok()).unwrap_or(8.0);
             let named =
                 args.get(4).and_then(|n| parsed.project.defs.iter().find(|d| d.name == *n && !d.library)).map(|d| d.id);
+            // Ohne `output` bilden die namenlosen Klangzeilen den Ausgang
+            let parsed = if named.is_none() {
+                musika_text::parse_with_auto_output(&lib, &src, &musika_eval::sound_flags)
+            } else {
+                parsed
+            };
             let it = musika_eval::Interp::new(parsed.project);
             match named.map_or_else(|| it.render_output(secs), |id| it.render_def(id, secs)) {
                 Ok(mut buf) => {

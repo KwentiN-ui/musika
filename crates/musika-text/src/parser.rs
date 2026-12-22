@@ -8,6 +8,8 @@ use num_rational::Ratio;
 pub struct Parser {
     toks: Vec<Token>,
     i: usize,
+    /// Zahl der Definitionen ohne Namen bisher (sie heißen `_1`, `_2`, ...)
+    unnamed: usize,
 }
 
 type R<T> = Result<T, ParseError>;
@@ -47,7 +49,7 @@ pub fn note_name(m: i32) -> String {
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, i: 0 }
+        Parser { toks, i: 0, unnamed: 0 }
     }
 
     fn cur(&self) -> &Token {
@@ -119,6 +121,19 @@ impl Parser {
                 break;
             }
             let start = self.i;
+            if !self.named_head() {
+                let pos = self.pos();
+                self.unnamed += 1;
+                let name = format!("_{}", self.unnamed);
+                match self.headless(name.clone(), pos) {
+                    Ok(d) => defs.push(d),
+                    Err(e) => {
+                        defs.push(ADef { file: 0, name, pos, params: None, body: Err(e) });
+                        self.recover();
+                    }
+                }
+                continue;
+            }
             let r = self.def();
             match r {
                 Ok(d) => defs.push(d),
@@ -153,6 +168,50 @@ impl Parser {
         }
     }
 
+    /// Beginnt eine Definition mit `name =` oder `name(parameter) =`? Sonst ist die Zeile eine Definition ohne Namen.
+    fn named_head(&self) -> bool {
+        if !matches!(self.peek(), Tok::Ident(_)) {
+            return false;
+        }
+        match self.peek_at(1) {
+            Tok::Sym("=") => true,
+            Tok::Sym("(") => {
+                let (mut depth, mut n) = (0i32, 1);
+                loop {
+                    match self.peek_at(n) {
+                        Tok::Sym("(") => depth += 1,
+                        Tok::Sym(")") => {
+                            depth -= 1;
+                            if depth == 0 {
+                                return matches!(self.peek_at(n + 1), Tok::Sym("="));
+                            }
+                        }
+                        Tok::Eof | Tok::Newline => return false,
+                        _ => {}
+                    }
+                    n += 1;
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Definition ohne Namen: nur der Ausdruck.
+    fn headless(&mut self, name: String, pos: Pos) -> R<ADef> {
+        if pos.col != 1 {
+            return self.err("Eine Definition beginnt in der ersten Spalte");
+        }
+        let body = self.expr()?;
+        if matches!(body.kind, AK::Lambda(..)) {
+            return Err(ParseError::at(pos.line, pos.col, pos.len, "A function needs a name: `name = m -> ...`"));
+        }
+        match self.peek() {
+            Tok::Newline | Tok::Eof => {}
+            t => return self.err(format!("End of the definition expected, found {}", describe(t))),
+        }
+        Ok(ADef { file: 0, name, pos, params: None, body: Ok(body) })
+    }
+
     #[allow(clippy::type_complexity)]
     fn def_head(&mut self) -> R<(String, Pos, Option<Vec<AParam>>)> {
         let pos = self.pos();
@@ -162,6 +221,14 @@ impl Parser {
         let Tok::Ident(name) = self.bump().tok else {
             return Err(ParseError::at(pos.line, pos.col, pos.len, "Name of the definition expected"));
         };
+        if musika_core::is_unnamed(&name) {
+            return Err(ParseError::at(
+                pos.line,
+                pos.col,
+                pos.len,
+                format!("Names like `{name}` are reserved for lines without a name"),
+            ));
+        }
         let params = if self.is_sym("(") { Some(self.params()?) } else { None };
         Ok((name, pos, params))
     }

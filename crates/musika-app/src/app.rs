@@ -892,7 +892,26 @@ impl App {
         let frame = egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let name = info.as_ref().and_then(|i| i.name.clone()).unwrap_or_else(|| "?".into());
-                ui.label(RichText::new(&name).strong());
+                if musika_core::model::is_unnamed(&name) {
+                    ui.label(RichText::new("(unnamed)").weak());
+                    // Mit eigener Definition `output` klingt eine namenlose Zeile nicht von selbst
+                    let own_output = self.analysis.infos.iter().any(|i| i.name.as_deref() == Some("output"));
+                    if own_output && info.as_ref().is_some_and(|i| i.sound) {
+                        ui.label(RichText::new("not in output").color(Color32::from_rgb(200, 150, 70)));
+                    }
+                    if ui.small_button("Mute").on_hover_text("Comment the line out (#-)").clicked() {
+                        self.cells[k] = crate::doc::mute_cell(&self.cells[k]);
+                        self.commit(k);
+                    }
+                } else if crate::doc::is_muted(&self.cells[k]) {
+                    ui.label(RichText::new("(muted)").weak());
+                    if ui.small_button("Unmute").clicked() {
+                        self.cells[k] = crate::doc::unmute_cell(&self.cells[k]);
+                        self.commit(k);
+                    }
+                } else {
+                    ui.label(RichText::new(&name).strong());
+                }
                 match info.as_ref().and_then(|i| i.ty.clone()) {
                     Some(t) => ui.label(RichText::new(t).weak()),
                     None => ui.label(RichText::new("silent").color(Color32::from_rgb(200, 90, 90))),

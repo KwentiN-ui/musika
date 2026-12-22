@@ -166,6 +166,9 @@ impl<'a> Printer<'a> {
     }
 
     pub fn def(&self, d: &Def) -> String {
+        if d.is_unnamed() && !matches!(d.body.expr, Expr::Lambda { .. } | Expr::Block { .. }) {
+            return self.lay(&d.body, -1, 0, 0);
+        }
         let mut s = d.name.clone();
         match &d.body.expr {
             Expr::Lambda { params, body } => {

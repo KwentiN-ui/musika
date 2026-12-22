@@ -224,6 +224,26 @@ fn ratio_f(t: Time) -> f64 {
     *t.numer() as f64 / *t.denom() as f64
 }
 
+/// Name der Definition jeder Zelle: die k-te Zelle mit einer Definitionszeile gehört zur k-ten eigenen Definition
+/// (so bekommen auch Zellen ohne Namen ihren Namen `_1`, `_2`, ...). Stimmen die Zahlen nicht, gilt der Text der Zelle.
+fn cell_names(cells: &[String], parsed: &musika_text::Parsed) -> Vec<Option<String>> {
+    let has_def = |c: &String| c.lines().any(musika_text::format::starts_def);
+    // Ein von selbst gebildeter Ausgang steht am Ende und gehört zu keiner Zelle.
+    let own: Vec<&str> = parsed
+        .project
+        .defs
+        .iter()
+        .filter(|d| !d.library && Some(d.id) != parsed.auto_output)
+        .map(|d| d.name.as_str())
+        .collect();
+    let n_cells = cells.iter().filter(|c| has_def(c)).count();
+    if own.len() != n_cells {
+        return cells.iter().map(|c| cell_name(c)).collect();
+    }
+    let mut it = own.iter();
+    cells.iter().map(|c| if has_def(c) { it.next().map(|n| n.to_string()) } else { None }).collect()
+}
+
 pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) -> Analysis {
     let src = join_cells(cells);
     // Zeilenbeginn je Zelle (1-basiert) für Lesefehler
@@ -235,11 +255,11 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) ->
     }
     let cell_of_line = |l: usize| first_line.iter().rposition(|&s| s <= l).unwrap_or(0);
 
-    let parsed = musika_text::parse_with_library(lib, &src);
-    let mut infos: Vec<CellInfo> = cells
-        .iter()
-        .map(|c| CellInfo {
-            name: cell_name(c),
+    let parsed = musika_text::parse_with_auto_output(lib, &src, &musika_eval::sound_flags);
+    let cell_names = cell_names(cells, &parsed);
+    let mut infos: Vec<CellInfo> = (0..cells.len())
+        .map(|k| CellInfo {
+            name: cell_names[k].clone(),
             ty: None,
             messages: vec![],
             probe: Probe::None,
@@ -314,12 +334,12 @@ pub fn lint(lib: &str, cells: &[String]) -> Vec<Vec<String>> {
     }
     let mut out: Vec<Vec<String>> = vec![vec![]; cells.len()];
     let parsed = musika_text::parse_with_library(lib, &src);
+    let names = cell_names(cells, &parsed);
     for e in parsed.errors.iter().filter(|e| e.file == 0) {
         let k = first_line.iter().rposition(|&s| s <= e.line.max(1)).unwrap_or(0);
         out[k].push(e.render(&src));
     }
     let (_, diags) = parsed.check();
-    let names: Vec<Option<String>> = cells.iter().map(|c| cell_name(c)).collect();
     for d in &diags {
         if let Some(def) = parsed.project.def(d.def) {
             if let Some(k) = names.iter().position(|n| n.as_deref() == Some(def.name.as_str())) {

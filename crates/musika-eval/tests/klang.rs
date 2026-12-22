@@ -113,3 +113,20 @@ fn units_are_checked() {
     let id = p.project.defs.iter().find(|d| d.name == "y").unwrap().id;
     assert!(Interp::new(p.project).render_def(id, 0.2).is_err());
 }
+
+#[test]
+fn unnamed_sound_lines_form_the_output_by_themselves() {
+    let src = "tempo = 120\nkey = scale(c4, minor)\n\"1 3 5 3\" | pick(key) | play(saw_bass)\n\"1 ~ 5 ~\" | pick(key) | play(pluck)\n\"1 2 3\"\n";
+    let p = musika_text::parse_with_auto_output(&lib(), src, &musika_eval::sound_flags);
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let out = p.project.output.expect("auto output");
+    let it = Interp::new(p.project);
+    let b = it.render_def(out, 1.0).unwrap();
+    assert!(rms(&b) > 0.01, "the two sound lines are audible");
+    // Mit eigener Definition `output` bleiben namenlose Zeilen stumm
+    let own = format!("{src}lead = \"1\" | pick(key) | play(pluck)\noutput = [lead] | sum | limit\n");
+    let p = musika_text::parse_with_auto_output(&lib(), &own, &musika_eval::sound_flags);
+    let named = p.project.defs.iter().find(|d| d.name == "output" && !d.library).unwrap().id;
+    assert_eq!(p.project.output, Some(named));
+    assert_eq!(p.project.defs.iter().filter(|d| d.name == "output").count(), 1);
+}
