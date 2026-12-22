@@ -653,10 +653,52 @@ impl App {
                     .and_then(|p| p.file_name())
                     .map_or_else(|| "(no file)".to_string(), |n| n.to_string_lossy().into_owned()),
             );
-            ui.weak("Ctrl+Enter applies a cell, Alt+Up/Down turns the number at the cursor");
+            ui.weak("Ctrl+Enter applies a cell, Alt+Up/Down turns the number at the cursor. Loop: drag the top of the ruler, Alt+I/O/L");
         });
-        if let Some(f) = self.ruler(ui) {
-            self.scrub_fraction(f);
+        match self.ruler(ui) {
+            Some(RulerAct::Scrub(f)) => self.scrub_fraction(f),
+            Some(RulerAct::Range(from, bars)) => self.set_range(from, bars),
+            None => {}
+        }
+        self.range_keys(ui);
+    }
+
+    /// Schleifenbereich setzen (0-basierter erster Takt, Anzahl Takte); die Marke springt an den Anfang.
+    pub fn set_range(&mut self, from: i64, bars: i64) {
+        let (from, bars) = (from.clamp(0, 998), bars.clamp(1, 512));
+        if (from, bars) == (self.from_bar, self.bars) {
+            return;
+        }
+        self.from_bar = from;
+        self.bars = bars;
+        self.seek_fraction(0.0);
+        self.reanalyze();
+        self.request_render();
+    }
+
+    /// Tastenkürzel: Alt+I Schleifenanfang an die Marke, Alt+O Schleifenende an die Marke, Alt+L ganzer Song.
+    fn range_keys(&mut self, ui: &mut Ui) {
+        let (i_key, o_key, l_key) = ui.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::ALT, Key::I),
+                i.consume_key(Modifiers::ALT, Key::O),
+                i.consume_key(Modifiers::ALT, Key::L),
+            )
+        });
+        let here = self.core.as_ref().map(|c| self.from_bar + (c.position_secs() / self.bar_secs).floor() as i64);
+        if let (true, Some(h)) = (i_key, here) {
+            // Anfang an die Marke; das Ende bleibt, wo es war
+            let end = self.from_bar + self.bars;
+            self.set_range(h, (end - h).max(1));
+        }
+        if let (true, Some(h)) = (o_key, here) {
+            // Ende hinter den Takt der Marke
+            self.set_range(self.from_bar, (h + 1 - self.from_bar).max(1));
+        }
+        if l_key {
+            if let Some(n) = self.song_bars() {
+                self.set_range(0, n);
+            }
         }
     }
 
@@ -696,16 +738,25 @@ impl App {
         }
     }
 
-    /// Bar ruler with the playhead; a click or drag moves the playhead.
-    fn ruler(&self, ui: &mut Ui) -> Option<f32> {
+    /// Takte, die die Leiste zeigt: der ganze Song (bei einem Ablauf), mindestens der Schleifenbereich.
+    fn ruler_total(&self) -> i64 {
+        self.song_bars().unwrap_or(0).max(self.from_bar + self.bars).max(1)
+    }
+
+    /// Taktleiste über den ganzen Song mit Schleifenbereich und Marke. Ziehen im oberen Streifen (Beschriftung)
+    /// zieht einen neuen Schleifenbereich auf Taktgrenzen auf; Klick und Ziehen im unteren Streifen scrubbt.
+    fn ruler(&mut self, ui: &mut Ui) -> Option<RulerAct> {
         let (rect, resp) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::click_and_drag());
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 2.0, Color32::from_gray(30));
-        let bars = self.bars.max(1);
-        let step = (bars as f32 / (rect.width() / 28.0).max(1.0)).ceil().max(1.0) as i64;
-        for b in 0..bars {
-            let x = rect.left() + b as f32 / bars as f32 * rect.width();
+        let total = self.ruler_total();
+        let (from, bars) = (self.from_bar, self.bars.max(1));
+        let x_of = |b: f32| rect.left() + b / total as f32 * rect.width();
+        let bar_at = |x: f32| (((x - rect.left()) / rect.width()) * total as f32).floor() as i64;
+        let step = (total as f32 / (rect.width() / 28.0).max(1.0)).ceil().max(1.0) as i64;
+        for b in 0..total {
+            let x = x_of(b as f32);
             p.line_segment(
                 [egui::pos2(x, rect.top() + 12.0), egui::pos2(x, rect.bottom())],
                 egui::Stroke::new(1.0, Color32::from_gray(80)),
@@ -714,16 +765,59 @@ impl App {
                 p.text(
                     egui::pos2(x + 3.0, rect.top() + 1.0),
                     egui::Align2::LEFT_TOP,
-                    (self.from_bar + b + 1).to_string(),
+                    (b + 1).to_string(),
                     egui::FontId::proportional(10.0),
                     Color32::from_gray(150),
                 );
             }
         }
-        // noch nicht fertig gerechnet: Rest der Leiste dunkel mit Hinweis
+        // Aufziehen im oberen Streifen: Vorschau auf Taktgrenzen
+        let top_strip = |y: f32| y < rect.top() + 10.0;
+        let id = resp.id.with("range_drag");
+        if resp.drag_started() {
+            let origin = ui.input(|i| i.pointer.press_origin());
+            let start = origin.filter(|o| top_strip(o.y)).map(|o| bar_at(o.x).clamp(0, total - 1));
+            ui.data_mut(|d| d.insert_temp(id, start));
+        }
+        let anchor = ui.data(|d| d.get_temp::<Option<i64>>(id)).flatten();
+        let mut act = None;
+        let mut picking = None;
+        if let (Some(a), true) = (anchor, resp.dragged() || resp.drag_stopped()) {
+            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                let b = bar_at(pos.x).clamp(0, total - 1);
+                picking = Some((a.min(b), a.max(b) + 1));
+            }
+        }
+        if resp.drag_stopped() {
+            if let Some((a, e)) = picking.take() {
+                act = Some(RulerAct::Range(a, e - a));
+            }
+            ui.data_mut(|d| d.remove::<Option<i64>>(id));
+        }
+        // Schleifenbereich: außerhalb abdunkeln, innen Rahmen
+        let shown = picking.unwrap_or((from, from + bars));
+        if total > shown.1 - shown.0 {
+            for (x0, x1) in [(rect.left(), x_of(shown.0 as f32)), (x_of(shown.1 as f32), rect.right())] {
+                if x1 > x0 {
+                    let r = egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1, rect.bottom()));
+                    p.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
+                }
+            }
+            let win = egui::Rect::from_min_max(
+                egui::pos2(x_of(shown.0 as f32), rect.top()),
+                egui::pos2(x_of(shown.1 as f32), rect.bottom()),
+            );
+            let col =
+                if picking.is_some() { Color32::from_rgb(120, 200, 255) } else { Color32::from_rgb(240, 180, 60) };
+            p.rect_stroke(win, 0.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Inside);
+        }
+        // noch nicht fertig gerechnet: Rest des Bereichs dunkel mit Hinweis
         if self.pending.is_some() && self.buf_bars > 0 && self.buf_bars < bars {
-            let x = rect.left() + self.buf_bars as f32 / bars as f32 * rect.width();
-            let rest = egui::Rect::from_min_max(egui::pos2(x, rect.top()), rect.right_bottom());
+            let x = x_of((from + self.buf_bars) as f32);
+            let rest = egui::Rect::from_min_max(
+                egui::pos2(x, rect.top()),
+                egui::pos2(x_of((from + bars) as f32), rect.bottom()),
+            );
             p.rect_filled(rest, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
             p.text(
                 rest.center(),
@@ -734,14 +828,21 @@ impl App {
             );
         }
         if let Some(f) = self.playhead() {
-            let x = rect.left() + f * rect.width();
+            let x = x_of(from as f32 + f * bars as f32);
             p.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
                 egui::Stroke::new(2.0, Color32::from_rgb(240, 180, 60)),
             );
         }
+        if act.is_some() || anchor.is_some() {
+            return act;
+        }
         if resp.clicked() || resp.dragged() {
-            return resp.interact_pointer_pos().map(|pos| (pos.x - rect.left()) / rect.width());
+            // Scrubben im unteren Streifen: Anteil der Schleife (außerhalb der Schleife bleibt es am Rand)
+            return resp.interact_pointer_pos().map(|pos| {
+                let b = (pos.x - rect.left()) / rect.width() * total as f32;
+                RulerAct::Scrub(((b - from as f32) / bars as f32).clamp(0.0, 1.0))
+            });
         }
         None
     }
@@ -1028,21 +1129,25 @@ impl App {
                 let sel_probe = sel.as_ref().and(self.sel_probe.clone());
                 let (bars, from, playhead) = (self.analysis.probe_bars, self.analysis.probe_from, self.playhead());
                 let mut scrub = None;
+                let mut range_req = None;
                 if pattern_shown {
                     // Das Musterblatt zeigt das Muster selbst; folgen Umformungen, steht das Ergebnis blass darunter.
                     if !literal_only(&self.committed[k]) {
                         ui.weak("result");
                         ui.scope(|ui| {
                             ui.set_opacity(0.45);
-                            scrub = draw_probe(ui, &i.probe, bars, from, playhead);
+                            scrub = draw_probe(ui, &i.probe, bars, from, playhead, &mut range_req);
                         });
                     }
                 } else {
                     let probe = sel_probe.as_ref().unwrap_or(&i.probe);
-                    scrub = draw_probe(ui, probe, bars, from, playhead);
+                    scrub = draw_probe(ui, probe, bars, from, playhead, &mut range_req);
                 }
                 if let Some(f) = scrub {
                     self.scrub_fraction(f);
+                }
+                if let Some((a, n)) = range_req {
+                    self.set_range(a, n);
                 }
             }
         });
@@ -1083,6 +1188,14 @@ fn node_editor(ui: &mut Ui, sub: &str, times: &[Option<f64>]) -> Option<Shown> {
         return changed(chosen.filter(|c| c != sub));
     }
     pattern_editor(ui, sub).or_else(|| blatt_editor(ui, sub, times))
+}
+
+/// Bedienung der Taktleiste.
+enum RulerAct {
+    /// Scrubben: Anteil der Schleife
+    Scrub(f32),
+    /// neuer Schleifenbereich: erster Takt (0-basiert), Anzahl
+    Range(i64, i64),
 }
 
 /// Ergebnis eines Fach-Editors in diesem Bild.
@@ -1152,11 +1265,18 @@ fn knob_row(ui: &mut Ui, text: &str) -> Option<String> {
     resp.changed().then(|| k.set(text, v))
 }
 
-fn draw_probe(ui: &mut Ui, probe: &Probe, bars: i64, from: i64, playhead: Option<f32>) -> Option<f32> {
+fn draw_probe(
+    ui: &mut Ui,
+    probe: &Probe,
+    bars: i64,
+    from: i64,
+    playhead: Option<f32>,
+    range: &mut Option<(i64, i64)>,
+) -> Option<f32> {
     let h = 64.0;
     match probe {
         Probe::None => None,
-        Probe::Flow(f) => draw_flow(ui, f, from, bars, playhead),
+        Probe::Flow(f) => draw_flow(ui, f, from, bars, playhead, range),
         Probe::Text(t) => {
             ui.label(RichText::new(t).weak());
             None
@@ -1247,6 +1367,7 @@ fn draw_flow(
     from: i64,
     loop_bars: i64,
     playhead: Option<f32>,
+    range: &mut Option<(i64, i64)>,
 ) -> Option<f32> {
     let lane_h = 9.0;
     let h = 22.0 + lane_h * f.lanes.len() as f32 + 4.0;
@@ -1303,6 +1424,16 @@ fn draw_flow(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
             egui::Stroke::new(2.0, Color32::from_rgb(255, 230, 120)),
         );
+    }
+    // Doppelklick auf einen Abschnitt: genau diesen Abschnitt in Schleife legen
+    if resp.double_clicked() {
+        let pos = resp.interact_pointer_pos()?;
+        let bar = ((pos.x - rect.left()) / rect.width()) as f64 * total as f64;
+        if let Some(sec) = f.sections.iter().find(|sec| sec.start <= bar && bar < sec.start + sec.len) {
+            let (a, b) = (sec.start.round() as i64, (sec.start + sec.len).round() as i64);
+            *range = Some((a, (b - a).max(1)));
+        }
+        return None;
     }
     // Klick oder Ziehen springt (innerhalb der Schleife)
     if resp.clicked() || resp.dragged() {

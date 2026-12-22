@@ -664,3 +664,51 @@ fn song_vocals_and_tension_show_their_editors() {
         h.snapshot(format!("song_{name}"));
     }
 }
+
+#[test]
+fn dragging_in_the_upper_ruler_strip_picks_a_loop_range_and_the_lower_strip_still_scrubs() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source(&song13());
+    h.run();
+    h.run();
+    assert_eq!((h.state().from_bar, h.state().bars), (0, 104));
+    // Ruler: x 16..992 für 104 Takte (9,4 px je Takt), oberer Streifen y 58..68
+    pointer(&mut h, 96.0, 62.0, None);
+    pointer(&mut h, 96.0, 62.0, Some(true));
+    pointer(&mut h, 130.0, 62.0, None);
+    pointer(&mut h, 161.0, 62.0, None);
+    h.step();
+    assert_eq!(h.state().from_bar, 0, "not applied while dragging");
+    pointer(&mut h, 161.0, 62.0, Some(false));
+    h.step();
+    assert_eq!((h.state().from_bar, h.state().bars), (8, 8));
+    // Scrubben im unteren Streifen ändert den Bereich nicht
+    pointer(&mut h, 120.0, 74.0, None);
+    pointer(&mut h, 120.0, 74.0, Some(true));
+    pointer(&mut h, 140.0, 74.0, None);
+    pointer(&mut h, 140.0, 74.0, Some(false));
+    h.step();
+    assert_eq!((h.state().from_bar, h.state().bars), (8, 8));
+    #[cfg(target_os = "linux")]
+    h.snapshot("loop_range");
+}
+
+#[test]
+fn alt_i_o_l_set_the_loop_range_from_the_marker() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source(&song13());
+    h.run();
+    h.run();
+    h.state_mut().set_range(8, 8);
+    h.run();
+    h.state_mut().seek_fraction(0.5);
+    h.run();
+    h.key_press_modifiers(Modifiers::ALT, Key::O);
+    h.run();
+    assert_eq!((h.state().from_bar, h.state().bars), (8, 5), "end after the bar of the marker");
+    h.key_press_modifiers(Modifiers::ALT, Key::L);
+    h.run();
+    assert_eq!((h.state().from_bar, h.state().bars), (0, 104));
+}
