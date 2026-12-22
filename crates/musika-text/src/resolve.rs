@@ -577,9 +577,11 @@ impl Resolver {
 
     fn call(&mut self, callee: &A, main: Option<Arc<Node>>, args: &[AArg]) -> R<Arc<Node>> {
         // `m | scale(c4, minor)` wählt aus der Tonleiter: dasselbe wie `m | pick(scale(c4, minor))`
-        if let (Some(m), AK::Name(n), true) =
-            (&main, &callee.kind, args.len() == 2 && args.iter().all(|a| a.name.is_none()))
-        {
+        if let (Some(m), AK::Name(n), true) = (
+            &main,
+            &callee.kind,
+            args.len() == 2 && args.iter().all(|a| a.name.as_ref().is_none_or(|(n, _)| n == "root" || n == "kind")),
+        ) {
             if n == "scale" && matches!(self.lookup(n, callee.pos), Ok(Found::Builtin(BuiltinId::Skala))) {
                 let inner = self.call(callee, None, args)?;
                 let pick = self.node(Expr::Builtin(BuiltinId::Wählen));

@@ -271,11 +271,12 @@ fn numbered_names_are_reserved_and_functions_need_a_name() {
 }
 
 #[test]
-fn a_lone_dash_in_a_pattern_is_a_rest() {
+fn a_lone_dash_in_a_pattern_is_a_rest_and_stays_as_written() {
     let a = musika_text::parse_project("x = \"1 - -2 <7 6> -\"\n");
     let b = musika_text::parse_project("x = \"1 ~ -2 <7 6> ~\"\n");
     assert!(a.errors.is_empty(), "{:?}", a.errors);
-    assert_eq!(musika_text::print_project(&a.project), musika_text::print_project(&b.project));
+    assert_eq!(musika_text::print_project(&a.project), "x = \"1 - -2 <7 6> -\"\n");
+    assert_eq!(musika_text::print_project(&b.project), "x = \"1 ~ -2 <7 6> ~\"\n");
 }
 
 #[test]
@@ -288,4 +289,11 @@ fn scale_in_a_chain_picks_and_prints_short() {
     assert!(a.contains("| scale(c4, minor)") && !a.contains("pick"), "{a}");
     // `scale(c4, minor)` allein bleibt eine Liste von Frequenzen
     assert!(musika_text::parse_project("k = scale(c4, minor)\n").errors.is_empty());
+}
+
+#[test]
+fn scale_in_a_chain_accepts_named_arguments() {
+    let p = musika_text::parse_project("x = \"1 3\" | scale(root: c4, kind: minor)\n");
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    assert!(musika_text::print_project(&p.project).contains("| scale(c4, minor)"));
 }

@@ -138,7 +138,7 @@ impl<'a> Printer<'a> {
             Tiles::Stack(v) | Tiles::Alt(v) | Tiles::Bars(v) => v.iter().for_each(|t| self.collect_tiles(t)),
             Tiles::Fast(t, _) | Tiles::Slow(t, _) | Tiles::Maybe(t, _) => self.collect_tiles(t),
             Tiles::Euclid { tile, .. } => self.collect_tiles(tile),
-            Tiles::Rest => {}
+            Tiles::Rest(_) => {}
         }
     }
 
@@ -586,7 +586,7 @@ impl<'a> Printer<'a> {
 
     fn tile(&self, t: &Tiles) -> String {
         match t {
-            Tiles::Rest => "~".into(),
+            Tiles::Rest(dash) => if *dash { "-" } else { "~" }.into(),
             Tiles::Atom(n) => self.leaf(n),
             Tiles::Seq(steps) => format!("[{}]", self.steps(steps)),
             Tiles::Stack(v) => format!("[{}]", v.iter().map(|t| self.tiles_top(t)).collect::<Vec<_>>().join(", ")),

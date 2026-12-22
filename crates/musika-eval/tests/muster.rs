@@ -133,3 +133,40 @@ fn scale_in_a_chain_gives_the_same_events_as_pick() {
     assert_eq!(a, b);
     assert_eq!(a.len(), 4);
 }
+
+fn dur_events(src: &str, name: &str, bars: i64) -> Vec<String> {
+    let p = parse_project(src);
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let id = p.project.defs.iter().find(|d| d.name == name).unwrap().id;
+    let it = Interp::new(p.project);
+    let Value::Events(pat) = it.def_value(id).unwrap() else { panic!("keine Ereignisse") };
+    pat.query(Span::new(Ratio::from_integer(0), Ratio::from_integer(bars)))
+        .iter()
+        .map(|e| {
+            format!("{}@{}+{}", e.value, musika_eval::value::fmt_time(e.start), musika_eval::value::fmt_time(e.dur))
+        })
+        .collect()
+}
+
+#[test]
+fn step_matches_the_alternation_form_including_durations() {
+    // Periode von einem Takt und von 1/6 Takt: `step` ist dasselbe wie `<...>*n` (hier ohne verschachteltes `< >`)
+    assert_eq!(dur_events("m = \"1 - 2 3\" | step(1/4 bar)", "m", 2), dur_events("m = \"<1 - 2 3>*4\"", "m", 2));
+    assert_eq!(
+        dur_events("m = \"1 - 2 3 4 5\" | step(1/6 bar)", "m", 2),
+        dur_events("m = \"<1 - 2 3 4 5>*6\"", "m", 2)
+    );
+    // Verschachteltes `< >` wechselt je Durchlauf des ganzen Musters, nicht je Schritt
+    assert_eq!(
+        dur_events("m = \"1 <7 6>\" | step(1/4 bar)", "m", 1),
+        ["1@0+1/4", "7@1/4+1/4", "1@1/2+1/4", "6@3/4+1/4"]
+    );
+}
+
+#[test]
+fn step_after_plus_stretches_the_whole_expression_with_the_step_count_of_the_left_side() {
+    let e = events("m = \"1 - 2\" + \"<0 3>\" | step(1/6 bar)", "m", 1);
+    // ganzer Ausdruck gestreckt: das rechte `<0 3>` wechselt dann je halbem Takt (Periode 3/6 Takt)
+    assert_eq!(e, ["1@0 1", "2@1/3 1", "4@1/2 1", "5@5/6 1"]);
+    assert!(events("m = (\"1 - 2\" | step(1/6 bar)) + \"<0 3>\"", "m", 1).len() >= 3);
+}

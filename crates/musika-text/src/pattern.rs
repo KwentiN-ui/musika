@@ -138,7 +138,7 @@ impl P {
         match c {
             '~' => {
                 self.i += 1;
-                Ok(Tiles::Rest)
+                Ok(Tiles::Rest(false))
             }
             '[' => {
                 self.i += 1;
@@ -182,7 +182,7 @@ impl P {
                 let text: String = self.cs[start..self.i].iter().collect();
                 // ein allein stehendes `-` ist eine Pause wie `~` (`-2` bleibt eine negative Zahl)
                 if text == "-" {
-                    return Ok(Tiles::Rest);
+                    return Ok(Tiles::Rest(true));
                 }
                 Ok(Tiles::Atom(Leaf { text, offset: start }))
             }

@@ -90,14 +90,23 @@ impl Pat {
     }
 
     pub fn map_events(self, f: impl Fn(Event) -> Option<Event> + 'static) -> Pat {
-        let steps = self.2;
-        let mut p = Pat::new(move |span, out| {
+        let steps = self.steps();
+        Pat::new(move |span, out| {
             let mut tmp = vec![];
             (self.0)(span, &mut tmp);
             out.extend(tmp.into_iter().filter_map(&f));
-        });
-        p.2 = steps;
-        p
+        })
+        .with_steps(steps)
+    }
+
+    /// Zahl der Schritte der obersten Ebene, wenn das Muster ein Literal ist (oder Ereignis für Ereignis daraus entsteht).
+    pub fn steps(&self) -> Option<i64> {
+        self.2
+    }
+
+    pub fn with_steps(mut self, steps: Option<i64>) -> Pat {
+        self.2 = steps;
+        self
     }
 
     /// Langsamer um den Faktor `f` (> 0).
@@ -170,22 +179,21 @@ impl Pat {
 
     pub fn from_tiles(t: &Tiles<Value>) -> Pat {
         let mut salt = 0u64;
-        let mut p = tiles(t, &mut salt);
-        p.2 = match t {
+        let p = tiles(t, &mut salt);
+        p.with_steps(match t {
             Tiles::Seq(steps) => {
                 let total: Time = steps.iter().map(|s| s.weight).sum();
                 (*total.denom() == 1).then(|| *total.numer())
             }
-            Tiles::Rest | Tiles::Atom(_) => Some(1),
+            Tiles::Rest(_) | Tiles::Atom(_) => Some(1),
             _ => None,
-        };
-        p
+        })
     }
 }
 
 fn tiles(t: &Tiles<Value>, salt: &mut u64) -> Pat {
     match t {
-        Tiles::Rest => Pat::empty(),
+        Tiles::Rest(_) => Pat::empty(),
         Tiles::Atom(v) => Pat::atom(v.clone()),
         Tiles::Seq(steps) => {
             let total: Time = steps.iter().map(|s| s.weight).sum();

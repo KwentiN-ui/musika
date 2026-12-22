@@ -928,7 +928,7 @@ impl Interp {
                 }
                 // Jeder Schritt der obersten Ebene des Musterliterals dauert `d`; Pausen zählen mit, `<a b>` wechselt je
                 // Durchlauf. Die Schrittzahl kennt nur das Literal (und was es Ereignis für Ereignis umformt).
-                let Some(steps) = p.2 else {
+                let Some(steps) = p.steps() else {
                     return Err(
                         "step: the number of steps is unknown here; put `step` directly after the pattern".into()
                     );

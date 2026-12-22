@@ -167,7 +167,8 @@ pub struct Node {
 /// feste Zahlen, nur die Blätter sind Ausdrücke.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Tiles<L = Arc<Node>> {
-    Rest,
+    // Pause; `true`, wenn sie als `-` geschrieben wurde (der Drucker behält das Zeichen)
+    Rest(bool),
     Atom(L),
     /// Folge mit Gewichten (`@n`), teilt sich einen Durchlauf.
     Seq(Vec<Step<L>>),
@@ -205,7 +206,7 @@ impl<L> Tiles<L> {
             v.into_iter().map(|t| t.try_map(f)).collect()
         }
         Ok(match self {
-            Tiles::Rest => Tiles::Rest,
+            Tiles::Rest(d) => Tiles::Rest(d),
             Tiles::Atom(l) => Tiles::Atom(f(l)?),
             Tiles::Seq(steps) => Tiles::Seq(
                 steps
@@ -329,7 +330,7 @@ impl Project {
                 Tiles::Stack(v) | Tiles::Alt(v) | Tiles::Bars(v) => v.iter().find_map(|t| walk_tiles(t, id)),
                 Tiles::Fast(t, _) | Tiles::Slow(t, _) | Tiles::Maybe(t, _) => walk_tiles(t, id),
                 Tiles::Euclid { tile, .. } => walk_tiles(tile, id),
-                Tiles::Rest => None,
+                Tiles::Rest(_) => None,
             }
         }
         self.defs.iter().find_map(|d| walk(&d.body, id))
@@ -355,7 +356,7 @@ impl<L> Tiles<L> {
                 Tiles::Stack(v) | Tiles::Alt(v) | Tiles::Bars(v) => v.iter().for_each(|t| go(t, out)),
                 Tiles::Fast(t, _) | Tiles::Slow(t, _) | Tiles::Maybe(t, _) => go(t, out),
                 Tiles::Euclid { tile, .. } => go(tile, out),
-                Tiles::Rest => {}
+                Tiles::Rest(_) => {}
             }
         }
         let mut out = vec![];

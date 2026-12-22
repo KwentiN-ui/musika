@@ -216,13 +216,15 @@ Eine Definition darf ihren Namen weglassen: eine Zeile in der ersten Spalte, die
 
 ### 7b. Kürzere Muster und Tonleitern (`kuerze.md` K3, K4)
 
-- Ein allein stehendes `-` im Muster ist eine Pause wie `~`; `-2` bleibt eine negative Zahl. Der Drucker schreibt
-  `-` als `~` (das Muster steht als Baum, nicht als Text).
+- Ein allein stehendes `-` im Muster ist eine Pause wie `~`; `-2` bleibt eine negative Zahl. Der Drucker behält
+  das geschriebene Zeichen (`Tiles::Rest(true)` heißt "als `-` geschrieben").
 - `m | scale(c4, minor)` ist `m | pick(scale(c4, minor))`: `scale` mit drei Eingängen in einer Kette wählt aus der
   Tonleiter. Der Drucker schreibt die kurze Form. `scale(c4, minor)` allein bleibt eine Liste von Frequenzen.
 - `step(d)`: jeder Schritt der obersten Ebene des Musterliterals dauert `d`, Pausen zählen mit, `<a b>` wechselt je
   Durchlauf (Durchlauf = Schrittzahl mal `d`, gerechnet als `slow`). Die Schrittzahl kennt nur ein Musterliteral
-  (und was es Ereignis für Ereignis umformt, wie `with`, `pick`); sonst Fehler "the number of steps is unknown here".
+  (und was es Ereignis für Ereignis umformt, wie `with`, `pick`, `+`: die Schrittzahl kommt von links, und `step`
+  streckt den ganzen Ausdruck); sonst Fehler "the number of steps is unknown here". Wer nur die linke Seite strecken
+  will, klammert: `("1 - 2" | step(..)) + "<0 3>"`. Ein `<a b>` im Muster wechselt je Durchlauf des ganzen Musters.
 
 ## 8. Funktionskatalog (erste Fassung)
 

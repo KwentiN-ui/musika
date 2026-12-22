@@ -219,5 +219,5 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 
 ## K-b: Muster und Tonleiter (2026-12-22)
 - `-` als Pause (Pat-Leser), `scale` in der Kette (Auflöser + Drucker), `step` berichtigt (`Pat` trägt die Schrittzahl des Literals, `step` = `slow(d * Schritte)`). Stück 10 und 14 klingen unverändert.
-- Abweichung von `kuerze.md`: der Formatierer schreibt `-` als `~` (Rest ist im Baum nur eine Pause), und `m | pick(scale(..))` wird zur kurzen Form `m | scale(..)`.
-- `step` hinter `+`/Stapel/`*n` außerhalb der Anführungszeichen: Schrittzahl unbekannt, Fehler.
+- Abweichung von `kuerze.md`: `m | pick(scale(..))` wird beim Formatieren zur kurzen Form `m | scale(..)`. `-` bleibt stehen (`Tiles::Rest(bool)`).
+- `step` hinter einem Stapel (`"a, b"`), `|`-Takten oder `*n` außerhalb der Anführungszeichen: Schrittzahl unbekannt, Fehler (Idee: kgV der Schichten). Hinter `+` gilt die Schrittzahl von links. `"<1 - 2 3>*4"` und `step` stimmen überein, solange kein `< >` verschachtelt ist; ein verschachteltes `<7 6>` wechselt bei `step` je Durchlauf des ganzen Musters.
