@@ -236,6 +236,18 @@ pub struct Def {
     pub library: bool,
 }
 
+impl Def {
+    /// Definition ohne Namen im Text (`_1`, `_2`, ...): eine Zeile, die nur aus einem Ausdruck besteht.
+    pub fn is_unnamed(&self) -> bool {
+        is_unnamed(&self.name)
+    }
+}
+
+/// Ist `name` einer der Namen, die der Leser Definitionen ohne Namen gibt (`_` und Ziffern)?
+pub fn is_unnamed(name: &str) -> bool {
+    name.strip_prefix('_').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub defs: Vec<Arc<Def>>,

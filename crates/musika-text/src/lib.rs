@@ -52,6 +52,34 @@ pub fn parse_with_library(lib: &str, src: &str) -> Parsed {
     Parsed { project, errors, headers: headers(src), occurrences, nodes }
 }
 
+/// Wie `parse_with_library`; gibt es keine Definition `output`, aber Definitionen ohne Namen, die Klang ergeben, bildet
+/// der Ausgang sich von selbst: `output = [_1, _3] | sum | limit`. `sounds` sagt zu den Definitionen ohne Namen, welche
+/// davon Klang sind (das weiß erst der Rechner). Die Definition steht am Ende des Quelltexts und verschiebt nichts.
+/// Sagt zu Definitionen, welche davon Klang ergeben.
+pub type SoundTest<'a> = &'a dyn Fn(&Project, &[musika_core::Id<musika_core::Def>]) -> Vec<bool>;
+
+pub fn parse_with_auto_output(lib: &str, src: &str, sounds: SoundTest) -> Parsed {
+    let parsed = parse_with_library(lib, src);
+    if parsed.project.output.is_some() {
+        return parsed;
+    }
+    let unnamed: Vec<_> = parsed.project.defs.iter().filter(|d| !d.library && d.is_unnamed()).collect();
+    if unnamed.is_empty() {
+        return parsed;
+    }
+    let ids: Vec<_> = unnamed.iter().map(|d| d.id).collect();
+    let flags = sounds(&parsed.project, &ids);
+    let names: Vec<&str> = unnamed.iter().zip(&flags).filter(|(_, f)| **f).map(|(d, _)| d.name.as_str()).collect();
+    if names.is_empty() {
+        return parsed;
+    }
+    let extra = format!("{}\noutput = [{}] | sum | limit\n", src.trim_end(), names.join(", "));
+    let mut again = parse_with_library(lib, &extra);
+    // Fehler der angehängten Zeile gibt es nicht; Stellen der übrigen Zellen bleiben gleich
+    again.headers = parsed.headers;
+    again
+}
+
 fn headers(src: &str) -> Vec<(String, Vec<String>)> {
     src.lines()
         .filter_map(|l| l.strip_prefix("#!"))

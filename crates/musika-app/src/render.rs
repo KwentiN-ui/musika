@@ -48,7 +48,7 @@ pub fn render_job(job: &Job) -> Result<(Samples, f64), String> {
 /// Nur der Ausklang der ganzen Schleife wird auf deren Anfang gefaltet (nahtlose Schleife).
 /// Gibt Sekunden je Takt zurück, wenn bis zum Ende gerechnet wurde.
 pub fn render_parts(job: &Job, mut publish: impl FnMut((Samples, f64), i64, bool) -> bool) -> Result<f64, String> {
-    let parsed = musika_text::parse_with_library(&job.lib, &job.src);
+    let parsed = musika_text::parse_with_auto_output(&job.lib, &job.src, &musika_eval::sound_flags);
     if let Some(e) = parsed.errors.first() {
         return Err(format!("Lesefehler: {}", e.message));
     }

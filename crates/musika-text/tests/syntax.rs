@@ -238,3 +238,24 @@ fn placeholder_and_unknown_char_report() {
     assert!(any("a = 1 $ 2", "Unknown character"));
     assert!(any("a = \"1 2", "not closed"));
 }
+
+#[test]
+fn definitions_without_a_name_are_numbered_and_print_without_one() {
+    let src = "x = 1\n[1, 2, 3] | sum\nf(a) = a\nf(2) | mean\n";
+    let p = musika_text::parse_project(src);
+    let names: Vec<_> = p.project.defs.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["x", "_1", "f", "_2"], "{:?}", p.errors);
+    let printed = musika_text::print_project(&p.project);
+    assert!(printed.contains("\n[1, 2, 3] | sum\n") && printed.contains("\n2 | f | mean\n"), "{printed}");
+    assert!(!printed.contains("_1"), "{printed}");
+    let again = musika_text::parse_project(&printed);
+    assert_eq!(musika_text::print_project(&again.project), printed);
+}
+
+#[test]
+fn an_error_in_a_nameless_line_stays_in_that_line() {
+    let p = musika_text::parse_project("x = 1\n1 )\ny = 2\n");
+    assert_eq!(p.errors.len(), 1);
+    assert_eq!(p.errors[0].line, 2);
+    assert!(p.project.defs.iter().any(|d| d.name == "y"));
+}

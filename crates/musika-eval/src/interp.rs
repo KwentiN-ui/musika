@@ -1451,3 +1451,9 @@ fn windowed(p: Pat, a: Time, z: Time) -> Pat {
         }
     })
 }
+
+/// Welche der Definitionen ergeben Klang (eine Spur)? Für den Ausgang von selbst (Definitionen ohne Namen).
+pub fn sound_flags(project: &musika_core::Project, ids: &[Id<musika_core::Def>]) -> Vec<bool> {
+    let it = Interp::new(project.clone());
+    ids.iter().map(|&id| matches!(it.def_value(id), Ok(Value::Track(_)))).collect()
+}

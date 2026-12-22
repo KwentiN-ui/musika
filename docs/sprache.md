@@ -185,12 +185,30 @@ f(e) =                                  # Block: lokale Definitionen, letzte Zei
     a = ...
     a * 2
 x | f(y) | g                            # Kette: x wird erster Eingang von f, das Ergebnis geht in g
+"1 3 5" | pick(key) | play(piano)       # Zeile ohne Namen: nur der Ausdruck (Abschnitt 7a)
 m -> m | fast(2)                     # Funktion als Wert
 ```
 
 `|` bindet am schwächsten. Kommentare mit `#`. Typen werden abgeleitet und nie verlangt.
 Eingänge stehen mit Namen, außer dem Haupteingang und höchstens einem weiteren je Funktion. Die Textform ist eine Darstellung:
 Beim Einlesen werden Namen zu IDs aufgelöst, beim Anzeigen wieder eingesetzt.
+
+### 7a. Zeilen ohne Namen
+
+Eine Definition darf ihren Namen weglassen: eine Zeile in der ersten Spalte, die weder `name =` noch
+`name(parameter) =` beginnt, ist ein Ausdruck und damit eine **Definition ohne Namen** (Entscheidung Quentin 2026-12-22).
+
+- Der Leser nummeriert sie in Dateireihenfolge `_1`, `_2`, ... Diese Namen sind für den Leser, nicht zum Schreiben:
+  im Text steht nie `_1 =`, der Drucker gibt nur den Ausdruck aus. Verweisen kann man auf eine solche Zeile nicht,
+  wer sie anderswo braucht, schreibt `name = ` davor.
+- Zeilen mit Folge-Zeilen (`| ...`, eingerückt) gehören dazu wie bei benannten Definitionen. Ein Block (`=` mit
+  eingerückten Zeilen) braucht einen Namen.
+- **Ausgang von selbst** (`kuerze.md` K1): Gibt es keine Definition `output`, ist der Ausgang die Summe aller
+  namenlosen Zeilen, die Klang ergeben, begrenzt mit `limit`. Gibt es `output`, gilt nur sie; namenlose Zeilen sind dann
+  stumm, die Werkbank markiert sie mit "not in output". Benannte Zellen klingen nie von selbst.
+- Namenlose Zeilen mit anderem Wert (Muster, Zahl, Kurve) zeigen nur ihre Sonde.
+- Umsetzung: `musika_text::parse_with_auto_output` hängt `output = [_1, _3] | sum | limit` ans Textende an; welche
+  Zeilen Klang sind, sagt der Rechner (`musika_eval::sound_flags`).
 
 ## 8. Funktionskatalog (erste Fassung)
 
