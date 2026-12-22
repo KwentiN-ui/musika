@@ -238,3 +238,6 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - Beschriftet werden Muster, die direkt (`m | pick(x)`) oder über eine Zelle mit nur dem Literal oder einer Rechnung davor in `pick(Liste)` gehen. Nicht beschriftet: Ketten über `stack(a, b) | pick(kit)` (so haben `hat_m` und `clap_m` keine Klangnamen), Muster hinter `flow.x`, Nummern aus mehreren Zellen. Klangnamen mit Rechnung davor entfallen ganz.
 - Offen aus F4: Regel 8 (Note klingt beim Setzen kurz an) braucht einen Kanal vom Blatt zur Audiosteuerung; Abschnittsstreifen hinter der Kurve brauchen die Abschnittszeiten aus der Analyse.
 - Review F4 (offen): Namen hängen an der Zelle, nicht am Literal (ein zweites Literal der Zelle bekommt dieselben Namen); Schreibweise nach Tonart (c-Moll zeigt `d#` statt `eb`); Regel 7 "das erste Ziel gewinnt, die anderen stehen zur Wahl" ist nicht gebaut; `stack(a, b) | pick(kit)` und wechselnder Versatz (`+ "<0 3>"`) ergeben keine Namen, auch der Weg über `| drums` löst das nicht für Stapel.
+
+## F5 Teil (2026-12-22)
+- Das Blatt kennt Blöcke nur als Ganzes: ein Literal wie `"<-1 - 2 - 3 - <8 7> - 6>*6"` (Stück 16) ist ein einziger gesperrter Block, bis das Aufklappen von `<..>*n` gebaut ist. Strudel-Melodien lassen sich also im Text, nicht im Blatt bearbeiten.

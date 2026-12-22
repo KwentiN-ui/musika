@@ -166,7 +166,7 @@ fn move_group(
 const EDGE: f32 = 6.0;
 
 fn value(tok: &str) -> Option<i64> {
-    tok.parse::<i64>().ok().filter(|v| *v >= 0)
+    tok.parse::<i64>().ok()
 }
 
 /// Zeigt das Musterblatt für das erste flache Muster in `text`. `None`, wenn es keines gibt.
@@ -189,7 +189,8 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
         (lo, hi) = (1, 3);
     }
     let (lo, hi) = frozen.unwrap_or_else(|| {
-        let lo = (lo - 2).max(0);
+        // Werte unter 0 gibt es nur, wenn das Muster welche hat
+        let lo = (lo - 2).max(if lo < 0 { i64::MIN } else { 0 });
         (lo, (hi + 2).max(lo + 4))
     });
     // Schlagzeugraster: alle Klänge als Zeilen, auch die unbenutzten
@@ -235,13 +236,19 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
         };
         for n in &notes {
             let r = rect_of(n);
-            p.rect_filled(r, 2.0, Color32::from_rgb(70, 200, 170));
-            p.text(
+            // Was das Blatt nicht zerlegt (`<a b>*2`, `[1 2]`), steht gesperrt als blasser Block (Regel 9)
+            let opaque = tiles::is_opaque(&n.tok);
+            p.rect_filled(
+                r,
+                2.0,
+                if opaque { Color32::from_rgb(70, 90, 130) } else { Color32::from_rgb(70, 200, 170) },
+            );
+            p.with_clip_rect(r.shrink2(egui::vec2(1.0, 0.0))).text(
                 r.left_center() + egui::vec2(4.0, 0.0),
                 egui::Align2::LEFT_CENTER,
                 &n.tok,
                 egui::FontId::monospace(10.0),
-                Color32::BLACK,
+                if opaque { Color32::from_gray(225) } else { Color32::BLACK },
             );
         }
         draw_row_labels(&p, labels, rect, lo, rows, row_h, true);
@@ -423,7 +430,7 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
     });
     notes.sort_by_key(|n| n.start);
     if notes != orig || cols != orig_cols {
-        result.text = Some(tiles::write(text, &t, &tiles::steps_of(&notes, cols)));
+        result.text = Some(tiles::write(text, &t, &tiles::steps_of(&notes, cols, tiles::rest_glyph(&t.tokens))));
     }
     Some(result)
 }

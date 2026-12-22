@@ -1045,3 +1045,22 @@ fn row_names_follow_a_fixed_offset_the_short_forms_and_instrument_functions() {
     // Kurzform mit `scale` in der Kette (Muster als Literal in der Zelle)
     assert_eq!(label("w", 1).as_deref(), Some("c4"));
 }
+
+#[test]
+fn the_pattern_sheet_shows_groups_as_locked_blocks_and_keeps_the_dash_for_rests() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\nm = \"1 - [2 3] <4 5>*2 -2 -\"\n");
+    h.run();
+    h.run();
+    let k = cell_index(h.state(), "m");
+    #[cfg(target_os = "linux")]
+    h.snapshot("sheet_blocks");
+    // Eine Note setzen (Spalte 1, die Pause): `-` bleibt als Pausenzeichen stehen
+    pointer(&mut h, 200.0, 250.0, None);
+    pointer(&mut h, 200.0, 250.0, Some(true));
+    pointer(&mut h, 200.0, 250.0, Some(false));
+    h.step();
+    let t = h.state().cells[k].clone();
+    assert!(t.contains("[2 3] <4 5>*2 -2 -\"") && !t.contains('~'), "{t}");
+}
