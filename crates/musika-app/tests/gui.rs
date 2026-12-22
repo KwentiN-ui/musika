@@ -993,3 +993,55 @@ fn esc_without_a_selection_gives_the_focus_back() {
     h.step();
     assert_eq!(h.state().cells[k], before);
 }
+
+#[test]
+fn sheets_name_their_rows_after_what_the_pattern_is_used_for() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let bass = cell_index(h.state(), "bass_m");
+    let kick = cell_index(h.state(), "kick_m");
+    let a = &h.state().analysis;
+    // Noten: der Versatz `- 14` (zwei Oktaven) ist eingerechnet, Grundton bei Stufe 1 und 8
+    let l = a.labels[bass].as_ref().expect("bass_m goes into pick(key)");
+    assert_eq!((l.label(1), l.label(3), l.label(8)), (Some("a1"), Some("c2"), Some("a2")));
+    assert_eq!(l.period, Some(7));
+    // Schlagzeug: Klangnamen, alle vier Zeilen
+    let l = a.labels[kick].as_ref().expect("kick_m goes into pick(kit)");
+    assert_eq!((l.label(1), l.label(2), l.label(4)), (Some("kick"), Some("snare"), Some("hat_open")));
+    assert_eq!(l.drum_rows, Some(4));
+    h.state_mut().scroll_to = Some(kick);
+    h.run();
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("sheet_drums");
+    h.state_mut().scroll_to = Some(bass);
+    h.run();
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("sheet_notes_named");
+}
+
+#[test]
+fn row_names_follow_a_fixed_offset_the_short_forms_and_instrument_functions() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source(
+        "tempo = 120\nm = \"1 3 5\"\nn = \"1 2\"\nd = \"1 2 3 4\"\nx = m + 2 | scale(c4, minor) | piano\ny = n + \"<0 3>\" | scale(c4, minor) | piano\nz = d | drums\nw = \"1 3\" | scale(c4, minor) | piano\n",
+    );
+    h.run();
+    h.run();
+    let a = &h.state().analysis;
+    let label = |name: &str, v: i64| {
+        let k = cell_index(h.state(), name);
+        a.labels[k].as_ref().and_then(|l| l.label(v)).map(str::to_string)
+    };
+    // `m + 2`: Stufe 1 klingt als dritte Stufe von c-Moll, also d#4
+    assert_eq!(label("m", 1).as_deref(), Some("d#4"));
+    // wechselnder Versatz: lieber keine Namen als falsche
+    assert_eq!(label("n", 1), None);
+    // `| drums` versteckt `pick(kit)` in der Bibliotheksfunktion
+    let k = cell_index(h.state(), "d");
+    assert_eq!(a.labels[k].as_ref().and_then(|l| l.drum_rows), Some(4));
+    // Kurzform mit `scale` in der Kette (Muster als Literal in der Zelle)
+    assert_eq!(label("w", 1).as_deref(), Some("c4"));
+}

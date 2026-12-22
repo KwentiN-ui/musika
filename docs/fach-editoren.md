@@ -104,3 +104,5 @@ Zelle bleibt für die Zahl unter der Marke; Bereich und Skala aus der Einheit wi
 Testpunkt für Quentin nach F2.
 
 **Stand 2026-12-22:** F1 bis F3 sind gebaut. F3: Klick wählt, Umschalt ergänzt, Rahmen auf Leerem, Ziehen einer gewählten Note nimmt die Auswahl mit, Strg beim Greifen kopiert, Pfeile (ein Schritt/Wert), Entf, Strg+D (Musterblatt: Blatt wächst), Esc; Rasterwahl 1/4 bis 1/32 und Achteltriolen im Notenblatt und in der Kurve (Alt = frei). Ausdrücke als Zeit bleiben beim Verschieben stehen (nur der Wert ändert sich).
+
+**F4 (teilweise, 2026-12-22):** Regel 7 gebaut: Zeilennamen am rechten Blattrand aus `pick(...)` (`Analysis::labels`): Notennamen mit hervorgehobenem Grundton, bei `pick(kit)` Klangnamen und alle Klänge als Zeilen (Schlagzeugraster). Steht Rechnung dazwischen (`- 14`), zeigt das Blatt nur Tonhöhennamen ohne Oktave. Offen aus F4: Regel 8 (Hören beim Setzen) und die Abschnittsstreifen hinter der Kurve.

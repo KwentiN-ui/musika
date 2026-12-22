@@ -58,8 +58,186 @@ pub struct CellInfo {
     pub used_by: Vec<usize>,
 }
 
+/// Beschriftung der Zeilen eines Musterblatts aus seiner Verwendung (Regel 7 in `fach-editoren.md`): Notennamen, wenn das
+/// Muster in `pick(Tonleiter)` geht, Klangnamen bei `pick(kit)`.
+#[derive(Clone, Debug, Default)]
+pub struct RowLabels {
+    names: std::collections::BTreeMap<i64, String>,
+    /// Länge der Tonleiter: Zeilen `1`, `1 + n`, ... sind Grundtöne
+    pub period: Option<i64>,
+    /// Verschiebung der Zeilennummern gegenüber der Tonleiter (Versatz des Musters), für die Grundtöne
+    pub root_shift: i64,
+    /// Bei Klangnamen: so viele Zeilen hat das Raster (`1..=n`)
+    pub drum_rows: Option<i64>,
+}
+
+impl RowLabels {
+    pub fn label(&self, v: i64) -> Option<&str> {
+        self.names.get(&v).map(|s| s.as_str())
+    }
+}
+
+/// Name einer Frequenz als Note (`a3`, `c#4`), Mitte: a4 = 440 Hz.
+fn note_name(freq: f64) -> String {
+    const NAMES: [&str; 12] = ["c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"];
+    let midi = (69.0 + 12.0 * (freq / 440.0).log2()).round() as i64;
+    format!("{}{}", NAMES[midi.rem_euclid(12) as usize], midi.div_euclid(12) - 1)
+}
+
+/// Sucht in `n` alle `pick(Nummer, Aus)`: Ausdruck der Nummern und der Auswahl. Auch der Aufruf einer Funktion, deren
+/// Rumpf ihren ersten Parameter in `pick(..)` gibt (`in | drums`), zählt, eine Ebene tief.
+fn picks<'a>(
+    project: &'a musika_core::Project,
+    n: &'a musika_core::Node,
+    out: &mut Vec<(&'a musika_core::Node, &'a musika_core::Node)>,
+    depth: u8,
+) {
+    use musika_core::{BuiltinId as B, BuiltinParam as P, Expr, ParamKey};
+    if let Expr::Call { func, args } = &n.expr {
+        if matches!(func.expr, Expr::Builtin(B::Wählen)) {
+            let get = |k: P| args.iter().find(|a| a.key == ParamKey::Builtin(k)).map(|a| a.value.as_ref());
+            if let (Some(num), Some(of)) = (get(P::Nummer), get(P::Aus)) {
+                out.push((num, of));
+            }
+        } else if let (Expr::Def(fid), 0) = (&func.expr, depth) {
+            // `in | drums`: im Rumpf nach `pick(<erster Parameter>, Aus)` suchen, das Argument ist die Nummer
+            if let (Some(def), Some(first)) = (project.def(*fid), args.first()) {
+                if let Expr::Lambda { params, body } = &def.body.expr {
+                    let mut inner = vec![];
+                    picks(project, body, &mut inner, 1);
+                    for (num, of) in inner {
+                        if matches!((&num.expr, params.first()), (Expr::Local(l), Some(p)) if *l == p.id) {
+                            out.push((first.value.as_ref(), of));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for c in n.children() {
+        picks(project, c, out, depth);
+    }
+}
+
+/// Muster mit festem Versatz: `"1 3"` (0), `m + 2` oder `m - 14`. Liefert den Quellausdruck (Literal oder Verweis) und den
+/// Versatz. Alles andere (wechselnder Versatz `+ "<0 3>"`, Rechnung mit Signalen) ergibt keine Namen.
+fn with_offset(n: &musika_core::Node) -> Option<(&musika_core::Node, i64)> {
+    use musika_core::{BuiltinId as B, BuiltinParam as P, Expr, Lit, ParamKey};
+    if let Expr::Call { func, args } = &n.expr {
+        let sign = match func.expr {
+            Expr::Builtin(B::Add) => 1,
+            Expr::Builtin(B::Sub) => -1,
+            _ => return None,
+        };
+        let get = |k: P| args.iter().find(|a| a.key == ParamKey::Builtin(k)).map(|a| a.value.as_ref());
+        if let (Some(x), Some(k)) = (get(P::In), get(P::B)) {
+            if let Expr::Lit(Lit::Int(k)) = k.expr {
+                return Some((x, sign * k));
+            }
+        }
+        return None;
+    }
+    Some((n, 0))
+}
+
+/// Die Auswahl, in die Nummern gehen: Klangnamen (`kit`) oder Tonleiter.
+enum Pool {
+    Sounds(Vec<String>),
+    Scale(std::rc::Rc<musika_eval::ListV>),
+}
+
+impl Pool {
+    /// Zeilennamen für Nummern, die um `k` versetzt gewählt werden.
+    fn labels(&self, k: i64) -> RowLabels {
+        let mut l = RowLabels::default();
+        match self {
+            Pool::Sounds(names) => {
+                if k == 0 {
+                    l.drum_rows = Some(names.len() as i64);
+                }
+                for v in -14..=30 {
+                    if let Some(n) = usize::try_from(v + k - 1).ok().and_then(|i| names.get(i)) {
+                        l.names.insert(v, n.clone());
+                    }
+                }
+            }
+            Pool::Scale(list) => {
+                l.period = Some(list.items.len() as i64);
+                l.root_shift = k;
+                for v in -14..=30 {
+                    if let Some(Value::Num(f, _)) = list.get(v + k) {
+                        l.names.insert(v, note_name(f));
+                    }
+                }
+            }
+        }
+        l
+    }
+}
+
+/// Beschriftungen je Zelle: Muster, die in `pick(...)` gehen, bekommen die Namen der gewählten Elemente.
+fn row_labels(
+    it: &std::rc::Rc<Interp>,
+    ids: &[(String, musika_core::Id<musika_core::Def>)],
+    by_name: &HashMap<String, usize>,
+    cells: usize,
+) -> Vec<Option<RowLabels>> {
+    use musika_core::Expr;
+    let mut out: Vec<Option<RowLabels>> = vec![None; cells];
+    let project = it.project();
+    for (user_name, user_id) in ids {
+        let (Some(def), Some(&user_cell)) = (project.def(*user_id), by_name.get(user_name)) else { continue };
+        let mut found = vec![];
+        picks(project, &def.body, &mut found, 0);
+        for (num, of) in found {
+            // Klangnamen: `pick(kit)` mit einer Liste von Definitionen
+            let sounds = |node: &musika_core::Node| -> Option<Vec<String>> {
+                let Expr::Def(id) = &node.expr else { return None };
+                let Expr::List(items) = &project.def(*id)?.body.expr else { return None };
+                items
+                    .iter()
+                    .map(|i| match &i.value.expr {
+                        Expr::Def(d) => project.def(*d).map(|d| d.name.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let pool = if let Some(names) = sounds(of) {
+                Pool::Sounds(names)
+            } else if let Ok(Value::List(l)) = it.eval(&std::sync::Arc::new(of.clone()), &musika_eval::Env::default()) {
+                if !l.items.iter().all(|v| matches!(v, Value::Num(_, d) if *d == musika_core::Dim::FREQ)) {
+                    continue;
+                }
+                Pool::Scale(l)
+            } else {
+                continue;
+            };
+            // Quelle der Nummern: ein Muster in dieser Zelle oder in einer anderen (`m`), je mit festem Versatz
+            let Some((src, k)) = with_offset(num) else { continue };
+            let target = match &src.expr {
+                Expr::Pattern(_) => Some((user_cell, k)),
+                Expr::Def(id) => project.def(*id).and_then(|d| {
+                    let cell = *by_name.get(&d.name)?;
+                    // die Quelle selbst darf `m - 14` sein
+                    let (inner, k2) = with_offset(&d.body)?;
+                    matches!(inner.expr, Expr::Pattern(_)).then_some((cell, k + k2))
+                }),
+                _ => None,
+            };
+            if let Some((cell, k)) = target {
+                if out[cell].is_none() {
+                    out[cell] = Some(pool.labels(k));
+                }
+            }
+        }
+    }
+    out
+}
+
 pub struct Analysis {
     pub infos: Vec<CellInfo>,
+    /// Zeilenbeschriftung je Zelle (aus der Verwendung des Musters)
+    pub labels: Vec<Option<RowLabels>>,
     pub has_output: bool,
     pub probe_bars: i64,
     /// erster angezeigter Takt (0-basiert), Beginn des Schleifenfensters
@@ -304,6 +482,7 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) ->
     }
     let nodes = parsed.nodes.clone();
     let it = Interp::new(parsed.project);
+    let labels = row_labels(&it, &ids, &by_name, infos.len());
     for (name, id) in ids {
         let Some(&k) = by_name.get(&name) else { continue };
         match checked.def_types.get(&id) {
@@ -320,7 +499,7 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) ->
             _ => infos[k].ty = None,
         }
     }
-    Analysis { infos, has_output, probe_bars, probe_from, has_errors, nodes, first_line, interp: Some(it) }
+    Analysis { infos, labels, has_output, probe_bars, probe_from, has_errors, nodes, first_line, interp: Some(it) }
 }
 
 /// Schnelle Prüfung beim Tippen: nur Lesen und Typprüfung, ohne Auswerten. Meldungen je Zelle.
