@@ -860,14 +860,15 @@ fn dragging_a_selected_note_takes_the_whole_selection_along() {
     let (mut h, k) = bass_sheet();
     click_with(&mut h, 680.0, 444.0, Modifiers::NONE);
     click_with(&mut h, 800.0, 381.0, Modifiers::SHIFT);
-    // die Note in Spalte 6 um einen Wert nach unten ziehen: beide wandern (Wert 1 bleibt unten, wird Wert 0)
+    // die Note in Spalte 6 um zwei Werte nach unten ziehen: die 1 stößt unten an, die Gruppe bleibt zusammen (Versatz -1,
+    // die Abstände bleiben)
     pointer(&mut h, 800.0, 381.0, None);
     pointer(&mut h, 800.0, 381.0, Some(true));
     pointer(&mut h, 800.0, 395.0, None);
     pointer(&mut h, 800.0, 413.0, None);
     pointer(&mut h, 800.0, 413.0, Some(false));
     h.step();
-    assert!(h.state().cells[k].contains("\"1 ~ 1 3 ~ 0 3 ~\""), "{}", h.state().cells[k]);
+    assert!(h.state().cells[k].contains("\"1 ~ 1 3 ~ 0 4 ~\""), "{}", h.state().cells[k]);
 }
 
 #[test]
@@ -923,4 +924,72 @@ fn curve_points_can_be_selected_with_a_band_and_moved_together() {
     h.key_press(Key::Delete);
     h.step();
     assert!(!h.state().cells[k].contains("at(33/16 bar") && h.state().cells[k].contains("at(6 bar, 0.4)"));
+}
+
+#[test]
+fn a_selection_does_not_survive_a_change_of_the_literal() {
+    let (mut h, k) = bass_sheet();
+    click_with(&mut h, 680.0, 444.0, Modifiers::NONE);
+    click_with(&mut h, 800.0, 381.0, Modifiers::SHIFT);
+    // der Text wird von Hand durch ein anderes Muster ersetzt: die alte Auswahl gilt dort nicht
+    h.state_mut().cells[k] = "bass_m = \"1 1 1 1 1 1 1 1\" - 14".to_string();
+    h.state_mut().commit(k);
+    h.run();
+    h.key_press(Key::Delete);
+    h.step();
+    assert!(h.state().cells[k].contains("\"1 1 1 1 1 1 1 1\""), "{}", h.state().cells[k]);
+}
+
+#[test]
+fn ctrl_dragging_a_note_without_moving_leaves_no_copy_behind() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\nmelody = notes({ start: 0 bar, duration: 1/4 bar, value: 1 }, { start: 1/2 bar, duration: 1/4 bar, value: 3 })\n");
+    h.run();
+    h.run();
+    let k = cell_index(h.state(), "melody");
+    let pos = egui::pos2(60.0, 320.0);
+    h.event(egui::Event::PointerMoved(pos));
+    h.step();
+    h.event_modifiers(
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::COMMAND,
+        },
+        Modifiers::COMMAND,
+    );
+    h.step();
+    h.event(egui::Event::PointerMoved(egui::pos2(75.0, 320.0)));
+    h.step();
+    h.event(egui::Event::PointerMoved(pos));
+    h.step();
+    h.event_modifiers(
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::COMMAND,
+        },
+        Modifiers::COMMAND,
+    );
+    h.step();
+    h.step();
+    assert_eq!(musika_app::roll::find(&h.state().cells[k]).unwrap().notes.len(), 2, "{}", h.state().cells[k]);
+}
+
+#[test]
+fn esc_without_a_selection_gives_the_focus_back() {
+    let (mut h, k) = bass_sheet();
+    click_with(&mut h, 680.0, 444.0, Modifiers::NONE);
+    h.key_press(Key::Escape);
+    h.step();
+    h.key_press(Key::Escape);
+    h.step();
+    // jetzt gehört der Pfeil nicht mehr dem Blatt: die Note bleibt stehen
+    let before = h.state().cells[k].clone();
+    h.key_press(Key::ArrowRight);
+    h.step();
+    assert_eq!(h.state().cells[k], before);
 }
