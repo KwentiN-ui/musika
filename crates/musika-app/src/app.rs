@@ -1125,10 +1125,11 @@ impl App {
                     let cell = self.cells[k].clone();
                     let times = self.curve_times_for(k);
                     // Fach-Editor: ersetzt nur den Textbereich seines Knotens (ohne Auswahl: erstes Literal der Zelle)
+                    let eid = egui::Id::unique(("editor", k));
                     let (shown, keep) = match &sel {
                         Some(sel) => {
                             let (a, b) = (char_to_byte(&cell, sel.start), char_to_byte(&cell, sel.end));
-                            let mut sh = node_editor(ui, &cell[a..b], &[]);
+                            let mut sh = node_editor(ui, eid, &cell[a..b], &[]);
                             let mut keep = None;
                             if let Some(t) = sh.as_mut().and_then(|s| s.text.as_mut()) {
                                 keep = Some(sel.start + t.chars().count());
@@ -1136,7 +1137,7 @@ impl App {
                             }
                             (sh, keep)
                         }
-                        None => (cell_editor(ui, &cell, &times), None),
+                        None => (cell_editor(ui, eid, &cell, &times), None),
                     };
                     if let Some(sh) = shown {
                         pattern_shown = sh.pattern;
@@ -1201,7 +1202,7 @@ fn char_to_byte(s: &str, idx: usize) -> usize {
 }
 
 /// Fach-Editor für den Text eines einzelnen Ausdrucks: Zahl, Wahrheitswert, Muster, Notenblatt, Kurve.
-fn node_editor(ui: &mut Ui, sub: &str, times: &[Option<f64>]) -> Option<Shown> {
+fn node_editor(ui: &mut Ui, id: egui::Id, sub: &str, times: &[Option<f64>]) -> Option<Shown> {
     let changed = |t: Option<String>| t.map(|t| Shown { text: Some(t), finished: true, pattern: false });
     if let Some(k) = crate::knob::find_bare(sub) {
         return changed(number_slider(ui, &k, sub));
@@ -1224,7 +1225,7 @@ fn node_editor(ui: &mut Ui, sub: &str, times: &[Option<f64>]) -> Option<Shown> {
         });
         return changed(chosen.filter(|c| c != sub));
     }
-    pattern_editor(ui, sub).or_else(|| blatt_editor(ui, sub, times))
+    pattern_editor(ui, id, sub).or_else(|| blatt_editor(ui, id, sub, times))
 }
 
 /// Bedienung der Taktleiste.
@@ -1245,21 +1246,21 @@ struct Shown {
 }
 
 /// Notenblatt oder Kurve, wenn der Text eines enthält.
-fn blatt_editor(ui: &mut Ui, text: &str, times: &[Option<f64>]) -> Option<Shown> {
-    let out = crate::sheet::note_sheet(ui, text).or_else(|| crate::sheet::curve_sheet(ui, text, times))?;
+fn blatt_editor(ui: &mut Ui, id: egui::Id, text: &str, times: &[Option<f64>]) -> Option<Shown> {
+    let out = crate::sheet::note_sheet(ui, id, text).or_else(|| crate::sheet::curve_sheet(ui, id, text, times))?;
     Some(Shown { text: out.text, finished: out.finished, pattern: false })
 }
 
-fn pattern_editor(ui: &mut Ui, text: &str) -> Option<Shown> {
-    crate::sheet::pattern_sheet(ui, text).map(|o| Shown { text: o.text, finished: o.finished, pattern: true })
+fn pattern_editor(ui: &mut Ui, id: egui::Id, text: &str) -> Option<Shown> {
+    crate::sheet::pattern_sheet(ui, id, text).map(|o| Shown { text: o.text, finished: o.finished, pattern: true })
 }
 
 /// Fach-Editor für das erste passende Literal der Zelle (ohne Auswahl).
-fn cell_editor(ui: &mut Ui, cell: &str, times: &[Option<f64>]) -> Option<Shown> {
+fn cell_editor(ui: &mut Ui, id: egui::Id, cell: &str, times: &[Option<f64>]) -> Option<Shown> {
     let changed = |t: Option<String>| t.map(|t| Shown { text: Some(t), finished: true, pattern: false });
     knob_row(ui, cell)
         .map(|t| changed(Some(t)))
-        .unwrap_or_else(|| pattern_editor(ui, cell).or_else(|| blatt_editor(ui, cell, times)))
+        .unwrap_or_else(|| pattern_editor(ui, id, cell).or_else(|| blatt_editor(ui, id, cell, times)))
 }
 
 /// Besteht der Zellentext (ohne Kommentare) nur aus `name = "muster"`?

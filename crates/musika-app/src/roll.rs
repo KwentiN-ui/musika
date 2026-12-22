@@ -10,7 +10,7 @@ impl Frac {
     pub fn f(self) -> f64 {
         self.0 as f64 / self.1 as f64
     }
-    fn reduced(self) -> Frac {
+    pub fn reduced(self) -> Frac {
         fn gcd(a: i64, b: i64) -> i64 {
             if b == 0 {
                 a.abs().max(1)

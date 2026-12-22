@@ -102,3 +102,5 @@ Zelle bleibt für die Zahl unter der Marke; Bereich und Skala aus der Einheit wi
 | **F5 Abgeleitete Formen** | `*`, `@`, Teilen, `( , )`, `< >`, `?`, Regel 9; Feldspur im Notenblatt; "write out as notes"; Ziehen auf der Zahl | `roll` und `root_note` aus Stück 13 |
 
 Testpunkt für Quentin nach F2.
+
+**Stand 2026-12-22:** F1 bis F3 sind gebaut. F3: Klick wählt, Umschalt ergänzt, Rahmen auf Leerem, Ziehen einer gewählten Note nimmt die Auswahl mit, Strg beim Greifen kopiert, Pfeile (ein Schritt/Wert), Entf, Strg+D (Musterblatt: Blatt wächst), Esc; Rasterwahl 1/4 bis 1/32 und Achteltriolen im Notenblatt und in der Kurve (Alt = frei). Ausdrücke als Zeit bleiben beim Verschieben stehen (nur der Wert ändert sich).

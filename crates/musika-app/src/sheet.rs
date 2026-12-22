@@ -13,16 +13,126 @@ pub struct SheetOut {
     pub finished: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Grab {
-    /// Note ab Spalte `start`, gegriffen `off` Spalten hinter ihrem Anfang
+    /// Auswahl verschieben (`copy`: Strg beim Greifen, die Vorlagen bleiben stehen). `snap` ist der Zustand beim Greifen,
+    /// `sel` die gewählten Anfangsspalten darin, `col0`/`row0` Spalte und Wert unter der Maus beim Greifen.
     Move {
-        start: usize,
-        off: usize,
+        snap: Vec<Note>,
+        sel: Vec<usize>,
+        copy: bool,
+        col0: i64,
+        row0: i64,
     },
     Resize {
         start: usize,
     },
+    /// Rahmen aufziehen; `base` ist die vorherige Auswahl (mit Umschalt bleibt sie erhalten)
+    Band {
+        origin: egui::Pos2,
+        base: Vec<usize>,
+    },
+}
+
+/// Tasten, die ein fokussiertes Blatt für seine Auswahl liest (Regel 3 aus `fach-editoren.md`).
+#[derive(Default)]
+struct Keys {
+    dx: i64,
+    dy: i64,
+    delete: bool,
+    duplicate: bool,
+    escape: bool,
+}
+
+fn read_keys(ui: &Ui, focused: bool) -> Keys {
+    let mut k = Keys::default();
+    if !focused {
+        return k;
+    }
+    ui.input_mut(|i| {
+        let none = egui::Modifiers::NONE;
+        for (key, dx, dy) in [
+            (egui::Key::ArrowLeft, -1, 0),
+            (egui::Key::ArrowRight, 1, 0),
+            (egui::Key::ArrowUp, 0, 1),
+            (egui::Key::ArrowDown, 0, -1),
+        ] {
+            while i.consume_key(none, key) {
+                k.dx += dx;
+                k.dy += dy;
+            }
+        }
+        k.delete = i.consume_key(none, egui::Key::Delete) | i.consume_key(none, egui::Key::Backspace);
+        k.duplicate = i.consume_key(egui::Modifiers::COMMAND, egui::Key::D);
+        k.escape = i.consume_key(none, egui::Key::Escape);
+    });
+    k
+}
+
+fn sel_id(id: egui::Id) -> egui::Id {
+    id.with("sel")
+}
+
+fn sel_get(ui: &Ui, id: egui::Id) -> Vec<usize> {
+    ui.data(|d| d.get_temp::<Vec<usize>>(sel_id(id))).unwrap_or_default()
+}
+
+fn sel_set(ui: &Ui, id: egui::Id, sel: Vec<usize>) {
+    ui.data_mut(|d| d.insert_temp(sel_id(id), sel));
+}
+
+fn toggled(mut sel: Vec<usize>, x: usize) -> Vec<usize> {
+    match sel.iter().position(|&v| v == x) {
+        Some(p) => {
+            sel.remove(p);
+        }
+        None => sel.push(x),
+    }
+    sel
+}
+
+fn band_rect(a: egui::Pos2, b: egui::Pos2) -> egui::Rect {
+    egui::Rect::from_two_pos(a, b)
+}
+
+const SEL_COLOR: Color32 = Color32::from_rgb(250, 250, 250);
+
+/// Verschiebt die gewählten Noten um `dc` Spalten und `dv` Werte (oder kopiert sie dorthin). `None`, wenn sie nicht
+/// passen (aus dem Blatt oder auf eine andere Note). Liefert die neuen Noten und die neuen Anfangsspalten der Auswahl.
+fn move_group(
+    snap: &[Note],
+    sel: &[usize],
+    copy: bool,
+    (dc, dv): (i64, i64),
+    cols: usize,
+    (lo, hi): (i64, i64),
+) -> Option<(Vec<Note>, Vec<usize>)> {
+    let moving: Vec<&Note> = snap.iter().filter(|n| sel.contains(&n.start)).collect();
+    if moving.is_empty() {
+        return None;
+    }
+    let min_s = moving.iter().map(|n| n.start).min()? as i64;
+    let max_e = moving.iter().map(|n| n.start + n.len).max()? as i64;
+    if min_s + dc < 0 || max_e + dc > cols as i64 {
+        return None;
+    }
+    let moved: Vec<Note> = moving
+        .iter()
+        .map(|n| Note {
+            start: (n.start as i64 + dc) as usize,
+            len: n.len,
+            tok: value(&n.tok).map_or(n.tok.clone(), |v| (v + dv).clamp(lo, hi).to_string()),
+        })
+        .collect();
+    let mut rest: Vec<Note> = snap.iter().filter(|n| copy || !sel.contains(&n.start)).cloned().collect();
+    let clash = moved.iter().any(|m| rest.iter().any(|r| m.start < r.start + r.len && r.start < m.start + m.len));
+    if clash {
+        return None;
+    }
+    let starts = moved.iter().map(|n| n.start).collect();
+    rest.extend(moved);
+    rest.sort_by_key(|n| n.start);
+    Some((rest, starts))
 }
 
 const EDGE: f32 = 6.0;
@@ -32,14 +142,14 @@ fn value(tok: &str) -> Option<i64> {
 }
 
 /// Zeigt das Musterblatt für das erste flache Muster in `text`. `None`, wenn es keines gibt.
-pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
+pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> {
     let t = tiles::find(text)?;
     let (mut notes, mut cols) = tiles::notes_of(&t.tokens);
     let orig = notes.clone();
     let orig_cols = cols;
     // Zeilenbereich: kleinster bis größter Wert plus zwei Zeilen Rand. Während eines Zugs bleibt er fest,
     // sonst wüchse die Fläche unter der Maus mit (Wert läuft davon); neu bemessen wird nach dem Loslassen.
-    let sheet_id = ui.next_auto_id();
+    let sheet_id = id.with("pattern_sheet");
     let frozen_id = sheet_id.with("range");
     let frozen = ui.data(|d| d.get_temp::<(i64, i64)>(frozen_id)).filter(|_| ui.input(|i| i.pointer.any_down()));
     let (mut lo, mut hi) = (i64::MAX, i64::MIN);
@@ -59,9 +169,9 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
     let height = rows.min(16) as f32 * row_h;
     let mut result = SheetOut { text: None, finished: false };
     let scroll = rows > 16;
+    let mut grow: Option<usize> = None;
     let mut draw = |ui: &mut Ui| {
-        let (rect, resp) =
-            ui.allocate_exact_size(egui::vec2(sheet_width(ui), rows as f32 * row_h), egui::Sense::click_and_drag());
+        let (rect, resp) = area(ui, egui::vec2(sheet_width(ui), rows as f32 * row_h), sheet_id.with("area"));
         let cw = rect.width() / cols.max(1) as f32;
         let col_of = |x: f32| (((x - rect.left()) / cw).floor().max(0.0) as usize).min(cols.max(1) - 1);
         let value_of = |y: f32| (lo + ((rect.bottom() - y) / row_h).floor() as i64).clamp(lo, hi);
@@ -112,18 +222,34 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
             }
         }
         let grab_id = resp.id.with("grab");
+        let mut sel = sel_get(ui, resp.id);
+        let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
         if resp.drag_started() {
             ui.data_mut(|d| d.insert_temp(frozen_id, (lo, hi)));
+            resp.request_focus();
             // gegriffen wird dort, wo die Maustaste gedrückt wurde, nicht wo der Zug erkannt wurde
-            let grab = ui.input(|i| i.pointer.press_origin()).and_then(|pos| {
+            let grab = ui.input(|i| i.pointer.press_origin()).map(|pos| {
                 let c = col_of(pos.x);
-                let i = at(&notes, c)?;
-                let n = &notes[i];
-                Some(if near_edge(n, pos.x) {
-                    Grab::Resize { start: n.start }
-                } else {
-                    Grab::Move { start: n.start, off: c - n.start }
-                })
+                match at(&notes, c) {
+                    Some(i) if near_edge(&notes[i], pos.x) => {
+                        sel = vec![notes[i].start];
+                        Grab::Resize { start: notes[i].start }
+                    }
+                    Some(i) => {
+                        let s = notes[i].start;
+                        if !sel.contains(&s) {
+                            sel = if shift { toggled(sel.clone(), s) } else { vec![s] };
+                        }
+                        Grab::Move {
+                            snap: notes.clone(),
+                            sel: sel.clone(),
+                            copy: ctrl,
+                            col0: c as i64,
+                            row0: value_of(pos.y),
+                        }
+                    }
+                    None => Grab::Band { origin: pos, base: if shift { sel.clone() } else { vec![] } },
+                }
             });
             ui.data_mut(|d| d.insert_temp(grab_id, grab));
         }
@@ -131,18 +257,13 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
             let held = ui.data(|d| d.get_temp::<Option<Grab>>(grab_id)).flatten();
             if let (Some(grab), Some(pos)) = (held, resp.interact_pointer_pos()) {
                 match grab {
-                    Grab::Move { start, off } => {
-                        if let Some(i) = notes.iter().position(|n| n.start == start) {
-                            let len = notes[i].len;
-                            let to = (col_of(pos.x) as i64 - off as i64).clamp(0, (cols - len) as i64) as usize;
-                            if tiles::fits(&notes, Some(i), to, len, cols) {
-                                notes[i].start = to;
-                            }
-                            if value(&notes[i].tok).is_some() {
-                                notes[i].tok = value_of(pos.y).to_string();
-                            }
-                            let s = notes[i].start;
-                            ui.data_mut(|d| d.insert_temp(grab_id, Some(Grab::Move { start: s, off })));
+                    Grab::Move { snap, sel: from, copy, col0, row0 } => {
+                        let (dc, dv) = (col_of(pos.x) as i64 - col0, value_of(pos.y) - row0);
+                        let moved = move_group(&snap, &from, copy, (dc, dv), cols, (lo, hi))
+                            .or_else(|| move_group(&snap, &from, copy, (0, dv), cols, (lo, hi)));
+                        if let Some((n, s)) = moved {
+                            notes = n;
+                            sel = s;
                         }
                     }
                     Grab::Resize { start } => {
@@ -153,17 +274,32 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
                             }
                         }
                     }
+                    Grab::Band { origin, base } => {
+                        let band = band_rect(origin, pos);
+                        p.rect_stroke(band, 0.0, egui::Stroke::new(1.0, SEL_COLOR), egui::StrokeKind::Inside);
+                        sel = base;
+                        for n in notes.iter().filter(|n| band.intersects(rect_of(n))) {
+                            if !sel.contains(&n.start) {
+                                sel.push(n.start);
+                            }
+                        }
+                    }
                 }
             }
         } else if resp.clicked() || resp.secondary_clicked() {
+            resp.request_focus();
             if let Some(pos) = resp.interact_pointer_pos() {
                 let c = col_of(pos.x);
                 match at(&notes, c) {
-                    // Gelöscht wird nur mit Rechtsklick; ein Linksklick auf eine Note tut (noch) nichts
+                    // Gelöscht wird nur mit Rechtsklick; ein Linksklick wählt
                     Some(i) if resp.secondary_clicked() => {
-                        notes.remove(i);
+                        let s = notes.remove(i).start;
+                        sel.retain(|&v| v != s);
                     }
-                    Some(_) => {}
+                    Some(i) => {
+                        let s = notes[i].start;
+                        sel = if shift { toggled(sel.clone(), s) } else { vec![s] };
+                    }
                     None if resp.clicked() => {
                         let tok = if notes.iter().any(|n| value(&n.tok).is_some()) || notes.is_empty() {
                             value_of(pos.y).to_string()
@@ -171,11 +307,49 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
                             notes.last().map_or("1".into(), |n| n.tok.clone())
                         };
                         notes.push(Note { start: c, len: 1, tok });
+                        sel = vec![c];
                     }
                     None => {}
                 }
             }
             result.finished = true;
+        }
+        // Tasten: Pfeile verschieben die Auswahl um einen Schritt oder Wert, Entf löscht, Strg+D verdoppelt dahinter
+        let keys = read_keys(ui, resp.has_focus());
+        if keys.escape {
+            sel.clear();
+        }
+        if !sel.is_empty() {
+            if keys.dx != 0 || keys.dy != 0 {
+                if let Some((n, s)) = move_group(&notes, &sel, false, (keys.dx, keys.dy), cols, (lo, hi + 1)) {
+                    notes = n;
+                    sel = s;
+                    result.finished = true;
+                }
+            }
+            if keys.delete {
+                notes.retain(|n| !sel.contains(&n.start));
+                sel.clear();
+                result.finished = true;
+            }
+            if keys.duplicate {
+                let min_s = notes.iter().filter(|n| sel.contains(&n.start)).map(|n| n.start).min().unwrap_or(0);
+                let max_e = notes.iter().filter(|n| sel.contains(&n.start)).map(|n| n.start + n.len).max().unwrap_or(0);
+                let off = max_e - min_s;
+                let need = max_e + off;
+                // das Blatt wächst um die Breite der Kopie, wenn sie sonst nicht hineinpasst
+                if let Some((n, s)) = move_group(&notes, &sel, true, (off as i64, 0), need.max(cols), (lo, hi)) {
+                    notes = n;
+                    sel = s;
+                    grow = Some(need);
+                    result.finished = true;
+                }
+            }
+        }
+        sel.retain(|s| notes.iter().any(|n| n.start == *s));
+        sel_set(ui, resp.id, sel.clone());
+        for n in notes.iter().filter(|n| sel.contains(&n.start)) {
+            p.rect_stroke(rect_of(n), 2.0, egui::Stroke::new(1.5, SEL_COLOR), egui::StrokeKind::Outside);
         }
         if resp.drag_stopped() {
             result.finished = true;
@@ -197,6 +371,9 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
     } else {
         draw(ui);
     }
+    if let Some(g) = grow {
+        cols = cols.max(g);
+    }
     // Schritte hinzufügen oder wegnehmen
     ui.horizontal(|ui| {
         if ui.small_button("+ step").clicked() {
@@ -215,23 +392,53 @@ pub fn pattern_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
     Some(result)
 }
 
-/// Raster: Sechzehntel eines Taktes.
-fn snap16(t: f64) -> Frac {
-    Frac((t * 16.0).round().max(0.0) as i64, 16)
+/// Zeit auf dem Raster `den` (Teilung eines Taktes): runden.
+fn snap_den(t: f64, den: i64) -> Frac {
+    Frac((t * den as f64).round().max(0.0) as i64, den)
 }
 
-/// Zum Setzen einer neuen Note: die Sechzehntelzelle unter der Maus (abrunden).
-fn floor16(t: f64) -> Frac {
-    Frac((t * 16.0).floor().max(0.0) as i64, 16)
+/// Zum Setzen eines neuen Elements: die Rasterzelle unter der Maus (abrunden).
+fn floor_den(t: f64, den: i64) -> Frac {
+    Frac((t * den as f64).floor().max(0.0) as i64, den)
 }
 
-/// Zeit beim Ziehen: Sechzehntelraster, mit Alt frei (1/256).
-fn snap(t: f64, free: bool) -> Frac {
+/// Raster beim Ziehen: das gewählte, mit Alt frei (1/256).
+fn grid_of(free: bool, grid: i64) -> i64 {
     if free {
-        Frac((t * 256.0).round().max(0.0) as i64, 256)
+        256
     } else {
-        snap16(t)
+        grid
     }
+}
+
+fn fadd(a: Frac, b: Frac) -> Frac {
+    Frac(a.0 * b.1 + b.0 * a.1, a.1 * b.1).reduced()
+}
+
+fn fsub(a: Frac, b: Frac) -> Frac {
+    Frac(a.0 * b.1 - b.0 * a.1, a.1 * b.1).reduced()
+}
+
+/// Rasterwahl (Regel 4): Viertel, Achtel, Sechzehntel, Zweiunddreißigstel, Achteltriolen. Gilt je Blatt.
+fn grid_choice(ui: &mut Ui, id: egui::Id) -> i64 {
+    let cur = ui.data(|d| d.get_temp::<i64>(id)).unwrap_or(16);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("grid").small().weak());
+        for (d, label) in [(4, "1/4"), (8, "1/8"), (16, "1/16"), (32, "1/32"), (12, "triplets")] {
+            if ui.selectable_label(cur == d, egui::RichText::new(label).small()).clicked() {
+                ui.data_mut(|data| data.insert_temp(id, d));
+            }
+        }
+    });
+    ui.data(|d| d.get_temp::<i64>(id)).unwrap_or(16)
+}
+
+/// Sortiert `items` nach `key` (stabil) und führt die Auswahl mit.
+fn sort_keep_sel<T: Clone>(items: &mut Vec<T>, key: impl Fn(&T) -> f64, sel: &mut Vec<usize>) {
+    let mut idx: Vec<usize> = (0..items.len()).collect();
+    idx.sort_by(|&a, &b| key(&items[a]).total_cmp(&key(&items[b])));
+    *sel = sel.iter().filter_map(|s| idx.iter().position(|x| x == s)).collect();
+    *items = idx.into_iter().map(|i| items[i].clone()).collect();
 }
 
 /// Bereich eines Blatts (Wertebereich und Zeitachse), der während eines Zugs stehen bleibt.
@@ -242,11 +449,60 @@ struct Frame {
     end: f64,
 }
 
-/// Notenblatt für `notes(...)`: freie Zeit im Sechzehntelraster, sonst wie das Musterblatt. Wertebereich und
-/// Zeitachse bleiben beim Ziehen stehen und werden nach dem Loslassen neu bemessen.
-pub fn note_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
+type RollNote = (Frac, Frac, i64);
+
+#[derive(Clone)]
+enum RollGrab {
+    /// Auswahl verschieben: Zustand beim Greifen, gegriffenes Element, Abstand der Maus zu seinem Anfang, Zeile
+    Move {
+        snap: Vec<RollNote>,
+        sel: Vec<usize>,
+        g: usize,
+        off: f64,
+        row0: i64,
+    },
+    Resize {
+        i: usize,
+    },
+    Band {
+        origin: egui::Pos2,
+        base: Vec<usize>,
+    },
+}
+
+/// Verschiebt die gewählten Noten: `g` (die gegriffene) auf `new_start`, alle anderen um denselben Abstand, und um `dv`
+/// Werte. Der Abstand wird so begrenzt, dass keine Note vor 0 oder hinter `end` landet.
+fn move_notes(
+    snap: &[RollNote],
+    sel: &[usize],
+    g: usize,
+    (new_start, dv): (Frac, i64),
+    end: f64,
+    (lo, hi): (i64, i64),
+    den: i64,
+) -> Vec<RollNote> {
+    let mut dt = fsub(new_start, snap[g].0);
+    let chosen = || sel.iter().filter_map(|&i| snap.get(i));
+    let min_dt = chosen().map(|n| -n.0.f()).fold(f64::MIN, f64::max);
+    let max_dt = chosen().map(|n| (end - n.1.f() - n.0.f()).max(0.0)).fold(f64::MAX, f64::min);
+    if dt.f() < min_dt {
+        dt = Frac((min_dt * den as f64).ceil() as i64, den);
+    }
+    if dt.f() > max_dt {
+        dt = Frac((max_dt * den as f64).floor() as i64, den);
+    }
+    snap.iter()
+        .enumerate()
+        .map(|(i, n)| if sel.contains(&i) { (fadd(n.0, dt), n.1, (n.2 + dv).clamp(lo, hi)) } else { *n })
+        .collect()
+}
+
+/// Notenblatt für `notes(...)`: freie Zeit auf einem wählbaren Raster, sonst wie das Musterblatt. Wertebereich und
+/// Zeitachse bleiben beim Ziehen stehen und werden nach dem Loslassen neu bemessen. Auswahl, Rahmen, Pfeiltasten,
+/// Entf und Strg+D wie im Musterblatt.
+pub fn note_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> {
     let r = roll::find(text)?;
-    let mut notes: Vec<(Frac, Frac, i64)> = r.notes.iter().map(|n| (n.start, n.dur, n.value)).collect();
+    let mut notes: Vec<RollNote> = r.notes.iter().map(|n| (n.start, n.dur, n.value)).collect();
     let orig = notes.clone();
     let mut end = notes.iter().map(|n| (n.0.f() + n.1.f()).ceil() as i64).max().unwrap_or(0).max(4) as f64;
     let (mut lo, mut hi) = (i64::MAX, i64::MIN);
@@ -258,32 +514,32 @@ pub fn note_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
         (lo, hi) = (1, 5);
     }
     let (mut lo, mut hi) = (lo - 2, (hi + 2).max(lo + 5));
-    let frozen_id = ui.next_auto_id().with("frame");
+    let frozen_id = id.with("notes_frame");
     if let Some(f) = ui.data(|d| d.get_temp::<Frame>(frozen_id)).filter(|_| ui.input(|i| i.pointer.any_down())) {
         (lo, hi, end) = (f.lo as i64, f.hi as i64, f.end);
     }
+    let grid = ui.data(|d| d.get_temp::<i64>(frozen_id.with("grid"))).unwrap_or(16);
     let rows = (hi - lo + 1) as usize;
     let row_h = 12.0f32;
     let height = rows.min(16) as f32 * row_h;
     let mut result = SheetOut { text: None, finished: false };
     let mut draw = |ui: &mut Ui| {
-        let (rect, resp) =
-            ui.allocate_exact_size(egui::vec2(sheet_width(ui), rows as f32 * row_h), egui::Sense::click_and_drag());
+        let (rect, resp) = area(ui, egui::vec2(sheet_width(ui), rows as f32 * row_h), frozen_id.with("area"));
         let t_of = |x: f32| ((x - rect.left()) / rect.width()) as f64 * end;
         let x_of = |t: f64| rect.left() + (t / end) as f32 * rect.width();
         let value_of = |y: f32| (lo + ((rect.bottom() - y) / row_h).floor() as i64).clamp(lo, hi);
         let y_of = |v: i64| rect.bottom() - (v - lo + 1) as f32 * row_h;
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 2.0, Color32::from_gray(24));
-        for q in 0..=(end as i64 * 4) {
-            let strong = q % 4 == 0;
-            let x = x_of(q as f64 / 4.0);
+        for q in 0..=(end as i64 * grid) {
+            let strong = q % grid == 0;
+            let x = x_of(q as f64 / grid as f64);
             p.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
                 egui::Stroke::new(1.0, Color32::from_gray(if strong { 62 } else { 36 })),
             );
         }
-        let note_rect = |n: &(Frac, Frac, i64)| {
+        let note_rect = |n: &RollNote| {
             let (x0, x1) = (x_of(n.0.f()), x_of(n.0.f() + n.1.f()));
             egui::Rect::from_min_max(
                 egui::pos2(x0 + 0.5, y_of(n.2) + 1.0),
@@ -293,56 +549,144 @@ pub fn note_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
         for n in &notes {
             p.rect_filled(note_rect(n), 2.0, Color32::from_rgb(70, 200, 170));
         }
-        let hit = |notes: &[(Frac, Frac, i64)], pos: egui::Pos2| notes.iter().position(|n| note_rect(n).contains(pos));
+        let hit = |notes: &[RollNote], pos: egui::Pos2| notes.iter().position(|n| note_rect(n).contains(pos));
         let id = resp.id.with("grab");
+        let mut sel = sel_get(ui, resp.id);
+        let (shift, ctrl, free) = ui.input(|i| (i.modifiers.shift, i.modifiers.command, i.modifiers.alt));
+        let mut resort = false;
         if resp.drag_started() {
-            let grab = ui.input(|i| i.pointer.press_origin()).and_then(|pos| {
-                let i = hit(&notes, pos)?;
-                let r = note_rect(&notes[i]);
-                let edge = pos.x > r.right() - EDGE.min(r.width() / 3.0);
-                Some((i, edge, t_of(pos.x) - notes[i].0.f()))
+            resp.request_focus();
+            let grab = ui.input(|i| i.pointer.press_origin()).map(|pos| match hit(&notes, pos) {
+                Some(i) => {
+                    let r = note_rect(&notes[i]);
+                    if pos.x > r.right() - EDGE.min(r.width() / 3.0) {
+                        sel = vec![i];
+                        return RollGrab::Resize { i };
+                    }
+                    if !sel.contains(&i) {
+                        sel = if shift { toggled(sel.clone(), i) } else { vec![i] };
+                    }
+                    let mut g = i;
+                    if ctrl {
+                        // Strg: die Kopien werden gegriffen, die Vorlagen bleiben
+                        let copies: Vec<RollNote> = sel.iter().map(|&s| notes[s]).collect();
+                        g = notes.len() + sel.iter().position(|&s| s == i).unwrap_or(0);
+                        sel = (notes.len()..notes.len() + copies.len()).collect();
+                        notes.extend(copies);
+                    }
+                    RollGrab::Move {
+                        snap: notes.clone(),
+                        sel: sel.clone(),
+                        g,
+                        off: t_of(pos.x) - notes[g].0.f(),
+                        row0: value_of(pos.y),
+                    }
+                }
+                None => RollGrab::Band { origin: pos, base: if shift { sel.clone() } else { vec![] } },
             });
             ui.data_mut(|d| d.insert_temp(id, grab));
             ui.data_mut(|d| d.insert_temp(frozen_id, Frame { lo: lo as f64, hi: hi as f64, end }));
         }
         if resp.dragged() {
-            let held = ui.data(|d| d.get_temp::<Option<(usize, bool, f64)>>(id)).flatten();
-            if let (Some((i, edge, off)), Some(pos)) = (held, resp.interact_pointer_pos()) {
-                let free = ui.input(|inp| inp.modifiers.alt);
-                if edge {
-                    let d = (t_of(pos.x) - notes[i].0.f()).clamp(1.0 / 16.0, (end - notes[i].0.f()).max(1.0 / 16.0));
-                    notes[i].1 = if free { snap(d, true) } else { Frac((d * 16.0).round().max(1.0) as i64, 16) };
-                } else {
-                    let latest = (end - notes[i].1.f()).max(0.0);
-                    let t = snap(t_of(pos.x) - off, free);
-                    notes[i].0 = if t.f() > latest { snap16(latest) } else { t };
-                    notes[i].2 = value_of(pos.y);
+            let held = ui.data(|d| d.get_temp::<Option<RollGrab>>(id)).flatten();
+            if let (Some(grab), Some(pos)) = (held, resp.interact_pointer_pos()) {
+                let den = grid_of(free, grid);
+                match grab {
+                    RollGrab::Resize { i } => {
+                        if let Some(n) = notes.get(i).copied() {
+                            let d =
+                                (t_of(pos.x) - n.0.f()).clamp(1.0 / den as f64, (end - n.0.f()).max(1.0 / den as f64));
+                            notes[i].1 = Frac((d * den as f64).round().max(1.0) as i64, den);
+                        }
+                    }
+                    RollGrab::Move { snap, sel: from, g, off, row0 } => {
+                        let new_start = snap_den(t_of(pos.x) - off, den);
+                        notes = move_notes(&snap, &from, g, (new_start, value_of(pos.y) - row0), end, (lo, hi), den);
+                        sel = from;
+                    }
+                    RollGrab::Band { origin, base } => {
+                        let band = band_rect(origin, pos);
+                        p.rect_stroke(band, 0.0, egui::Stroke::new(1.0, SEL_COLOR), egui::StrokeKind::Inside);
+                        sel = base;
+                        for (i, n) in notes.iter().enumerate() {
+                            if band.intersects(note_rect(n)) && !sel.contains(&i) {
+                                sel.push(i);
+                            }
+                        }
+                    }
                 }
             }
         } else if resp.clicked() || resp.secondary_clicked() {
+            resp.request_focus();
             if let Some(pos) = resp.interact_pointer_pos() {
                 match hit(&notes, pos) {
                     Some(i) if resp.secondary_clicked() => {
                         notes.remove(i);
+                        sel = sel.iter().filter(|&&s| s != i).map(|&s| if s > i { s - 1 } else { s }).collect();
                     }
-                    Some(_) => {}
+                    Some(i) => sel = if shift { toggled(sel.clone(), i) } else { vec![i] },
                     None if resp.clicked() => {
                         let dur = ui.data(|d| d.get_temp::<Frac>(frozen_id.with("dur"))).unwrap_or(Frac(1, 4));
-                        notes.push((floor16(t_of(pos.x)), dur, value_of(pos.y)));
+                        notes.push((floor_den(t_of(pos.x), grid), dur, value_of(pos.y)));
+                        sel = vec![notes.len() - 1];
                     }
                     None => {}
                 }
             }
         }
+        // Tasten
+        let keys = read_keys(ui, resp.has_focus());
+        if keys.escape {
+            sel.clear();
+        }
+        if !sel.is_empty() {
+            if keys.dx != 0 || keys.dy != 0 {
+                let g = sel[0];
+                let step = Frac(keys.dx, grid);
+                let new_start = fadd(notes[g].0, step);
+                let end_now = notes.iter().map(|n| n.0.f() + n.1.f()).fold(end, f64::max) + 1.0;
+                notes = move_notes(&notes, &sel, g, (new_start, keys.dy), end_now, (lo, hi + 1), grid);
+                result.finished = true;
+            }
+            if keys.delete {
+                let keep: Vec<RollNote> =
+                    notes.iter().enumerate().filter(|(i, _)| !sel.contains(i)).map(|(_, n)| *n).collect();
+                notes = keep;
+                sel.clear();
+                result.finished = true;
+            }
+            if keys.duplicate {
+                let min_s = sel.iter().map(|&i| notes[i].0.f()).fold(f64::MAX, f64::min);
+                let max_e = sel.iter().map(|&i| notes[i].0.f() + notes[i].1.f()).fold(0.0, f64::max);
+                let off = snap_den(max_e - min_s, grid);
+                let n0 = notes.len();
+                let copies: Vec<RollNote> =
+                    sel.iter().map(|&i| (fadd(notes[i].0, off), notes[i].1, notes[i].2)).collect();
+                sel = (n0..n0 + copies.len()).collect();
+                notes.extend(copies);
+                result.finished = true;
+            }
+            resort = keys.dx != 0 || keys.dy != 0 || keys.duplicate;
+        }
         if resp.drag_stopped() {
             ui.data_mut(|d| d.remove::<Frame>(frozen_id));
             // zuletzt benutzte Dauer für neue Noten merken, Reihenfolge im Text wieder nach der Zeit
-            if let Some(Some((i, _, _))) = ui.data(|d| d.get_temp::<Option<(usize, bool, f64)>>(id)) {
+            if let Some(Some(RollGrab::Resize { i } | RollGrab::Move { g: i, .. })) =
+                ui.data(|d| d.get_temp::<Option<RollGrab>>(id))
+            {
                 if let Some(n) = notes.get(i) {
                     ui.data_mut(|d| d.insert_temp(frozen_id.with("dur"), n.1));
                 }
             }
-            notes.sort_by(|a, b| a.0.f().total_cmp(&b.0.f()));
+            resort = true;
+        }
+        if resort {
+            sort_keep_sel(&mut notes, |n| n.0.f(), &mut sel);
+        }
+        sel.retain(|&s| s < notes.len());
+        sel_set(ui, resp.id, sel.clone());
+        for &i in &sel {
+            p.rect_stroke(note_rect(&notes[i]), 2.0, egui::Stroke::new(1.5, SEL_COLOR), egui::StrokeKind::Outside);
         }
     };
     if rows > 16 {
@@ -350,9 +694,10 @@ pub fn note_sheet(ui: &mut Ui, text: &str) -> Option<SheetOut> {
     } else {
         draw(ui);
     }
+    grid_choice(ui, frozen_id.with("grid"));
     if notes != orig {
         result.text = Some(r.write(text, &notes));
-        result.finished = ui.input(|i| !i.pointer.any_down());
+        result.finished |= ui.input(|i| !i.pointer.any_down());
     }
     Some(result)
 }
@@ -366,10 +711,68 @@ struct Pt {
     v: f64,
 }
 
+#[derive(Clone)]
+enum CurveGrab {
+    /// Auswahl verschieben: Zustand beim Greifen, gegriffener Punkt, Abstand der Maus zu seiner Zeit und zu seinem Wert
+    Move {
+        snap: Vec<Pt>,
+        sel: Vec<usize>,
+        g: usize,
+        off: f64,
+        dy0: f64,
+    },
+    Band {
+        origin: egui::Pos2,
+        base: Vec<usize>,
+    },
+}
+
+/// Verschiebt die gewählten Punkte um `dt` (nur feste Zeiten; Ausdrücke bleiben stehen) und `dv` im Wert. Die Zeit wird
+/// so begrenzt, dass kein fester Punkt vor 0 oder hinter `end` landet.
+fn move_points(
+    snap: &[Pt],
+    sel: &[usize],
+    dt: Option<Frac>,
+    dv: f64,
+    (lo, hi): (f64, f64),
+    end: f64,
+    den: i64,
+) -> Vec<Pt> {
+    let mut dt = dt;
+    if let Some(d) = dt.as_mut() {
+        let fixed =
+            || sel.iter().filter_map(|&i| snap.get(i)).filter_map(|q| q.t.filter(|_| matches!(q.at, At::Fixed(_))));
+        let min_dt = fixed().map(|t| -t).fold(f64::MIN, f64::max);
+        let max_dt = fixed().map(|t| (end - t).max(0.0)).fold(f64::MAX, f64::min);
+        if d.f() < min_dt {
+            *d = Frac((min_dt * den as f64).ceil() as i64, den);
+        }
+        if d.f() > max_dt {
+            *d = Frac((max_dt * den as f64).floor() as i64, den);
+        }
+    }
+    snap.iter()
+        .enumerate()
+        .map(|(i, q)| {
+            if !sel.contains(&i) {
+                return q.clone();
+            }
+            let mut q = q.clone();
+            if let (At::Fixed(f), Some(d)) = (&q.at, dt) {
+                let t = fadd(*f, d);
+                q.at = At::Fixed(t);
+                q.t = Some(t.f());
+            }
+            q.v = (q.v + dv).clamp(lo, hi);
+            q
+        })
+        .collect()
+}
+
 /// Kurve für `curve([at(..), ..])`: Punkte ziehen (Zeit im Sechzehntelraster, Wert), Klick auf die Fläche setzt einen
 /// Punkt, Rechtsklick löscht ihn. Punkte mit Zeitausdruck (`flow.r1.start`) tragen ihren Namen und lassen sich nur
 /// senkrecht ziehen; ihre Zeit liefert `times` (je Punkt im Text, aus der Analyse).
-pub fn curve_sheet(ui: &mut Ui, text: &str, times: &[Option<f64>]) -> Option<SheetOut> {
+pub fn curve_sheet(ui: &mut Ui, id: egui::Id, text: &str, times: &[Option<f64>]) -> Option<SheetOut> {
     let c = curve::find(text)?;
     let mut pts: Vec<Pt> = c
         .points
@@ -396,23 +799,24 @@ pub fn curve_sheet(ui: &mut Ui, text: &str, times: &[Option<f64>]) -> Option<She
     let (label_lo, label_hi) = (lo, hi);
     let pad = (hi - lo) * 0.15;
     (lo, hi) = (lo - pad, hi + pad);
-    let frozen_id = ui.next_auto_id().with("frame");
+    let frozen_id = id.with("curve_frame");
     if let Some(f) = ui.data(|d| d.get_temp::<Frame>(frozen_id)).filter(|_| ui.input(|i| i.pointer.any_down())) {
         (lo, hi, end) = (f.lo, f.hi, f.end);
     }
+    let grid = ui.data(|d| d.get_temp::<i64>(frozen_id.with("grid"))).unwrap_or(16);
     let mut result = SheetOut { text: None, finished: false };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(sheet_width(ui), 100.0), egui::Sense::click_and_drag());
+    let (rect, resp) = area(ui, egui::vec2(sheet_width(ui), 100.0), frozen_id.with("area"));
     let t_of = |x: f32| ((x - rect.left()) / rect.width()) as f64 * end;
     let x_of = |t: f64| rect.left() + (t / end) as f32 * rect.width();
     let v_of = |y: f32| (lo + ((rect.bottom() - 8.0 - y) / (rect.height() - 16.0)) as f64 * (hi - lo)).clamp(lo, hi);
     let y_of = |v: f64| rect.bottom() - 8.0 - ((v - lo) / (hi - lo)) as f32 * (rect.height() - 16.0);
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 2.0, Color32::from_gray(24));
-    for q in 0..=(end as i64 * 4) {
-        let x = x_of(q as f64 / 4.0);
+    for q in 0..=(end as i64 * grid) {
+        let x = x_of(q as f64 / grid as f64);
         p.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.0, Color32::from_gray(if q % 4 == 0 { 62 } else { 36 })),
+            egui::Stroke::new(1.0, Color32::from_gray(if q % grid == 0 { 62 } else { 36 })),
         );
     }
     for (v, a) in [(label_hi, egui::Align2::LEFT_BOTTOM), (label_lo, egui::Align2::LEFT_TOP)] {
@@ -456,51 +860,171 @@ pub fn curve_sheet(ui: &mut Ui, text: &str, times: &[Option<f64>]) -> Option<She
     }
     let near = |pts: &[Pt], pos: egui::Pos2| screen(pts).iter().position(|d| d.distance(pos) < 9.0);
     let id = resp.id.with("grab");
+    let mut sel = sel_get(ui, resp.id);
+    let (shift, ctrl, free) = ui.input(|i| (i.modifiers.shift, i.modifiers.command, i.modifiers.alt));
     if resp.drag_started() {
-        let g = ui.input(|i| i.pointer.press_origin()).and_then(|pos| near(&pts, pos));
-        ui.data_mut(|d| d.insert_temp(id, g));
+        resp.request_focus();
+        let grab = ui.input(|i| i.pointer.press_origin()).map(|pos| match near(&pts, pos) {
+            Some(i) => {
+                if !sel.contains(&i) {
+                    sel = if shift { toggled(sel.clone(), i) } else { vec![i] };
+                }
+                let mut g = i;
+                if ctrl {
+                    // Strg: die Kopien werden gegriffen, die Vorlagen bleiben
+                    let copies: Vec<Pt> = sel.iter().map(|&s| pts[s].clone()).collect();
+                    g = pts.len() + sel.iter().position(|&s| s == i).unwrap_or(0);
+                    sel = (pts.len()..pts.len() + copies.len()).collect();
+                    pts.extend(copies);
+                }
+                CurveGrab::Move {
+                    snap: pts.clone(),
+                    sel: sel.clone(),
+                    g,
+                    off: t_of(pos.x) - pts[g].t.unwrap_or(0.0),
+                    dy0: v_of(pos.y) - pts[g].v,
+                }
+            }
+            None => CurveGrab::Band { origin: pos, base: if shift { sel.clone() } else { vec![] } },
+        });
+        ui.data_mut(|d| d.insert_temp(id, grab));
         ui.data_mut(|d| d.insert_temp(frozen_id, Frame { lo, hi, end }));
     }
+    let mut resort = false;
     if resp.dragged() {
-        let held = ui.data(|d| d.get_temp::<Option<usize>>(id)).flatten();
-        if let (Some(i), Some(pos)) = (held, resp.interact_pointer_pos()) {
-            let free = ui.input(|inp| inp.modifiers.alt);
-            if let At::Fixed(_) = pts[i].at {
-                let f = snap(t_of(pos.x).clamp(0.0, end), free);
-                pts[i].at = At::Fixed(f);
-                pts[i].t = Some(f.f());
+        let held = ui.data(|d| d.get_temp::<Option<CurveGrab>>(id)).flatten();
+        if let (Some(grab), Some(pos)) = (held, resp.interact_pointer_pos()) {
+            match grab {
+                CurveGrab::Move { snap, sel: from, g, off, dy0 } => {
+                    let den = grid_of(free, grid);
+                    let dt = match (&snap[g].at, snap[g].t) {
+                        (At::Fixed(f0), _) => Some(fsub(snap_den((t_of(pos.x) - off).clamp(0.0, end), den), *f0)),
+                        _ => None,
+                    };
+                    let dv = v_of(pos.y) - dy0 - snap[g].v;
+                    pts = move_points(&snap, &from, dt, dv, (lo, hi), end, den);
+                    sel = from;
+                }
+                CurveGrab::Band { origin, base } => {
+                    let band = band_rect(origin, pos);
+                    p.rect_stroke(band, 0.0, egui::Stroke::new(1.0, SEL_COLOR), egui::StrokeKind::Inside);
+                    sel = base;
+                    for (i, d) in screen(&pts).iter().enumerate() {
+                        if band.contains(*d) && !sel.contains(&i) {
+                            sel.push(i);
+                        }
+                    }
+                }
             }
-            pts[i].v = v_of(pos.y);
         }
     } else if resp.clicked() || resp.secondary_clicked() {
+        resp.request_focus();
         if let Some(pos) = resp.interact_pointer_pos() {
             match near(&pts, pos) {
                 Some(i) if resp.secondary_clicked() => {
                     pts.remove(i);
+                    sel = sel.iter().filter(|&&s| s != i).map(|&s| if s > i { s - 1 } else { s }).collect();
                 }
-                Some(_) => {}
+                Some(i) => sel = if shift { toggled(sel.clone(), i) } else { vec![i] },
                 None if resp.clicked() => {
-                    let f = floor16(t_of(pos.x));
+                    let f = floor_den(t_of(pos.x), grid);
                     pts.push(Pt { at: At::Fixed(f), t: Some(f.f()), v: v_of(pos.y) });
+                    sel = vec![pts.len() - 1];
                 }
                 None => {}
             }
         }
     }
+    // Tasten: Pfeile verschieben um einen Rasterschritt bzw. einen Wertschritt (ein Fünfzigstel des Bereichs, gerundet)
+    let keys = read_keys(ui, resp.has_focus());
+    if keys.escape {
+        sel.clear();
+    }
+    if !sel.is_empty() {
+        if keys.dx != 0 || keys.dy != 0 {
+            let vstep = {
+                let raw = ((label_hi - label_lo).abs() / 50.0).max(1e-6);
+                let mag = 10f64.powf(raw.log10().floor());
+                (raw / mag).round().max(1.0) * mag
+            };
+            let dt = Frac(keys.dx, grid);
+            pts = move_points(&pts, &sel, Some(dt), keys.dy as f64 * vstep, (f64::MIN, f64::MAX), end + 1.0, grid);
+            result.finished = true;
+            resort = true;
+        }
+        if keys.delete {
+            pts = pts.iter().enumerate().filter(|(i, _)| !sel.contains(i)).map(|(_, q)| q.clone()).collect();
+            sel.clear();
+            result.finished = true;
+        }
+        if keys.duplicate {
+            let fixed: Vec<f64> = sel.iter().filter_map(|&i| pts[i].t).collect();
+            let span = fixed.iter().copied().fold(0.0, f64::max) - fixed.iter().copied().fold(f64::MAX, f64::min);
+            let off = snap_den(span.max(1.0 / grid as f64), grid);
+            let n0 = pts.len();
+            let copies: Vec<Pt> = sel
+                .iter()
+                .filter_map(|&i| match &pts[i].at {
+                    At::Fixed(f) => {
+                        let t = fadd(*f, off);
+                        Some(Pt { at: At::Fixed(t), t: Some(t.f()), v: pts[i].v })
+                    }
+                    At::Expr(_) => None,
+                })
+                .collect();
+            sel = (n0..n0 + copies.len()).collect();
+            pts.extend(copies);
+            result.finished = true;
+            resort = true;
+        }
+    }
     let settled = ui.input(|i| !i.pointer.any_down());
     if resp.drag_stopped() {
         ui.data_mut(|d| d.remove::<Frame>(frozen_id));
+        resort = true;
     }
     // Zeitreihenfolge im Text, aber erst nach dem Loslassen (der Index des gezogenen Punkts bleibt stabil) und nur,
     // wenn alle Zeiten bekannt sind
-    if settled && pts.iter().all(|q| q.t.is_some()) {
-        pts.sort_by(|a, b| a.t.unwrap_or(0.0).total_cmp(&b.t.unwrap_or(0.0)));
+    if (settled || resort) && pts.iter().all(|q| q.t.is_some()) {
+        sort_keep_sel(&mut pts, |q| q.t.unwrap_or(0.0), &mut sel);
     }
+    sel.retain(|&s| s < pts.len());
+    sel_set(ui, resp.id, sel.clone());
+    for (i, d) in screen(&pts).iter().enumerate() {
+        if sel.contains(&i) {
+            p.circle_stroke(*d, 6.5, egui::Stroke::new(1.5, SEL_COLOR));
+        }
+    }
+    grid_choice(ui, frozen_id.with("grid"));
     if key(&pts) != orig {
         result.text = Some(c.write(text, &key(&pts)));
-        result.finished = settled;
+        result.finished |= settled;
     }
     Some(result)
+}
+
+/// Fläche eines Blatts mit fester Id (die Auswahl und der Fokus überstehen so Änderungen am Aufbau der Zelle).
+fn area(ui: &mut Ui, size: egui::Vec2, id: egui::Id) -> (egui::Rect, egui::Response) {
+    let (_, rect) = ui.allocate_space(size);
+    let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
+    // Während einer Neuberechnung verschwindet das Blatt für einen Frame und verliert dabei den Fokus: zurückholen,
+    // solange nichts anderes ihn hat und nicht daneben geklickt wurde
+    let had_id = id.with("had_focus");
+    let mut had = ui.data(|d| d.get_temp::<bool>(had_id)).unwrap_or(false);
+    if ui.input(|i| i.pointer.any_pressed()) && !resp.contains_pointer() {
+        had = false;
+    }
+    if had && ui.memory(|m| m.focused().is_none()) {
+        resp.request_focus();
+    }
+    let now = resp.has_focus();
+    if now {
+        // Pfeiltasten und Esc gehören dem Blatt, egui soll damit nicht den Fokus weiterreichen
+        let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, escape: true, tab: false };
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+    }
+    ui.data_mut(|d| d.insert_temp(had_id, now));
+    (rect, resp)
 }
 
 /// Breite eines Blatts: der freie Platz, aber nicht über den sichtbaren Rand hinaus (eine lange Textzeile in der
