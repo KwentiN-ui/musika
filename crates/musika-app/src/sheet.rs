@@ -2,6 +2,7 @@
 //! Zeilen die Werte. Ziehen verschiebt eine Note (seitlich in den Schritten, auf und ab im Wert), Ziehen am
 //! rechten Rand ändert die Länge (`1@3`), Klick auf Leeres setzt, Klick auf eine Note oder Rechtsklick löscht.
 //! Der Text läuft beim Ziehen mit; übernommen und gerechnet wird beim Loslassen.
+use crate::analysis::RowLabels;
 use crate::curve::{self, At};
 use crate::roll::{self, Frac};
 use crate::tiles::{self, Note};
@@ -169,7 +170,7 @@ fn value(tok: &str) -> Option<i64> {
 }
 
 /// Zeigt das Musterblatt für das erste flache Muster in `text`. `None`, wenn es keines gibt.
-pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> {
+pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text: &str) -> Option<SheetOut> {
     let t = tiles::find(text)?;
     let (mut notes, mut cols) = tiles::notes_of(&t.tokens);
     let orig = notes.clone();
@@ -191,6 +192,8 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> 
         let lo = (lo - 2).max(0);
         (lo, (hi + 2).max(lo + 4))
     });
+    // Schlagzeugraster: alle Klänge als Zeilen, auch die unbenutzten
+    let (lo, hi) = labels.and_then(|l| l.drum_rows).map_or((lo, hi), |n| (1, n.max(hi)));
     let rows = (hi - lo + 1) as usize;
     let row_h = if rows <= 8 { 16.0f32 } else { 12.0 };
     let height = rows.min(16) as f32 * row_h;
@@ -214,6 +217,7 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> 
                 );
             }
         }
+        draw_row_labels(&p, labels, rect, lo, rows, row_h, false);
         for c in 0..=cols {
             let x = rect.left() + c as f32 * cw;
             let g = if c % 4 == 0 { 62 } else { 40 };
@@ -240,6 +244,7 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> 
                 Color32::BLACK,
             );
         }
+        draw_row_labels(&p, labels, rect, lo, rows, row_h, true);
         let at = |notes: &[Note], c: usize| notes.iter().position(|n| n.start <= c && c < n.start + n.len);
         let near_edge = |n: &Note, x: f32| x > rect.left() + (n.start + n.len) as f32 * cw - EDGE;
         if let Some(pos) = resp.hover_pos() {
@@ -540,7 +545,7 @@ fn move_notes(
 /// Notenblatt für `notes(...)`: freie Zeit auf einem wählbaren Raster, sonst wie das Musterblatt. Wertebereich und
 /// Zeitachse bleiben beim Ziehen stehen und werden nach dem Loslassen neu bemessen. Auswahl, Rahmen, Pfeiltasten,
 /// Entf und Strg+D wie im Musterblatt.
-pub fn note_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> {
+pub fn note_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text: &str) -> Option<SheetOut> {
     let r = roll::find(text)?;
     let mut notes: Vec<RollNote> = r.notes.iter().map(|n| (n.start, n.dur, n.value)).collect();
     let orig = notes.clone();
@@ -559,6 +564,7 @@ pub fn note_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> {
         (lo, hi, end) = (f.lo as i64, f.hi as i64, f.end);
     }
     let grid = ui.data(|d| d.get_temp::<i64>(frozen_id.with("grid"))).unwrap_or(16);
+    let (lo, hi) = labels.and_then(|l| l.drum_rows).map_or((lo, hi), |n| (1, n.max(hi)));
     let rows = (hi - lo + 1) as usize;
     let row_h = 12.0f32;
     let height = rows.min(16) as f32 * row_h;
@@ -571,6 +577,7 @@ pub fn note_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> {
         let y_of = |v: i64| rect.bottom() - (v - lo + 1) as f32 * row_h;
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 2.0, Color32::from_gray(24));
+        draw_row_labels(&p, labels, rect, lo, rows, row_h, false);
         for q in 0..=(end as i64 * grid) {
             let strong = q % grid == 0;
             let x = x_of(q as f64 / grid as f64);
@@ -589,6 +596,7 @@ pub fn note_sheet(ui: &mut Ui, id: egui::Id, text: &str) -> Option<SheetOut> {
         for n in &notes {
             p.rect_filled(note_rect(n), 2.0, Color32::from_rgb(70, 200, 170));
         }
+        draw_row_labels(&p, labels, rect, lo, rows, row_h, true);
         let hit = |notes: &[RollNote], pos: egui::Pos2| notes.iter().position(|n| note_rect(n).contains(pos));
         let id = resp.id.with("grab");
         let mut sel = sel_get(ui, resp.id, &roll_key(&orig));
@@ -1089,6 +1097,41 @@ pub fn curve_sheet(ui: &mut Ui, id: egui::Id, text: &str, times: &[Option<f64>])
         result.finished |= settled;
     }
     Some(result)
+}
+
+/// Zeilennamen am linken Rand (Regel 7): Notennamen oder Klangnamen, Grundtöne der Tonleiter hervorgehoben.
+fn draw_row_labels(
+    p: &egui::Painter,
+    labels: Option<&RowLabels>,
+    rect: egui::Rect,
+    lo: i64,
+    rows: usize,
+    row_h: f32,
+    text: bool,
+) {
+    let Some(l) = labels else { return };
+    for r in 0..rows {
+        let v = lo + r as i64;
+        let y = rect.bottom() - (r + 1) as f32 * row_h;
+        if !text && l.period.is_some_and(|n| (v - 1).rem_euclid(n) == 0) {
+            p.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(rect.left(), y), egui::vec2(rect.width(), row_h)),
+                0.0,
+                Color32::from_rgba_unmultiplied(70, 200, 170, 22),
+            );
+        }
+        if let Some(name) = l.label(v).filter(|_| text) {
+            // dunkler Hintergrund, damit der Name auch auf einer Note lesbar bleibt
+            let galley = p.layout_no_wrap(name.to_string(), egui::FontId::monospace(9.0), Color32::from_gray(190));
+            let pos = egui::pos2(rect.right() - 4.0 - galley.size().x, y + (row_h - galley.size().y) / 2.0);
+            p.rect_filled(
+                egui::Rect::from_min_size(pos, galley.size()).expand2(egui::vec2(2.0, 0.0)),
+                2.0,
+                Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+            );
+            p.galley(pos, galley, Color32::from_gray(190));
+        }
+    }
 }
 
 /// Fläche eines Blatts mit fester Id (die Auswahl und der Fokus überstehen so Änderungen am Aufbau der Zelle).

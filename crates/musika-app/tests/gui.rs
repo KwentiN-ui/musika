@@ -993,3 +993,30 @@ fn esc_without_a_selection_gives_the_focus_back() {
     h.step();
     assert_eq!(h.state().cells[k], before);
 }
+
+#[test]
+fn sheets_name_their_rows_after_what_the_pattern_is_used_for() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let bass = cell_index(h.state(), "bass_m");
+    let kick = cell_index(h.state(), "kick_m");
+    let a = &h.state().analysis;
+    // Noten: Tonhöhenname (die Rechnung `- 14` ändert die Oktave, darum ohne Oktavzahl), Grundton bei Stufe 1 und 8
+    let l = a.labels[bass].as_ref().expect("bass_m goes into pick(key)");
+    assert_eq!((l.label(1), l.label(3), l.label(8)), (Some("a"), Some("c"), Some("a")));
+    assert_eq!(l.period, Some(7));
+    // Schlagzeug: Klangnamen, alle vier Zeilen
+    let l = a.labels[kick].as_ref().expect("kick_m goes into pick(kit)");
+    assert_eq!((l.label(1), l.label(2), l.label(4)), (Some("kick"), Some("snare"), Some("hat_open")));
+    assert_eq!(l.drum_rows, Some(4));
+    h.state_mut().scroll_to = Some(kick);
+    h.run();
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("sheet_drums");
+    h.state_mut().scroll_to = Some(bass);
+    h.run();
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("sheet_notes_named");
+}
