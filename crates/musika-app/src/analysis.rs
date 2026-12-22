@@ -65,6 +65,8 @@ pub struct RowLabels {
     names: std::collections::BTreeMap<i64, String>,
     /// Länge der Tonleiter: Zeilen `1`, `1 + n`, ... sind Grundtöne
     pub period: Option<i64>,
+    /// Verschiebung der Zeilennummern gegenüber der Tonleiter (Versatz des Musters), für die Grundtöne
+    pub root_shift: i64,
     /// Bei Klangnamen: so viele Zeilen hat das Raster (`1..=n`)
     pub drum_rows: Option<i64>,
 }
@@ -82,8 +84,14 @@ fn note_name(freq: f64) -> String {
     format!("{}{}", NAMES[midi.rem_euclid(12) as usize], midi.div_euclid(12) - 1)
 }
 
-/// Sucht in `n` alle `pick(Nummer, Aus)`: Ausdruck der Nummern und der Auswahl.
-fn picks<'a>(n: &'a musika_core::Node, out: &mut Vec<(&'a musika_core::Node, &'a musika_core::Node)>) {
+/// Sucht in `n` alle `pick(Nummer, Aus)`: Ausdruck der Nummern und der Auswahl. Auch der Aufruf einer Funktion, deren
+/// Rumpf ihren ersten Parameter in `pick(..)` gibt (`in | drums`), zählt, eine Ebene tief.
+fn picks<'a>(
+    project: &'a musika_core::Project,
+    n: &'a musika_core::Node,
+    out: &mut Vec<(&'a musika_core::Node, &'a musika_core::Node)>,
+    depth: u8,
+) {
     use musika_core::{BuiltinId as B, BuiltinParam as P, Expr, ParamKey};
     if let Expr::Call { func, args } = &n.expr {
         if matches!(func.expr, Expr::Builtin(B::Wählen)) {
@@ -91,10 +99,79 @@ fn picks<'a>(n: &'a musika_core::Node, out: &mut Vec<(&'a musika_core::Node, &'a
             if let (Some(num), Some(of)) = (get(P::Nummer), get(P::Aus)) {
                 out.push((num, of));
             }
+        } else if let (Expr::Def(fid), 0) = (&func.expr, depth) {
+            // `in | drums`: im Rumpf nach `pick(<erster Parameter>, Aus)` suchen, das Argument ist die Nummer
+            if let (Some(def), Some(first)) = (project.def(*fid), args.first()) {
+                if let Expr::Lambda { params, body } = &def.body.expr {
+                    let mut inner = vec![];
+                    picks(project, body, &mut inner, 1);
+                    for (num, of) in inner {
+                        if matches!((&num.expr, params.first()), (Expr::Local(l), Some(p)) if *l == p.id) {
+                            out.push((first.value.as_ref(), of));
+                        }
+                    }
+                }
+            }
         }
     }
     for c in n.children() {
-        picks(c, out);
+        picks(project, c, out, depth);
+    }
+}
+
+/// Muster mit festem Versatz: `"1 3"` (0), `m + 2` oder `m - 14`. Liefert den Quellausdruck (Literal oder Verweis) und den
+/// Versatz. Alles andere (wechselnder Versatz `+ "<0 3>"`, Rechnung mit Signalen) ergibt keine Namen.
+fn with_offset(n: &musika_core::Node) -> Option<(&musika_core::Node, i64)> {
+    use musika_core::{BuiltinId as B, BuiltinParam as P, Expr, Lit, ParamKey};
+    if let Expr::Call { func, args } = &n.expr {
+        let sign = match func.expr {
+            Expr::Builtin(B::Add) => 1,
+            Expr::Builtin(B::Sub) => -1,
+            _ => return None,
+        };
+        let get = |k: P| args.iter().find(|a| a.key == ParamKey::Builtin(k)).map(|a| a.value.as_ref());
+        if let (Some(x), Some(k)) = (get(P::In), get(P::B)) {
+            if let Expr::Lit(Lit::Int(k)) = k.expr {
+                return Some((x, sign * k));
+            }
+        }
+        return None;
+    }
+    Some((n, 0))
+}
+
+/// Die Auswahl, in die Nummern gehen: Klangnamen (`kit`) oder Tonleiter.
+enum Pool {
+    Sounds(Vec<String>),
+    Scale(std::rc::Rc<musika_eval::ListV>),
+}
+
+impl Pool {
+    /// Zeilennamen für Nummern, die um `k` versetzt gewählt werden.
+    fn labels(&self, k: i64) -> RowLabels {
+        let mut l = RowLabels::default();
+        match self {
+            Pool::Sounds(names) => {
+                if k == 0 {
+                    l.drum_rows = Some(names.len() as i64);
+                }
+                for v in -14..=30 {
+                    if let Some(n) = usize::try_from(v + k - 1).ok().and_then(|i| names.get(i)) {
+                        l.names.insert(v, n.clone());
+                    }
+                }
+            }
+            Pool::Scale(list) => {
+                l.period = Some(list.items.len() as i64);
+                l.root_shift = k;
+                for v in -14..=30 {
+                    if let Some(Value::Num(f, _)) = list.get(v + k) {
+                        l.names.insert(v, note_name(f));
+                    }
+                }
+            }
+        }
+        l
     }
 }
 
@@ -111,11 +188,10 @@ fn row_labels(
     for (user_name, user_id) in ids {
         let (Some(def), Some(&user_cell)) = (project.def(*user_id), by_name.get(user_name)) else { continue };
         let mut found = vec![];
-        picks(&def.body, &mut found);
+        picks(project, &def.body, &mut found, 0);
         for (num, of) in found {
-            let mut labels = RowLabels::default();
             // Klangnamen: `pick(kit)` mit einer Liste von Definitionen
-            let list_of_defs = |node: &musika_core::Node| -> Option<Vec<String>> {
+            let sounds = |node: &musika_core::Node| -> Option<Vec<String>> {
                 let Expr::Def(id) = &node.expr else { return None };
                 let Expr::List(items) = &project.def(*id)?.body.expr else { return None };
                 items
@@ -126,59 +202,31 @@ fn row_labels(
                     })
                     .collect()
             };
-            if let Some(names) = list_of_defs(of) {
-                labels.drum_rows = Some(names.len() as i64);
-                for (i, n) in names.into_iter().enumerate() {
-                    labels.names.insert(i as i64 + 1, n);
-                }
+            let pool = if let Some(names) = sounds(of) {
+                Pool::Sounds(names)
             } else if let Ok(Value::List(l)) = it.eval(&std::sync::Arc::new(of.clone()), &musika_eval::Env::default()) {
                 if !l.items.iter().all(|v| matches!(v, Value::Num(_, d) if *d == musika_core::Dim::FREQ)) {
                     continue;
                 }
-                labels.period = Some(l.items.len() as i64);
-                for v in -14..=30 {
-                    if let Some(Value::Num(f, _)) = l.get(v) {
-                        labels.names.insert(v, note_name(f));
-                    }
-                }
+                Pool::Scale(l)
             } else {
                 continue;
-            }
-            // Die Nummern kommen aus Mustern: aus Verweisen auf andere Zellen und aus Mustern in der Zelle selbst.
-            // Steht dazwischen Rechnung (`- 14`), stimmt der Tonhöhenname, aber nicht mehr die Oktave; bei Klangnamen
-            // stimmt dann gar nichts mehr.
-            let mut targets: Vec<(usize, bool)> = vec![];
-            match &num.expr {
-                Expr::Def(id) => {
-                    if let Some(d) = project.def(*id) {
-                        if let Some(&k) = by_name.get(&d.name) {
-                            targets.push((k, matches!(d.body.expr, Expr::Pattern(_))));
-                        }
-                    }
-                }
-                Expr::Pattern(_) => targets.push((user_cell, true)),
-                _ => {
-                    let mut refs = vec![];
-                    num.def_refs(&mut refs);
-                    for r in refs {
-                        if let Some(&k) = project.def(r).and_then(|d| by_name.get(&d.name)) {
-                            targets.push((k, false));
-                        }
-                    }
-                }
-            }
-            for (k, direct) in targets {
-                if out[k].is_some() {
-                    continue;
-                }
-                if direct {
-                    out[k] = Some(labels.clone());
-                } else if labels.drum_rows.is_none() {
-                    let mut pitch_only = labels.clone();
-                    for n in pitch_only.names.values_mut() {
-                        *n = n.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-').to_string();
-                    }
-                    out[k] = Some(pitch_only);
+            };
+            // Quelle der Nummern: ein Muster in dieser Zelle oder in einer anderen (`m`), je mit festem Versatz
+            let Some((src, k)) = with_offset(num) else { continue };
+            let target = match &src.expr {
+                Expr::Pattern(_) => Some((user_cell, k)),
+                Expr::Def(id) => project.def(*id).and_then(|d| {
+                    let cell = *by_name.get(&d.name)?;
+                    // die Quelle selbst darf `m - 14` sein
+                    let (inner, k2) = with_offset(&d.body)?;
+                    matches!(inner.expr, Expr::Pattern(_)).then_some((cell, k + k2))
+                }),
+                _ => None,
+            };
+            if let Some((cell, k)) = target {
+                if out[cell].is_none() {
+                    out[cell] = Some(pool.labels(k));
                 }
             }
         }

@@ -193,7 +193,7 @@ pub fn pattern_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text
         (lo, (hi + 2).max(lo + 4))
     });
     // Schlagzeugraster: alle Klänge als Zeilen, auch die unbenutzten
-    let (lo, hi) = labels.and_then(|l| l.drum_rows).map_or((lo, hi), |n| (1, n.max(hi)));
+    let (lo, hi) = labels.and_then(|l| l.drum_rows).map_or((lo, hi), |n| (lo.min(1), n.max(hi)));
     let rows = (hi - lo + 1) as usize;
     let row_h = if rows <= 8 { 16.0f32 } else { 12.0 };
     let height = rows.min(16) as f32 * row_h;
@@ -564,7 +564,7 @@ pub fn note_sheet(ui: &mut Ui, id: egui::Id, labels: Option<&RowLabels>, text: &
         (lo, hi, end) = (f.lo as i64, f.hi as i64, f.end);
     }
     let grid = ui.data(|d| d.get_temp::<i64>(frozen_id.with("grid"))).unwrap_or(16);
-    let (lo, hi) = labels.and_then(|l| l.drum_rows).map_or((lo, hi), |n| (1, n.max(hi)));
+    let (lo, hi) = labels.and_then(|l| l.drum_rows).map_or((lo, hi), |n| (lo.min(1), n.max(hi)));
     let rows = (hi - lo + 1) as usize;
     let row_h = 12.0f32;
     let height = rows.min(16) as f32 * row_h;
@@ -1099,7 +1099,7 @@ pub fn curve_sheet(ui: &mut Ui, id: egui::Id, text: &str, times: &[Option<f64>])
     Some(result)
 }
 
-/// Zeilennamen am linken Rand (Regel 7): Notennamen oder Klangnamen, Grundtöne der Tonleiter hervorgehoben.
+/// Zeilennamen am rechten Rand (Regel 7): Notennamen oder Klangnamen, Grundtöne der Tonleiter hervorgehoben.
 fn draw_row_labels(
     p: &egui::Painter,
     labels: Option<&RowLabels>,
@@ -1113,7 +1113,7 @@ fn draw_row_labels(
     for r in 0..rows {
         let v = lo + r as i64;
         let y = rect.bottom() - (r + 1) as f32 * row_h;
-        if !text && l.period.is_some_and(|n| (v - 1).rem_euclid(n) == 0) {
+        if !text && l.period.is_some_and(|n| (v + l.root_shift - 1).rem_euclid(n) == 0) {
             p.rect_filled(
                 egui::Rect::from_min_size(egui::pos2(rect.left(), y), egui::vec2(rect.width(), row_h)),
                 0.0,
