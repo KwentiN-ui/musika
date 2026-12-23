@@ -34,6 +34,8 @@ pub enum Au {
     Gate,
     /// Eingang von außen (Wirkung auf einer Spur)
     Input,
+    /// zweiter Eingang einer Spur (Sidechain)
+    Input2,
     /// Steuersignal in Songzeit
     Ctl(SigV),
     Bin(Op, Rc<Au>, Dim, Rc<Au>, Dim),
@@ -60,6 +62,44 @@ pub enum Au {
     },
     Hall(Rc<Au>, f64),
     Limit(Rc<Au>),
+    /// Hüllkurvenfolger (Betrag, bei Stereo der größere Kanal): Eingang, Anstieg, Abfall in Sekunden
+    Level(Rc<Au>, Rc<Au>, Rc<Au>),
+    Comp(Box<CompArgs>),
+    /// Mitte/Seite: Seite mal `amount`
+    Width(Rc<Au>, Rc<Au>),
+    /// Glocke oder Kuhschwanz: Art, Eingang, Frequenz, Güte, Gewinn in dB
+    Eq(EqKind, Rc<Au>, Rc<Au>, Rc<Au>, Rc<Au>),
+    /// Kennlinie je Abtastwert nach Vorverstärkung (dB) und Pegelausgleich (dB)
+    Shape(ShapeKind, Rc<Au>, Rc<Au>),
+    Crush(Rc<Au>, Rc<Au>),
+    Resample(Rc<Au>, Rc<Au>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EqKind {
+    Peak,
+    Low,
+    High,
+    Allpass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShapeKind {
+    Tanh,
+    Hard,
+    Fold,
+}
+
+/// Eingänge des Kompressors (Schwelle, Knie, Nachpegel in dB; Zeiten in Sekunden)
+pub struct CompArgs {
+    pub x: Rc<Au>,
+    pub side: Rc<Au>,
+    pub threshold: Rc<Au>,
+    pub ratio: Rc<Au>,
+    pub attack: Rc<Au>,
+    pub release: Rc<Au>,
+    pub knee: Rc<Au>,
+    pub makeup: Rc<Au>,
 }
 
 #[derive(Clone)]
@@ -106,6 +146,7 @@ enum K {
     Const(f64),
     Gate,
     Input,
+    Input2,
     Ctl(SigV),
     Bin(Op, usize, Dim, usize, Dim),
     Neg(usize),
@@ -120,6 +161,13 @@ enum K {
     Echo { x: usize, fb: usize },
     Hall(usize),
     Limit(usize),
+    Level(usize, usize, usize),
+    Comp { x: usize, side: usize, a: [usize; 6] },
+    Width(usize, usize),
+    Eq(EqKind, usize, usize, usize, usize),
+    Shape(ShapeKind, usize, usize),
+    Crush(usize, usize),
+    Resample(usize, usize),
 }
 
 #[derive(Default)]
@@ -144,12 +192,20 @@ pub struct Proc {
     vals: Vec<P2>,
     start_bars: f64,
     bars_per_s: f64,
+    side: Option<Vec<P2>>,
+    cur: usize,
 }
 
 impl Proc {
+    /// Zweiter Eingang (Sidechain-Spur), Index wie beim ersten Eingang.
+    pub fn with_side(mut self, side: Vec<P2>) -> Proc {
+        self.side = Some(side);
+        self
+    }
+
     /// `start_bars`: Beginn der Stimme in Songzeit; `bars_per_s`: Takte je Sekunde.
     pub fn new(root: &Rc<Au>, start_bars: f64, bars_per_s: f64) -> Proc {
-        let mut p = Proc { nodes: vec![], out: 0, vals: vec![], start_bars, bars_per_s };
+        let mut p = Proc { nodes: vec![], out: 0, vals: vec![], start_bars, bars_per_s, side: None, cur: 0 };
         let mut memo = HashMap::new();
         p.out = p.add(root, &mut memo);
         let salt = start_bars.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -176,6 +232,7 @@ impl Proc {
             Au::Const(v) => K::Const(*v),
             Au::Gate => K::Gate,
             Au::Input => K::Input,
+            Au::Input2 => K::Input2,
             Au::Ctl(s) => K::Ctl(s.clone()),
             Au::Bin(op, x, dx, y, dy) => K::Bin(*op, self.add(x, memo), *dx, self.add(y, memo), *dy),
             Au::Neg(x) => K::Neg(self.add(x, memo)),
@@ -209,6 +266,26 @@ impl Proc {
                 K::Hall(self.add(x, memo))
             }
             Au::Limit(x) => K::Limit(self.add(x, memo)),
+            Au::Level(x, a, d) => K::Level(self.add(x, memo), self.add(a, memo), self.add(d, memo)),
+            Au::Comp(c) => K::Comp {
+                x: self.add(&c.x, memo),
+                side: self.add(&c.side, memo),
+                a: [
+                    self.add(&c.threshold, memo),
+                    self.add(&c.ratio, memo),
+                    self.add(&c.attack, memo),
+                    self.add(&c.release, memo),
+                    self.add(&c.knee, memo),
+                    self.add(&c.makeup, memo),
+                ],
+            },
+            Au::Width(x, a) => K::Width(self.add(x, memo), self.add(a, memo)),
+            Au::Eq(k, x, c, q, g) => {
+                K::Eq(*k, self.add(x, memo), self.add(c, memo), self.add(q, memo), self.add(g, memo))
+            }
+            Au::Shape(k, x, d) => K::Shape(*k, self.add(x, memo), self.add(d, memo)),
+            Au::Crush(x, n) => K::Crush(self.add(x, memo), self.add(n, memo)),
+            Au::Resample(x, f) => K::Resample(self.add(x, memo), self.add(f, memo)),
         };
         self.nodes.push((k, st));
         let i = self.nodes.len() - 1;
@@ -232,6 +309,7 @@ impl Proc {
         for s in 0..n {
             let gate = if from + s < gate_n { 1.0 } else { 0.0 };
             let tsec = (from + s) as f64 / SR;
+            self.cur = from + s;
             for i in 0..self.nodes.len() {
                 let v = self.step(i, gate, tsec, input.and_then(|b| b.get(from + s)).copied().unwrap_or([0.0; 2]));
                 // Eine entgleiste Stimme darf die Mischung nicht zerstören.
@@ -251,6 +329,7 @@ impl Proc {
             K::Const(v) => [*v; 2],
             K::Gate => [gate; 2],
             K::Input => input,
+            K::Input2 => self.side.as_ref().and_then(|b| b.get(self.cur)).copied().unwrap_or([0.0; 2]),
             K::Ctl(sig) => {
                 let t = quant(self.start_bars + tsec * self.bars_per_s);
                 let v = sig.at(t).and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -420,6 +499,120 @@ impl Proc {
                 [xin[0] * 0.7 + wet[0] * 0.8, xin[1] * 0.7 + wet[1] * 0.8]
             }
             K::Limit(x) => [vals[*x][0].tanh(), vals[*x][1].tanh()],
+            K::Level(x, a, d) => {
+                let rect = vals[*x][0].abs().max(vals[*x][1].abs());
+                let t = if rect > st.val { m(*a) } else { m(*d) };
+                let c = (-1.0 / (t.max(1e-5) * SR)).exp();
+                st.val = c * st.val + (1.0 - c) * rect;
+                [st.val; 2]
+            }
+            K::Comp { x, side, a } => {
+                let (thr, ratio, att, rel, knee, makeup) =
+                    (m(a[0]), m(a[1]).max(1.0), m(a[2]), m(a[3]), m(a[4]), m(a[5]));
+                let rect = vals[*side][0].abs().max(vals[*side][1].abs());
+                let t = if rect > st.val { att } else { rel };
+                let c = (-1.0 / (t.max(1e-5) * SR)).exp();
+                st.val = c * st.val + (1.0 - c) * rect;
+                let lv = 20.0 * st.val.max(1e-9).log10();
+                let over = lv - thr;
+                let slope = 1.0 / ratio - 1.0;
+                // weiches Knie um die Schwelle
+                let red = if 2.0 * over < -knee {
+                    0.0
+                } else if knee > 0.0 && 2.0 * over.abs() <= knee {
+                    slope * (over + knee / 2.0).powi(2) / (2.0 * knee)
+                } else {
+                    slope * over
+                };
+                let g = 10f64.powf((red + makeup) / 20.0);
+                [vals[*x][0] * g, vals[*x][1] * g]
+            }
+            K::Width(x, a) => {
+                let (l, r) = (vals[*x][0], vals[*x][1]);
+                let (mid, side) = ((l + r) / 2.0, (l - r) / 2.0 * m(*a));
+                [mid + side, mid - side]
+            }
+            K::Eq(kind, x, c, q, g) => {
+                let fc = m(*c).clamp(10.0, SR * 0.45);
+                let q = m(*q).clamp(0.05, 30.0);
+                let a_lin = 10f64.powf(m(*g) / 40.0);
+                let w0 = std::f64::consts::TAU * fc / SR;
+                let (sn, cs) = w0.sin_cos();
+                let al = sn / (2.0 * q);
+                let beta = 2.0 * a_lin.sqrt() * al;
+                let ((b0, b1, b2), (a0, a1, a2)) = match kind {
+                    EqKind::Allpass => ((1.0 - al, -2.0 * cs, 1.0 + al), (1.0 + al, -2.0 * cs, 1.0 - al)),
+                    EqKind::Peak => (
+                        (1.0 + al * a_lin, -2.0 * cs, 1.0 - al * a_lin),
+                        (1.0 + al / a_lin, -2.0 * cs, 1.0 - al / a_lin),
+                    ),
+                    EqKind::Low => (
+                        (
+                            a_lin * ((a_lin + 1.0) - (a_lin - 1.0) * cs + beta),
+                            2.0 * a_lin * ((a_lin - 1.0) - (a_lin + 1.0) * cs),
+                            a_lin * ((a_lin + 1.0) - (a_lin - 1.0) * cs - beta),
+                        ),
+                        (
+                            (a_lin + 1.0) + (a_lin - 1.0) * cs + beta,
+                            -2.0 * ((a_lin - 1.0) + (a_lin + 1.0) * cs),
+                            (a_lin + 1.0) + (a_lin - 1.0) * cs - beta,
+                        ),
+                    ),
+                    EqKind::High => (
+                        (
+                            a_lin * ((a_lin + 1.0) + (a_lin - 1.0) * cs + beta),
+                            -2.0 * a_lin * ((a_lin - 1.0) + (a_lin + 1.0) * cs),
+                            a_lin * ((a_lin + 1.0) + (a_lin - 1.0) * cs - beta),
+                        ),
+                        (
+                            (a_lin + 1.0) - (a_lin - 1.0) * cs + beta,
+                            2.0 * ((a_lin - 1.0) - (a_lin + 1.0) * cs),
+                            (a_lin + 1.0) - (a_lin - 1.0) * cs - beta,
+                        ),
+                    ),
+                };
+                let (b0, b1, b2, a1, a2) = (b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
+                let mut out = [0.0; 2];
+                for ch in 0..2 {
+                    let xin = vals[*x][ch];
+                    let y = b0 * xin + st.z[ch][0];
+                    st.z[ch][0] = b1 * xin - a1 * y + st.z[ch][1];
+                    st.z[ch][1] = b2 * xin - a2 * y;
+                    out[ch] = y;
+                }
+                out
+            }
+            K::Shape(kind, x, d) => {
+                let g = 10f64.powf(m(*d) / 20.0);
+                let f = |v: f64| match kind {
+                    ShapeKind::Tanh => (v * g).tanh(),
+                    ShapeKind::Hard => (v * g).clamp(-1.0, 1.0) * 10f64.powf(-m(*d) / 40.0),
+                    ShapeKind::Fold => {
+                        let u = (v * g + 1.0).rem_euclid(4.0);
+                        if u < 2.0 {
+                            u - 1.0
+                        } else {
+                            3.0 - u
+                        }
+                    }
+                };
+                [f(vals[*x][0]), f(vals[*x][1])]
+            }
+            K::Crush(x, n) => {
+                // Stufen symmetrisch um 0 (0 liegt immer auf einer Stufe): k Stufen je Seite
+                let k = ((m(*n).max(2.0) - 1.0) / 2.0).max(0.5);
+                let f = |v: f64| (v.clamp(-1.0, 1.0) * k).round() / k;
+                [f(vals[*x][0]), f(vals[*x][1])]
+            }
+            K::Resample(x, f) => {
+                st.phase += m(*f).max(1.0) / SR;
+                if st.phase >= 1.0 || !st.init {
+                    st.phase = st.phase.fract();
+                    st.y = vals[*x];
+                    st.init = true;
+                }
+                st.y
+            }
         }
     }
 }
@@ -449,6 +642,8 @@ pub enum Track {
     Sum(Vec<Rc<Track>>),
     /// Wirkung: Graph mit `Au::Input`, gespeist von der Spur
     Fx(Rc<Track>, Rc<Au>),
+    /// Wirkung mit zweiter Spur als Nebeneingang (`Au::Input2`)
+    Fx2(Rc<Track>, Rc<Track>, Rc<Au>),
 }
 
 pub type Buf = Vec<P2>;
@@ -496,6 +691,12 @@ impl Track {
                     add_into(&mut acc, &t.render(secs, limit, bar_s, from)?, 0);
                 }
                 Ok(acc)
+            }
+            Track::Fx2(t, side, g) => {
+                let b = t.render(secs, limit, bar_s, from)?;
+                let sb = side.render(secs, limit, bar_s, from)?;
+                let mut p = Proc::new(g, from, 1.0 / bar_s).with_side(sb);
+                Ok(p.run(b.len(), b.len(), Some(&b)))
             }
             Track::Fx(t, g) => {
                 let b = t.render(secs, limit, bar_s, from)?;

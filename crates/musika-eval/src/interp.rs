@@ -1,6 +1,6 @@
 //! Ausdrücke auswerten. Verweise laufen nur über IDs.
 use crate::arith::{arith, neg, op_of, plain, to_ratio, Op, R};
-use crate::audio::{add_into, Au, AuV, Buf, FiltKind, Form, Proc, Track, SR};
+use crate::audio::{add_into, Au, AuV, Buf, CompArgs, EqKind, FiltKind, Form, Proc, ShapeKind, Track, SR};
 use crate::pat::{floor_t, hash01, one, Pat};
 use crate::value::{Event, FlowV, FuncV, ListV, ScaleKind, Sect, SigV, Value};
 use musika_core::{
@@ -392,7 +392,24 @@ impl Interp {
         }
         if matches!(
             b,
-            B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Glätten | B::Hall | B::Echo | B::Begrenzen | B::Pan
+            B::Tiefpass
+                | B::Hochpass
+                | B::Bandpass
+                | B::Kerbe
+                | B::Allpass
+                | B::Equalizer
+                | B::Tiefregal
+                | B::Hochregal
+                | B::Glätten
+                | B::Hall
+                | B::Echo
+                | B::Begrenzen
+                | B::Pan
+                | B::Sättigen
+                | B::Verzerren
+                | B::Falten
+                | B::Stufen
+                | B::Abtastrate
         ) {
             if let Some(Value::List(l)) = self.arg(&args, P::In)? {
                 let mut out = vec![];
@@ -480,6 +497,137 @@ impl Interp {
                     _ => FiltKind::Notch,
                 };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Filt(kind, x, c, q))
+            }
+            B::Allpass | B::Equalizer | B::Tiefregal | B::Hochregal => {
+                let c = rc(&self.need(&args, P::Grenze)?)?;
+                let default_q = if b == B::Allpass { 0.7 } else { 1.0 };
+                let q = match self.arg(&args, P::Güte)? {
+                    Some(q) => rc(&q)?,
+                    None => Rc::new(Au::Const(default_q)),
+                };
+                let g = match self.arg(&args, P::Gewinn)? {
+                    Some(g) => rc(&g)?,
+                    None => Rc::new(Au::Const(0.0)),
+                };
+                let kind = match b {
+                    B::Allpass => EqKind::Allpass,
+                    B::Equalizer => EqKind::Peak,
+                    B::Tiefregal => EqKind::Low,
+                    _ => EqKind::High,
+                };
+                self.fx(&self.need(&args, P::In)?, |x| Au::Eq(kind, x, c, q, g))
+            }
+            B::PegelFn => {
+                let t = |p: P, d: f64| -> R<Rc<Au>> {
+                    Ok(match self.arg(&args, p)? {
+                        Some(v) => rc(&v)?,
+                        None => Rc::new(Au::Const(d)),
+                    })
+                };
+                let (a, d) = (t(P::An, 0.005)?, t(P::Ab, 0.1)?);
+                self.fx(&self.need(&args, P::In)?, |x| Au::Level(x, a, d))
+            }
+            B::Kompressor => {
+                let t = |p: P, d: f64| -> R<Rc<Au>> {
+                    Ok(match self.arg(&args, p)? {
+                        Some(v) => rc(&v)?,
+                        None => Rc::new(Au::Const(d)),
+                    })
+                };
+                let side = self.arg(&args, P::Seite)?;
+                let input = self.need(&args, P::In)?;
+                // Sidechain mit einer Spur: beide Spuren werden gerendert, die zweite speist `Au::Input2`
+                let side_track = match (&side, &input) {
+                    (Some(Value::Track(s)), Value::Track(_)) => Some(s.clone()),
+                    (Some(Value::Track(_)), _) => {
+                        return Err("compressor: a track as `side` needs a track as `in`".into());
+                    }
+                    _ => None,
+                };
+                let side = match &side {
+                    Some(Value::Track(_)) => Some(Rc::new(Au::Input2)),
+                    Some(s) => Some(rc(s)?),
+                    None => None,
+                };
+                let (threshold, ratio, attack, release, knee, makeup) = (
+                    t(P::Schwelle, -18.0)?,
+                    t(P::Verhältnis, 4.0)?,
+                    t(P::An, 0.005)?,
+                    t(P::Release, 0.1)?,
+                    t(P::Knie, 6.0)?,
+                    t(P::Nachpegel, 0.0)?,
+                );
+                let build = |x: Rc<Au>| {
+                    Au::Comp(Box::new(CompArgs {
+                        side: side.unwrap_or_else(|| x.clone()),
+                        x,
+                        threshold,
+                        ratio,
+                        attack,
+                        release,
+                        knee,
+                        makeup,
+                    }))
+                };
+                match (&input, side_track) {
+                    (Value::Track(t), Some(st)) => {
+                        Ok(Value::Track(Rc::new(Track::Fx2(t.clone(), st, Rc::new(build(Rc::new(Au::Input)))))))
+                    }
+                    _ => self.fx(&input, build),
+                }
+            }
+            B::Breite => {
+                let a = match self.arg(&args, P::Anteil)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(1.0)),
+                };
+                let input = self.need(&args, P::In)?;
+                // ein Paar aus `pan`: Mitte/Seite über Rechenknoten; sonst auf dem Stereobild des Graphen
+                if let Value::List(l) = &input {
+                    if let [lv, rv] = l.items.as_slice() {
+                        let (l, r) = (rc(lv)?, rc(rv)?);
+                        let n = Dim::NONE;
+                        let bin = |op, x: &Rc<Au>, y: &Rc<Au>| Rc::new(Au::Bin(op, x.clone(), n, y.clone(), n));
+                        let half = Rc::new(Au::Const(0.5));
+                        let mid = bin(Op::Mul, &bin(Op::Add, &l, &r), &half);
+                        let side = bin(Op::Mul, &bin(Op::Mul, &bin(Op::Sub, &l, &r), &half), &a);
+                        return Ok(Value::list(vec![
+                            mk(Au::Bin(Op::Add, mid.clone(), n, side.clone(), n), n),
+                            mk(Au::Bin(Op::Sub, mid, n, side, n), n),
+                        ]));
+                    }
+                }
+                self.fx(&input, |x| Au::Width(x, a))
+            }
+            B::Sättigen | B::Verzerren | B::Falten => {
+                let (kind, default_drive) = match b {
+                    B::Sättigen => (ShapeKind::Tanh, 0.0),
+                    B::Verzerren => (ShapeKind::Hard, 12.0),
+                    _ => (ShapeKind::Fold, 6.0),
+                };
+                if self.arg(&args, P::Form)?.is_some() {
+                    return Err("saturate: custom shapes are not built yet; leave out `shape`".into());
+                }
+                let d = match self.arg(&args, P::Antrieb)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(default_drive)),
+                };
+                // `distort` gleicht den Pegel im Abtastwert um die halbe Vorverstärkung aus (im Knoten)
+                self.fx(&self.need(&args, P::In)?, |x| Au::Shape(kind, x, d))
+            }
+            B::Stufen => {
+                let n = match self.arg(&args, P::Anzahl)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(16.0)),
+                };
+                self.fx(&self.need(&args, P::In)?, |x| Au::Crush(x, n))
+            }
+            B::Abtastrate => {
+                let f = match self.arg(&args, P::Frequenz)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(8000.0)),
+                };
+                self.fx(&self.need(&args, P::In)?, |x| Au::Resample(x, f))
             }
             B::Pan => {
                 let l = rc(&self.need(&args, P::Lage)?)?;
