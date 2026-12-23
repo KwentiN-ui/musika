@@ -107,7 +107,7 @@ builtin_enum! {
     Eq "==" "in b", Ne "!=" "in b", Lt "<" "in b", Gt ">" "in b", Le "<=" "in b", Ge ">=" "in b",
     // Konstanten
     Dur "major" "", Moll "minor" "", PentatonikDur "major_pentatonic" "", PentatonikMoll "minor_pentatonic" "", Dorisch "dorian" "", Mixolydisch "mixolydian" "",
-    Phrygisch "phrygian" "", Lydisch "lydian" "", Pi "pi" "", Fortschritt "progress" "",
+    Phrygisch "phrygian" "", Lydisch "lydian" "", Pi "pi" "", Fortschritt "progress" "", BehälterLänge "length" "", Instanz "instance" "",
     // Quellen
     Kurve "curve" "points", Folge "sequence" "list", Aufnahme "recording" "$file", Regler "knob" "default",
     Noten "notes" "items...", Anordnung "arrangement" "list", Bei "at" "time value",
@@ -125,7 +125,7 @@ builtin_enum! {
     Wählen "pick" "index of", Skala "scale" "root kind", Tonhöhe "pitch" "index key",
     // Listen und Bündel
     Summe "sum" "in", Mittel "mean" "in", Drehen "rotate" "in n", Umsortieren "reorder" "in index",
-    Länge "length" "in", Ändern "change" "in ..", Nur "only" "in #fields...", Ohne "without" "in #fields...",
+    Länge "count" "in", Ändern "change" "in ..", Nur "only" "in #fields...", Ohne "without" "in #fields...",
     AmEnde "at_end" "in duration ..", AmAnfang "at_start" "in duration ..", Jeder "each" "in f",
     Ersetzen "replace" "in from to? replacement", Überlagern "overlay" "in b",
     // Erzeuger

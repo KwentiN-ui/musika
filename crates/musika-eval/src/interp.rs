@@ -44,6 +44,8 @@ pub struct Interp {
     active: RefCell<Vec<Id<musika_core::Def>>>,
     /// Länge des Behälters (Abschnitts), in dem gerade Felder gerechnet werden: `ramp` läuft darüber.
     ambient_len: RefCell<Option<Time>>,
+    /// Nummer des Abschnitts unter gleichen Quelldefinitionen im Ablauf (ab 1), solange er ausgewertet wird
+    ambient_instance: RefCell<Option<i64>>,
 }
 
 type Args = Vec<(ParamKey, Src)>;
@@ -55,6 +57,7 @@ impl Interp {
             cache: RefCell::new(HashMap::new()),
             active: RefCell::new(vec![]),
             ambient_len: RefCell::new(None),
+            ambient_instance: RefCell::new(None),
         })
     }
 
@@ -76,6 +79,24 @@ impl Interp {
         let v = v?;
         self.cache.borrow_mut().insert(id, v.clone());
         Ok(v)
+    }
+
+    /// Liest der Ausdruck (auch über Definitionen, auf die er verweist) `instance`?
+    fn reads_instance(&self, n: &Node, seen: &mut Vec<Id<musika_core::Def>>) -> bool {
+        if matches!(n.expr, Expr::Builtin(musika_core::BuiltinId::Instanz)) {
+            return true;
+        }
+        if let Expr::Def(id) = &n.expr {
+            if !seen.contains(id) {
+                seen.push(*id);
+                if let Some(d) = self.project.def(*id) {
+                    if self.reads_instance(&d.body, seen) {
+                        return true;
+                    }
+                }
+            }
+        }
+        n.children().into_iter().any(|c| self.reads_instance(c, seen))
     }
 
     pub fn eval(self: &Rc<Self>, n: &Arc<Node>, env: &Env) -> R {
@@ -569,6 +590,18 @@ impl Interp {
                 let seed = self.need(&args, P::Saat)?.as_f64().ok_or("seed must be a number")? as u64;
                 Ok(Value::Sig(SigV::new(move |t| Some(plain(hash01(seed, t, 0))))))
             }
+            B::BehälterLänge => {
+                let len = (*self.ambient_len.borrow()).unwrap_or_else(one);
+                Ok(Value::Sig(SigV::new(move |_| Some(Value::Takt(len)))))
+            }
+            B::Instanz => {
+                let k = *self.ambient_instance.borrow();
+                Ok(Value::Sig(SigV::new(move |t| Some(Value::Int(k.unwrap_or(floor_t(t) + 1))))))
+            }
+            B::Länge => match self.need(&args, P::In)? {
+                Value::List(l) => Ok(Value::Int(l.items.len() as i64)),
+                v => Err(format!("count needs a list, found {}", v.kind())),
+            },
             B::Fortschritt => {
                 let len = *self.ambient_len.borrow();
                 Ok(Value::Sig(SigV::new(move |t| Some(plain(progress_at(len, t))))))
@@ -645,7 +678,26 @@ impl Interp {
                         },
                         _ => vec![],
                     };
-                    return build_flow(&l.items, &labels);
+                    // `instance`: Abschnitte, die es lesen, werden je Vorkommen einer Quelldefinition neu ausgewertet
+                    let mut items = l.items.clone();
+                    if let Some(Src::Node(n, _)) = Self::raw(&args, P::Liste) {
+                        if let Some((src, _)) = musika_core::check::flow_source(n) {
+                            let mut seen: std::collections::HashMap<Id<musika_core::Def>, i64> = Default::default();
+                            for (i, it) in src.iter().enumerate().take(items.len()) {
+                                let Expr::Def(id) = &it.value.expr else { continue };
+                                let k = seen.entry(*id).or_insert(0);
+                                *k += 1;
+                                let Some(def) = self.project.def(*id).cloned() else { continue };
+                                if self.reads_instance(&def.body, &mut vec![*id]) {
+                                    let saved = self.ambient_instance.replace(Some(*k));
+                                    let v = self.eval(&def.body, &Env::default());
+                                    *self.ambient_instance.borrow_mut() = saved;
+                                    items[i] = v?;
+                                }
+                            }
+                        }
+                    }
+                    return build_flow(&items, &labels);
                 }
                 let parts: Vec<Pat> = l.items.iter().map(to_pat).collect::<R<_>>()?;
                 let n = parts.len() as i64;
