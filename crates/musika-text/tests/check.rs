@@ -271,3 +271,17 @@ fn feedback_through_delay_or_integral_is_allowed_but_a_loop_inside_is_not() {
     let wrong = "tempo = 120\nv = integral(-1 * x, start: 3)\nx = integral(v)\n";
     assert!(!typed(wrong).2.is_empty());
 }
+
+#[test]
+fn levels_scale_like_intervals_and_gain_amplifies() {
+    assert_eq!(ty("a = 0.5 * 24 dB", "a"), "level");
+    assert_eq!(ty("a = 24 dB * ramp(0, 1)", "a"), "signal (level)");
+    assert_eq!(ty("a = 12 dB / 6 dB", "a"), "number without unit");
+    assert!(report("a = 6 dB * 6 dB").contains("not defined"));
+    assert_eq!(ty("a = sine(440 Hz) | gain(-6 dB)", "a"), "signal (number without unit)");
+    assert_eq!(ty("a = gain(1, -6 dB)", "a"), "number without unit");
+    assert_eq!(ty("a = to_db(0.5)", "a"), "level");
+    // ein Pegel ist kein Faktor
+    let r = report("a = sine(440 Hz) | echo(feedback: -6 dB)");
+    assert!(r.contains("gain("), "{r}");
+}

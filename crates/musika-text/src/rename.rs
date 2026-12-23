@@ -157,9 +157,9 @@ mod tests {
     #[test]
     fn fields_are_renamed_in_all_bundles_and_access() {
         let (l, c) = at(SRC, "level", 0);
-        let (out, plan) = rename("", SRC, l, c, "gain").unwrap();
+        let (out, plan) = rename("", SRC, l, c, "volume").unwrap();
         assert_eq!(plan.kind, Kind::Field);
-        assert!(out.contains("gain: 1") && out.contains("change(gain: 2)") && out.contains("flow.gain"), "{out}");
+        assert!(out.contains("volume: 1") && out.contains("change(volume: 2)") && out.contains("flow.volume"), "{out}");
         assert!(!out.contains("level"));
     }
 

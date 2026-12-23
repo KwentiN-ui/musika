@@ -195,11 +195,7 @@ pub fn ar(op: Op, x: f64, dx: Dim, y: f64, dy: Dim) -> f64 {
                 _ => x + s * y,
             }
         }
-        Op::Mul => match (dx, dy) {
-            (Dim::Level, Dim::NONE) => 10f64.powf(x / 20.0) * y,
-            (Dim::NONE, Dim::Level) => 10f64.powf(y / 20.0) * x,
-            _ => x * y,
-        },
+        Op::Mul => x * y,
         Op::Div => {
             if y == 0.0 {
                 0.0
@@ -251,6 +247,37 @@ enum K {
     Resample(usize, usize),
 }
 
+impl K {
+    /// Knoten, deren Wert dieser im selben Schritt braucht (ohne die Schreibkanten der Kreise).
+    fn deps(&self) -> Vec<usize> {
+        match self {
+            K::Const(_) | K::Gate | K::Input | K::Input2 | K::Ctl(_) | K::Noise => vec![],
+            K::Bin(_, a, _, b, _)
+            | K::Abfall(a, b)
+            | K::Smooth(a, b)
+            | K::Pan(a, b)
+            | K::Width(a, b)
+            | K::Shape(_, a, b)
+            | K::Crush(a, b)
+            | K::Resample(a, b)
+            | K::Delay(a, b, _) => vec![*a, *b],
+            K::Neg(a) | K::Osc(_, a) | K::Hall(a) | K::Limit(a) | K::DelayOut(a, _) | K::IntOut(a) => vec![*a],
+            K::Adsr { gate, a, d, s, r } => vec![*gate, *a, *d, *s, *r],
+            K::Filt(_, a, b, c) | K::Level(a, b, c) => vec![*a, *b, *c],
+            K::Eq(_, a, b, c, d) => vec![*a, *b, *c, *d],
+            K::Sum(v) => v.clone(),
+            K::Echo { x, fb } => vec![*x, *fb],
+            K::Phaser { x, rate, center, fb, mix, .. } => vec![*x, *rate, *center, *fb, *mix],
+            K::Chorus { x, rate, mix, .. } => vec![*x, *rate, *mix],
+            K::Comp { x, side, a } => {
+                let mut v = vec![*x, *side];
+                v.extend(a.iter());
+                v
+            }
+        }
+    }
+}
+
 /// Liest `d` Abtastwerte zurück (linear interpoliert); der neueste Wert liegt bei `pos`.
 fn delay_read(buf: &[f64], pos: usize, d: f64) -> P2 {
     let n = buf.len() / 2;
@@ -289,9 +316,18 @@ pub struct Proc {
     pending: Vec<(Rc<Au>, usize, bool)>,
     /// Schreibstellen am Schrittende: (Knoten der Verzögerung, Knoten des Eingangs)
     sinks: Vec<(usize, usize, bool)>,
-    /// Abtastrate dieses Graphen (Überabtastung bei Integralen im Kreis)
-    sr: f64,
+    /// Überabtastung des Verbunds (Integrale); der Rest des Graphen rechnet mit der Abtastrate
     os: usize,
+    /// Abtastrate je Knoten
+    node_sr: Vec<f64>,
+    /// im Verbund (rechnet in jedem Teilschritt)
+    group: Vec<bool>,
+    /// hängt vom Verbund ab, gehört aber nicht dazu (rechnet nach dem Herunterteilen)
+    down: Vec<bool>,
+    acc: Vec<P2>,
+    /// letzter gültiger Ausgangswert und verbleibende Ausblendung nach einem Abbruch
+    last_out: P2,
+    fade: usize,
     resolving: Vec<*const Au>,
     dead: bool,
     /// Ein Knoten lieferte keine endliche Zahl
@@ -332,8 +368,13 @@ impl Proc {
             resolving: vec![],
             dead: false,
             bad: false,
-            sr: SR * os as f64,
             os,
+            node_sr: vec![],
+            group: vec![],
+            down: vec![],
+            acc: vec![],
+            last_out: [0.0; 2],
+            fade: 0,
         };
         let mut memo = HashMap::new();
         p.out = p.add(root, &mut memo);
@@ -341,6 +382,7 @@ impl Proc {
             let xi = p.add(&x, &mut memo);
             p.sinks.push((d, xi, int));
         }
+        p.sinks.sort_by_key(|(d, _, int)| (*int, *d));
         let salt = start_bars.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15);
         for (_, st) in &mut p.nodes {
             st.rng ^= salt;
@@ -349,7 +391,36 @@ impl Proc {
             }
         }
         p.vals = vec![[0.0; 2]; p.nodes.len()];
+        p.classify();
         p
+    }
+
+    /// Verbund bestimmen: Zustandsknoten (Integrale) und alles, was zwischen ihnen und den Schreibstellen liegt;
+    /// dazu die Knoten, die nur davon abhängen (`down`). Alles andere rechnet einmal je Abtastwert.
+    fn classify(&mut self) {
+        let n = self.nodes.len();
+        let deps: Vec<Vec<usize>> = self.nodes.iter().map(|(k, _)| k.deps()).collect();
+        let root = |k: &K| if self.os > 1 { matches!(k, K::IntOut(_)) } else { matches!(k, K::DelayOut(..)) };
+        let mut desc = vec![false; n];
+        for i in 0..n {
+            desc[i] = root(&self.nodes[i].0) || deps[i].iter().any(|&d| desc[d]);
+        }
+        let mut anc = vec![false; n];
+        for (_, xi, _) in &self.sinks {
+            anc[*xi] = true;
+        }
+        for i in (0..n).rev() {
+            if anc[i] {
+                for &d in &deps[i] {
+                    anc[d] = true;
+                }
+            }
+        }
+        self.group = (0..n).map(|i| root(&self.nodes[i].0) || (desc[i] && anc[i])).collect();
+        self.down = (0..n).map(|i| desc[i] && !self.group[i]).collect();
+        let hi = SR * self.os as f64;
+        self.node_sr = self.group.iter().map(|g| if *g { hi } else { SR }).collect();
+        self.acc = vec![[0.0; 2]; n];
     }
 
     fn add(&mut self, a: &Rc<Au>, memo: &mut HashMap<*const Au, usize>) -> usize {
@@ -388,7 +459,7 @@ impl Proc {
                 K::IntOut(si)
             }
             Au::DelayLoop(x, t, max) => {
-                st.bufs.push((vec![0.0; ((max * self.sr) as usize + 3) * 2], 0));
+                st.bufs.push((vec![0.0; ((max * SR * self.os as f64) as usize + 3) * 2], 0));
                 let ti = self.add(t, memo);
                 let me = self.nodes.len();
                 self.pending.push((x.clone(), me, false));
@@ -416,26 +487,26 @@ impl Proc {
             Au::Pan(x, l) => K::Pan(self.add(x, memo), self.add(l, memo)),
             Au::Sum(v) => K::Sum(v.iter().map(|x| self.add(x, memo)).collect()),
             Au::Echo { x, secs, fb } => {
-                let n = ((secs * self.sr) as usize).max(1);
+                let n = ((secs * SR * self.os as f64) as usize).max(1);
                 st.bufs.push((vec![0.0; n * 2], 0));
                 K::Echo { x: self.add(x, memo), fb: self.add(fb, memo) }
             }
             Au::Hall(x, size) => {
                 let size = size.clamp(0.1, 2.0);
                 for ms in [29.7, 37.1, 41.1, 43.7] {
-                    st.bufs.push((vec![0.0; ((ms * size / 1000.0 * self.sr) as usize).max(2) * 2], 0));
+                    st.bufs.push((vec![0.0; ((ms * size / 1000.0 * SR * self.os as f64) as usize).max(2) * 2], 0));
                 }
                 for ms in [5.0, 1.7] {
-                    st.bufs.push((vec![0.0; ((ms / 1000.0 * self.sr) as usize).max(2) * 2], 0));
+                    st.bufs.push((vec![0.0; ((ms / 1000.0 * SR * self.os as f64) as usize).max(2) * 2], 0));
                 }
                 K::Hall(self.add(x, memo))
             }
             Au::Delay(x, t, max) => {
-                st.bufs.push((vec![0.0; ((max * self.sr) as usize + 3) * 2], 0));
+                st.bufs.push((vec![0.0; ((max * SR * self.os as f64) as usize + 3) * 2], 0));
                 K::Delay(self.add(x, memo), self.add(t, memo), *max)
             }
             Au::Chorus(c) => {
-                st.bufs.push((vec![0.0; (((c.delay + c.depth) * self.sr) as usize + 3) * 2], 0));
+                st.bufs.push((vec![0.0; (((c.delay + c.depth) * SR * self.os as f64) as usize + 3) * 2], 0));
                 K::Chorus {
                     x: self.add(&c.x, memo),
                     rate: self.add(&c.rate, memo),
@@ -487,7 +558,7 @@ impl Proc {
 
     /// Längste Verzögerung im Graphen in Abtastwerten (Echo, Hall).
     pub fn max_delay_samples(&self) -> usize {
-        self.nodes.iter().flat_map(|(_, st)| st.bufs.iter().map(|(b, _)| b.len() / 2)).max().unwrap_or(0)
+        self.nodes.iter().flat_map(|(_, st)| st.bufs.iter().map(|(b, _)| b.len() / 2 / self.os)).max().unwrap_or(0)
     }
 
     /// `n` Abtastwerte rechnen; das Tor ist für die ersten `gate_n` Abtastwerte an. `input` speist `Au::Input`.
@@ -498,96 +569,146 @@ impl Proc {
     /// Abtastwerte `from..from+n` rechnen (der Zustand läuft zwischen den Aufrufen weiter).
     pub fn run_chunk(&mut self, from: usize, n: usize, gate_n: usize, input: Option<&[P2]>) -> Vec<P2> {
         let mut out = Vec::with_capacity(n);
+        let os = self.os;
+        let looped = !self.sinks.is_empty();
         for s in 0..n {
+            if self.dead {
+                // Ausblendung ab dem letzten gültigen Wert, danach Stille
+                let g = self.fade as f64 / (0.005 * SR);
+                out.push([self.last_out[0] * g, self.last_out[1] * g]);
+                self.fade = self.fade.saturating_sub(1);
+                continue;
+            }
             let gate = if from + s < gate_n { 1.0 } else { 0.0 };
             let inp = input.and_then(|b| b.get(from + s)).copied().unwrap_or([0.0; 2]);
             self.cur = from + s;
-            let mut acc = [0.0; 2];
-            for sub in 0..self.os {
-                let tsec = (from + s) as f64 / SR + sub as f64 / self.sr;
-                if self.dead {
-                    break;
-                }
+            if os > 1 {
+                self.acc.iter_mut().for_each(|a| *a = [0.0; 2]);
+            }
+            for sub in 0..os {
+                let tsec = (from + s) as f64 / SR + sub as f64 / (SR * os as f64);
                 for i in 0..self.nodes.len() {
-                    let v = self.step(i, gate, tsec, inp);
-                    if !(v[0].is_finite() && v[1].is_finite()) {
-                        self.bad = true;
+                    if self.down[i] || (sub > 0 && !self.group[i]) {
+                        continue;
                     }
-                    // Eine entgleiste Stimme darf die Mischung nicht zerstören.
-                    self.vals[i] =
-                        [if v[0].is_finite() { v[0] } else { 0.0 }, if v[1].is_finite() { v[1] } else { 0.0 }];
+                    self.eval_node(i, gate, tsec, inp);
                 }
-                self.finish_step(tsec);
-                if !self.dead {
-                    acc[0] += self.vals[self.out][0];
-                    acc[1] += self.vals[self.out][1];
+                if os > 1 {
+                    for i in 0..self.nodes.len() {
+                        if self.group[i] {
+                            self.acc[i][0] += self.vals[i][0];
+                            self.acc[i][1] += self.vals[i][1];
+                        }
+                    }
+                }
+                if looped && self.finish_step(tsec) {
+                    break;
                 }
             }
             if self.dead {
-                out.push([0.0; 2]);
-                for (_, st) in self.nodes.iter_mut() {
-                    for (b, _) in st.bufs.iter_mut() {
-                        b.fill(0.0);
-                    }
-                }
-                self.vals.fill([0.0; 2]);
+                self.fade = (0.005 * SR) as usize;
+                let g = self.fade as f64 / (0.005 * SR);
+                out.push([self.last_out[0] * g, self.last_out[1] * g]);
                 continue;
             }
-            // Herunterteilen: Mittel über die Teilschritte
-            out.push([acc[0] / self.os as f64, acc[1] / self.os as f64]);
+            // Herunterteilen: Mittel über die Teilschritte, dann der Rest, der vom Verbund abhängt
+            if os > 1 {
+                for i in 0..self.nodes.len() {
+                    if self.group[i] {
+                        self.vals[i] = [self.acc[i][0] / os as f64, self.acc[i][1] / os as f64];
+                    }
+                }
+            }
+            let tsec = (from + s) as f64 / SR;
+            for i in 0..self.nodes.len() {
+                if self.down[i] {
+                    self.eval_node(i, gate, tsec, inp);
+                }
+            }
+            let o = self.vals[self.out];
+            // Schutz vor dem Knall: ein Ausgang über 8 (18 dB über Vollpegel) verlässt den Verbund nicht
+            if looped && !(o[0].abs() <= 8.0 && o[1].abs() <= 8.0) {
+                self.trip(tsec);
+                self.fade = (0.005 * SR) as usize;
+                out.push(self.last_out);
+                continue;
+            }
+            self.last_out = o;
+            out.push(o);
         }
         out
     }
 
-    /// Schrittende: Verzögerungen im Kreis schreiben ihren Eingang, Integrale schreiten fort (in
-    /// Schreibreihenfolge; reine Rechenknoten werden dazwischen mit den neuen Zuständen neu gerechnet).
-    /// Ein Zustand über der Grenze oder keine Zahl stoppt die Stimme.
-    fn finish_step(&mut self, tsec: f64) {
-        let h = 1.0 / self.sr;
-        if self.bad && !self.sinks.is_empty() {
-            self.bad = false;
-            self.dead = true;
-            note(
-                "runaway",
-                format!(
-                    "feedback loop produced no number at bar {:.2}; keep the loop gain below 1 or add damping",
-                    self.start_bars + tsec * self.bars_per_s
-                ),
-            );
-            return;
+    fn eval_node(&mut self, i: usize, gate: f64, tsec: f64, inp: P2) {
+        let v = self.step(i, gate, tsec, inp);
+        if !(v[0].is_finite() && v[1].is_finite()) && self.group[i] {
+            self.bad = true;
         }
+        // Eine entgleiste Stimme darf die Mischung nicht zerstören.
+        self.vals[i] = [if v[0].is_finite() { v[0] } else { 0.0 }, if v[1].is_finite() { v[1] } else { 0.0 }];
+    }
+
+    /// Verbund auf Stille zurücksetzen und einmal melden.
+    fn trip(&mut self, tsec: f64) {
+        self.dead = true;
+        note(
+            "runaway",
+            format!(
+                "feedback loop grew without bound at bar {:.2}; keep the loop gain below 1 or add damping",
+                self.start_bars + tsec * self.bars_per_s
+            ),
+        );
+        for (_, st) in self.nodes.iter_mut() {
+            for (b, _) in st.bufs.iter_mut() {
+                b.fill(0.0);
+            }
+            st.val = 0.0;
+        }
+        self.vals.fill([0.0; 2]);
+    }
+
+    /// Schrittende: Verzögerungen im Kreis schreiben ihren Eingang, Integrale schreiten fort (erst alle
+    /// Verzögerungen, dann die Integrale in der Reihenfolge ihrer Knoten; reine Rechenknoten werden dazwischen
+    /// mit den neuen Zuständen neu gerechnet). Unendlich, keine Zahl oder ein Zustand über 1e9 bricht ab.
+    fn finish_step(&mut self, tsec: f64) -> bool {
+        let h = 1.0 / (SR * self.os as f64);
+        let mut stop = self.bad;
         self.bad = false;
         for j in 0..self.sinks.len() {
             let (d, xi, int) = self.sinks[j];
             let v = self.vals[xi];
-            // Grenze für den Zustand: Verzögerung über 1000; ein Integral darf größere Anfangswerte haben
-            // (Stück 7 startet mit der Winkelgeschwindigkeit), daher 1e6; geprüft wird der neue Zustand
-            let (val, limit) =
-                if int { (self.nodes[d].1.val + h * v[0], 1.0e6) } else { (v[0].abs().max(v[1].abs()), 1000.0) };
-            if !val.is_finite() || val.abs() > limit {
-                self.dead = true;
-                note(
-                    "runaway",
-                    format!(
-                        "feedback loop grew without bound at bar {:.2}; keep the loop gain below 1 or add damping",
-                        self.start_bars + tsec * self.bars_per_s
-                    ),
-                );
-                return;
+            if !(v[0].abs() <= 1e9 && v[1].abs() <= 1e9) {
+                stop = true;
             }
-            if int {
+            if int || stop {
+                continue;
+            }
+            let (buf, pos) = &mut self.nodes[d].1.bufs[0];
+            let n = buf.len() / 2;
+            buf[*pos * 2] = v[0];
+            buf[*pos * 2 + 1] = v[1];
+            *pos = (*pos + 1) % n;
+        }
+        if !stop {
+            for j in 0..self.sinks.len() {
+                let (d, xi, int) = self.sinks[j];
+                if !int {
+                    continue;
+                }
                 let st = &mut self.nodes[d].1;
-                st.val += h * v[0];
+                st.val += h * self.vals[xi][0];
+                if !st.val.is_finite() || st.val.abs() > 1e9 {
+                    stop = true;
+                    break;
+                }
                 self.vals[d] = [st.val; 2];
                 self.refresh_pure();
-            } else {
-                let (buf, pos) = &mut self.nodes[d].1.bufs[0];
-                let n = buf.len() / 2;
-                buf[*pos * 2] = v[0];
-                buf[*pos * 2 + 1] = v[1];
-                *pos = (*pos + 1) % n;
             }
         }
+        if stop {
+            self.trip(tsec);
+        }
+        stop
     }
 
     /// Rechenknoten neu rechnen, die von Integral-Zuständen abhängen (Konstanten, `+ - * /`, Vorzeichen).
@@ -610,7 +731,7 @@ impl Proc {
 
     #[allow(clippy::needless_range_loop)] // Kanäle werden in mehreren Feldern gleichzeitig indiziert
     fn step(&mut self, i: usize, gate: f64, tsec: f64, input: P2) -> P2 {
-        let sr = self.sr;
+        let sr = self.node_sr[i];
         let vals = &self.vals;
         let m = |j: usize| vals[j][0];
         let (k, st) = &mut self.nodes[i];

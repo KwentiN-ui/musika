@@ -44,8 +44,8 @@ impl Dim {
         Some(match (a, b) {
             (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 + s2, t: t1 + t2 },
             (Dim::Interval, Dim::NONE) | (Dim::NONE, Dim::Interval) => Dim::Interval,
-            // Pegel mal Signal verstärkt: das Ergebnis bleibt ein Signal ohne Einheit
-            (Dim::Level, Dim::NONE) | (Dim::NONE, Dim::Level) => Dim::NONE,
+            // dB ist ein Abstand wie `oct`: Zahl mal Pegel skaliert den Pegel (verstärkt wird mit `gain`)
+            (Dim::Level, Dim::NONE) | (Dim::NONE, Dim::Level) => Dim::Level,
             _ => return None,
         })
     }
@@ -55,6 +55,7 @@ impl Dim {
             (Dim::Phys { s: s1, t: t1 }, Dim::Phys { s: s2, t: t2 }) => Dim::Phys { s: s1 - s2, t: t1 - t2 },
             (Dim::Interval, Dim::NONE) => Dim::Interval,
             (Dim::Level, Dim::NONE) => Dim::Level,
+            (Dim::Level, Dim::Level) => Dim::NONE,
             _ => return None,
         })
     }

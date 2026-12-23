@@ -25,6 +25,8 @@ pub struct App {
     pending: Option<u64>,
     autoplay: bool,
     pub status: String,
+    /// Laufzeitmeldungen der letzten Rechnung (z. B. aufgeschaukelte Rückkopplung); bis zur nächsten Rechnung sichtbar
+    pub notes: Vec<String>,
     pub bars: i64,
     /// Ruler/probe scrubbing in progress (last position as fraction of the loop)
     scrub: Option<f32>,
@@ -108,6 +110,7 @@ impl App {
             pending: None,
             autoplay: false,
             status,
+            notes: vec![],
             bars: 8,
             scrub: None,
             buf_bars: 0,
@@ -442,6 +445,9 @@ impl App {
             return;
         }
         let src = join_cells(&self.committed);
+        // Meldungen aus verworfenen oder früheren Rechnungen gelten nicht mehr
+        musika_eval::audio::take_notes();
+        self.notes.clear();
         self.pending = Some(self.worker.submit(&self.lib, &src, self.solo.clone(), self.bars, self.from_bar));
         self.status = "rechnet ...".into();
     }
@@ -498,8 +504,10 @@ impl App {
                     (Some(n), _) => format!("Ready: listening to `{n}`"),
                     (None, _) => "Ready: output".into(),
                 };
-                if let Some(n) = musika_eval::audio::take_notes().into_iter().next() {
-                    self.status = n;
+                for n in musika_eval::audio::take_notes() {
+                    if !self.notes.contains(&n) {
+                        self.notes.push(n);
+                    }
                 }
                 if self.autoplay {
                     self.autoplay = false;
@@ -649,6 +657,9 @@ impl App {
             }
             ui.separator();
             ui.label(&self.status);
+            for n in &self.notes {
+                ui.colored_label(ui.visuals().warn_fg_color, n);
+            }
         });
         ui.horizontal(|ui| {
             if ui.button("Open...").clicked() {
