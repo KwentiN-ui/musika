@@ -1123,12 +1123,12 @@ fn repair_facts_see_local_names_and_the_definition_behind_a_name() {
     let c = &cells[2];
     let a = c.find("x |").unwrap();
     let b = c.find(" | slow").unwrap();
-    assert!(musika_app::analysis::repair_facts(&lib, &cells, 2, a, b).has_local);
+    assert!(musika_app::analysis::repair_facts(lib, &cells, 2, a, b).has_local);
     // `m` in der letzten Zelle ist an die Zelle 1 gebunden
     let c = &cells[3];
     let a = c.find("m |").unwrap();
-    assert_eq!(musika_app::analysis::repair_facts(&lib, &cells, 3, a, a + 1).def_cell, Some(1));
+    assert_eq!(musika_app::analysis::repair_facts(lib, &cells, 3, a, a + 1).def_cell, Some(1));
     // `f` ebenso
     let a = c.rfind('f').unwrap();
-    assert_eq!(musika_app::analysis::repair_facts(&lib, &cells, 3, a, a + 1).def_cell, Some(2));
+    assert_eq!(musika_app::analysis::repair_facts(lib, &cells, 3, a, a + 1).def_cell, Some(2));
 }
