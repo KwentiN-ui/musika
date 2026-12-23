@@ -125,10 +125,18 @@ Stück 6 dadurch eine Spur tiefer klingt als `e.value`, ist richtig beschriebene
 **Anfangswerte.** `integral`: `start`. `delay`: Stille. Wiedergabe ab der Mitte eines Songs nutzt den vorhandenen
 Vorlauf; Systeme mit langem Gedächtnis stimmen dann nur ungefähr. Export rechnet immer von vorn.
 
-**Instabilität.** Wird ein Zustand im Verbund unendlich, keine Zahl oder im Betrag größer als 1000, wird der
-Verbund (nur diese Stimme) auf Stille zurückgesetzt und es gibt einmal die Laufzeitmeldung "feedback in `name`
-grew without bound at bar …; keep the loop gain below 1 or add damping". Kein stilles Begrenzen davor: Wer
-begrenzen will, schreibt `limit` in den Kreis.
+**Instabilität.** Zustände im Verbund haben beliebige Einheiten und Größen (in Stück 7 ist `v` rund 1400 Hz),
+eine feste Grenze für Zustände wäre falsch. Der Wächter schaut deshalb auf das, was den Verbund verlässt:
+1. Ein Wert im Verbund ist unendlich oder keine Zahl.
+2. Ein Signal **ohne Einheit**, das außerhalb des Verbunds verwendet wird, ist im Betrag größer als 8
+   (18 dB über Vollpegel). Das ist der Schutz vor dem Knall; geprüft wird je Abtastwert vor dem Herunterteilen,
+   der auslösende Wert verlässt den Verbund nicht mehr.
+3. Notbremse für alles Übrige (Zustände, Ausgänge mit Einheit): Betrag größer als 1e9.
+
+In jedem Fall wird der Verbund (nur diese Stimme) auf Stille zurückgesetzt, mit einer Ausblende von 5 ms ab dem
+letzten gültigen Wert, und es gibt einmal die Laufzeitmeldung "feedback in `name` grew without bound at bar …;
+keep the loop gain below 1 or add damping". Kein stilles Begrenzen davor: Wer begrenzen will, schreibt `limit`
+in den Kreis. Wer absichtlich mehr als 8 braucht, teilt im Verbund und verstärkt dahinter.
 
 **Typen im Verbund.** Ein Durchlauf, kein Lösen von Gleichungen: Ein noch unbekannter Rückbezug gilt als Signal
 einer Zahl ohne Einheit; hat ein `integral` ein `start:` mit Einheit, gilt diese. Danach wird jede Gleichung
