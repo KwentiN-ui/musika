@@ -1038,6 +1038,38 @@ impl App {
                     }
                 }
                 let shown = self.popup.clone().filter(|p| p.0 == k);
+                // Ohne Vorschlagsliste: die Signatur der Funktion unter dem Cursor, der aktuelle Eingang hervorgehoben
+                if shown.is_none() {
+                    if let Some((name, params, active)) = cur.and_then(|c| complete::call_hint(&self.cells[k], c)) {
+                        egui::Area::new(egui::Id::unique(("signature", k)))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(out.response.rect.left_bottom())
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 0.0;
+                                        ui.label(format!("{name}("));
+                                        for (n, p) in params.iter().enumerate() {
+                                            if n > 0 {
+                                                ui.label(", ");
+                                            }
+                                            let t = egui::RichText::new(p);
+                                            ui.label(if n == active {
+                                                t.strong().color(egui::Color32::from_rgb(250, 200, 90))
+                                            } else {
+                                                t
+                                            });
+                                        }
+                                        ui.label(")");
+                                    });
+                                    let d = complete::describe(&name);
+                                    if !d.is_empty() {
+                                        ui.weak(d);
+                                    }
+                                });
+                            });
+                    }
+                }
                 if let Some((_, comp, sel, cur)) = shown {
                     let mut clicked = None;
                     egui::Area::new(egui::Id::unique(("complete", k)))
@@ -1108,6 +1140,40 @@ impl App {
                             }
                             if n.start == sel.start && n.end == sel.end {
                                 break;
+                            }
+                        }
+                    });
+                    // Umbau: Ausdruck als Definition herausziehen oder eine Definition wieder einsetzen
+                    let cell = self.committed[k].clone();
+                    let (ba, bb) = (char_to_byte(&cell, sel.start), char_to_byte(&cell, sel.end));
+                    let name = crate::repair::fresh_name(&self.committed, "part");
+                    let can_extract = crate::repair::extract(&cell, ba, bb, &name);
+                    let can_inline = crate::repair::inline(&cell, ba, bb, &self.committed);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(can_extract.is_some(), egui::Button::new("extract as definition").small())
+                            .on_hover_text("Moves the selected expression into its own cell and refers to it by name")
+                            .clicked()
+                        {
+                            if let Some((def, new)) = &can_extract {
+                                self.cells[k] = new.clone();
+                                self.committed[k] = new.clone();
+                                self.cells.insert(k, def.clone());
+                                self.committed.insert(k, def.clone());
+                                self.set_sel(None);
+                                self.reanalyze();
+                                self.request_render();
+                            }
+                        }
+                        if ui
+                            .add_enabled(can_inline.is_some(), egui::Button::new("insert definition").small())
+                            .on_hover_text("Replaces the name by the expression it stands for")
+                            .clicked()
+                        {
+                            if let Some(new) = &can_inline {
+                                self.cells[k] = new.clone();
+                                self.commit(k);
+                                self.set_sel(None);
                             }
                         }
                     });

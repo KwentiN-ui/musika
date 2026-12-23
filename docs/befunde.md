@@ -244,3 +244,7 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - Gemischte Pausenzeichen (`~` und `-` in einem Muster) werden beim Schreiben vereinheitlicht (Review #46 P2.4, offen).
 - Das Blatt zerlegt Schritte selbst (`tiles::split_top`) statt den Parser zu nutzen; `<1 2> *6` mit Leerzeichen öffnet sich, obwohl der Parser es ablehnt (Review #46 P2.6, offen: Schritte aus dem `Seq` des Parsers nehmen).
 - Zeilenbereich unter 0 bei Stufenmelodien mit `scale(...)` (Review #46 P2.7, offen; verschiebt die Bildtest-Koordinaten).
+
+## 6e/6f Teil (2026-12-23)
+- 6e gebaut: Einheiten nach einer Zahl, Erklärsatz je häufiger Funktion (`complete::describe`, nicht für alle), Signatur mit hervorgehobenem Eingang unter dem Cursor (`complete::call_hint`). Offen: Felder nach `.` stammen noch aus allen Ereignisfeldern statt aus dem Typ, Rangfolge nach Typpassung, Erklärsätze für alle Eingebauten und aus Kommentaren eigener Definitionen, Schweben über einem Knoten zeigt keinen Wert an der Abspielmarke.
+- 6f gebaut: "extract as definition" und "insert definition" in der Knotenleiste (`repair.rs`). Offen: Meldungen mit Ausweg als Taste (`with(accent: 0)`, Einheit ergänzen; Diagnosen tragen noch keine strukturierte Reparatur), leere Zelle schlägt `output`/`tempo` vor.
