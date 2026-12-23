@@ -429,7 +429,7 @@ flow  = sequence([a_part, a_part, ending: ending])
 
 root = flow.crush | pick(key)
 chord   = root + flow.arten                                  # Liste von vier Frequenzen
-piano  = chord | lage_halten | play(weiches_klavier)          # nächstliegende Umkehrung
+piano  = chord | voice_lead | play(weiches_klavier)          # nächstliegende Umkehrung
 vocals   = flow.melody | pitch(key)
          | with(strength: 0.5 + 0.4 * flow.progress) | glass
 ```

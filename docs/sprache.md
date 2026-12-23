@@ -134,13 +134,13 @@ Nicht alles ist eine Schleife. Neben dem zyklischen Muster gibt es:
   Ein Element, das nur auf eine Definition verweist, trägt deren Namen (intern deren ID), also `flow.intro`.
   Der Ablauf selbst ist keine Liste mehr; `each` steht deshalb vor `sequence`.
 - `replace(from, to, over)` tauscht einen Zeitbereich. `overlay(b)` legt Ereignisse dazu.
-- In jedem Behälter steht `instance` bereit: die laufende Nummer der Verwendung.
+- In jedem Behälter steht `instance` bereit: die laufende Nummer der Verwendung, ab 1 (genau in `klang.md`).
 - **Marken** sind benannte Zeitpunkte (`{ peak: 96 bar }`). `curve([at(zeit, wert), ...])` hängt ihre Punkte daran
   (ein Punkt ist dasselbe Bündel wie ein Einwurf in `arrangement`; stückweise linear, außen gehalten),
   `between(from, to)` lässt Ereignisse nur in einem Bereich durch.
 - Eingänge von Musterfunktionen nehmen Verläufe. Ein Muster darf sich so über den Song entwickeln und bleibt rein.
 - Ein Behälter darf einen `pickup` haben: Ereignisse bis zu dieser Dauer vor seinem Beginn. Abgeschnitten wird nur am Ende.
-- Musterfunktionen mit Vorgeschichte (`lage_halten`, `laufsumme`, `zufallsweg`) rechnen ab dem Beginn ihres Behälters.
+- Musterfunktionen mit Vorgeschichte (`voice_lead`, `laufsumme`, `zufallsweg`) rechnen ab dem Beginn ihres Behälters.
 
 ### Bedeutung geben
 `pick(index, of: Liste<T>)` macht aus Zahlen Werte. Die Nummer darf ein Muster oder ein Signal sein,
@@ -249,7 +249,7 @@ Mit ° markiert: fest eingebaut. Alles andere soll in der Sprache selbst geschri
 **Muster, Werte**: `+ - * /`° (in Ketten auch `plus`, `minus`, `times`, `over`), Vergleiche°, `pick(of)`°, `with(field: ...)`°, `round`, `range(from, to)`,
 `random(seed)`°, `ramp(from, to)` (Bibliothek: `from + (to - from) * progress`), `fallback(default)`, `if(condition, then, fallback)`°.
 
-**Listen und Bündel**: `sum`, `mean`, `rotate(n)`, `reorder`, `length`, `change(field: ...)`°, `scale(root, kind)`.
+**Listen und Bündel**: `sum`, `mean`, `rotate(n)`, `count`, `change(field: ...)`°, `scale(root, kind)`.
 
 **Erzeuger**: `phase(freq)`°, `oscillator(freq, shape)` (Form = Kurve oder eingebaute Form: `sine`, `saw`,
 `square(width)`, `triangle`), Kurzformen `sine(f)`, `saw(f)`, `noise(color)`°.
