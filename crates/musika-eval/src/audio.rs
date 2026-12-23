@@ -278,6 +278,28 @@ impl K {
     }
 }
 
+/// Liest der Knoten `k` den Knoten `dep` als Klangeingang (nicht als Frequenz, Zeit, Güte oder Schwelle)?
+fn signal_input(k: &K, dep: usize) -> bool {
+    match k {
+        K::Bin(..) | K::Neg(_) | K::Sum(_) | K::Hall(_) | K::Limit(_) => true,
+        K::Pan(x, _)
+        | K::Width(x, _)
+        | K::Shape(_, x, _)
+        | K::Crush(x, _)
+        | K::Resample(x, _)
+        | K::Smooth(x, _)
+        | K::Delay(x, _, _)
+        | K::Filt(_, x, _, _)
+        | K::Level(x, _, _)
+        | K::Eq(_, x, _, _, _)
+        | K::Echo { x, .. }
+        | K::Chorus { x, .. }
+        | K::Phaser { x, .. } => *x == dep,
+        K::Comp { x, side, .. } => *x == dep || *side == dep,
+        _ => false,
+    }
+}
+
 /// Liest `d` Abtastwerte zurück (linear interpoliert); der neueste Wert liegt bei `pos`.
 fn delay_read(buf: &[f64], pos: usize, d: f64) -> P2 {
     let n = buf.len() / 2;
@@ -325,6 +347,8 @@ pub struct Proc {
     /// hängt vom Verbund ab, gehört aber nicht dazu (rechnet nach dem Herunterteilen)
     down: Vec<bool>,
     acc: Vec<P2>,
+    /// Knoten des Verbunds, die Klang nach außen geben (Wächter über 8)
+    bound: Vec<usize>,
     /// letzter gültiger Ausgangswert und verbleibende Ausblendung nach einem Abbruch
     last_out: P2,
     fade: usize,
@@ -373,6 +397,7 @@ impl Proc {
             group: vec![],
             down: vec![],
             acc: vec![],
+            bound: vec![],
             last_out: [0.0; 2],
             fade: 0,
         };
@@ -400,10 +425,12 @@ impl Proc {
     fn classify(&mut self) {
         let n = self.nodes.len();
         let deps: Vec<Vec<usize>> = self.nodes.iter().map(|(k, _)| k.deps()).collect();
-        let root = |k: &K| if self.os > 1 { matches!(k, K::IntOut(_)) } else { matches!(k, K::DelayOut(..)) };
+        // Wurzeln des Verbunds: alle Zustandsknoten, auf die eine Schreibstelle zeigt
+        let targets: Vec<usize> = self.sinks.iter().map(|s| s.0).collect();
+        let is_root: Vec<bool> = (0..n).map(|i| targets.contains(&i)).collect();
         let mut desc = vec![false; n];
         for i in 0..n {
-            desc[i] = root(&self.nodes[i].0) || deps[i].iter().any(|&d| desc[d]);
+            desc[i] = is_root[i] || deps[i].iter().any(|&d| desc[d]);
         }
         let mut anc = vec![false; n];
         for (_, xi, _) in &self.sinks {
@@ -416,11 +443,28 @@ impl Proc {
                 }
             }
         }
-        self.group = (0..n).map(|i| root(&self.nodes[i].0) || (desc[i] && anc[i])).collect();
+        self.group = (0..n).map(|i| is_root[i] || (desc[i] && anc[i])).collect();
         self.down = (0..n).map(|i| desc[i] && !self.group[i]).collect();
         let hi = SR * self.os as f64;
         self.node_sr = self.group.iter().map(|g| if *g { hi } else { SR }).collect();
         self.acc = vec![[0.0; 2]; n];
+        // Ausgänge des Verbunds: was ein Knoten außerhalb als Klangeingang liest, und der Ausgang der Stimme.
+        // Zählt nur, wo Klang gemeint ist (nicht als Frequenz, Zeit oder Güte eines anderen Knotens).
+        let mut bound = vec![false; n];
+        for (i, ds) in deps.iter().enumerate() {
+            if self.group[i] {
+                continue;
+            }
+            for &d in ds {
+                if self.group[d] && signal_input(&self.nodes[i].0, d) {
+                    bound[d] = true;
+                }
+            }
+        }
+        if self.out < n && self.group[self.out] {
+            bound[self.out] = true;
+        }
+        self.bound = (0..n).filter(|&i| bound[i]).collect();
     }
 
     fn add(&mut self, a: &Rc<Au>, memo: &mut HashMap<*const Au, usize>) -> usize {
@@ -573,10 +617,19 @@ impl Proc {
         let looped = !self.sinks.is_empty();
         for s in 0..n {
             if self.dead {
-                // Ausblendung ab dem letzten gültigen Wert, danach Stille
+                // Ausblendung ab dem letzten gültigen Wert, danach rechnet die Stimme mit leeren Zuständen weiter
                 let g = self.fade as f64 / (0.005 * SR);
                 out.push([self.last_out[0] * g, self.last_out[1] * g]);
                 self.fade = self.fade.saturating_sub(1);
+                if self.fade == 0 {
+                    self.dead = false;
+                    self.last_out = [0.0; 2];
+                    for (k, st) in self.nodes.iter_mut() {
+                        if matches!(k, K::IntOut(_)) {
+                            st.init = false;
+                        }
+                    }
+                }
                 continue;
             }
             let gate = if from + s < gate_n { 1.0 } else { 0.0 };
@@ -592,6 +645,11 @@ impl Proc {
                         continue;
                     }
                     self.eval_node(i, gate, tsec, inp);
+                }
+                // Schutz vor dem Knall: was den Verbund verlässt, ist im Betrag höchstens 8 (18 dB über Vollpegel)
+                if self.bound.iter().any(|&b| !(self.vals[b][0].abs() <= 8.0 && self.vals[b][1].abs() <= 8.0)) {
+                    self.trip(tsec);
+                    break;
                 }
                 if os > 1 {
                     for i in 0..self.nodes.len() {
@@ -626,13 +684,6 @@ impl Proc {
                 }
             }
             let o = self.vals[self.out];
-            // Schutz vor dem Knall: ein Ausgang über 8 (18 dB über Vollpegel) verlässt den Verbund nicht
-            if looped && !(o[0].abs() <= 8.0 && o[1].abs() <= 8.0) {
-                self.trip(tsec);
-                self.fade = (0.005 * SR) as usize;
-                out.push(self.last_out);
-                continue;
-            }
             self.last_out = o;
             out.push(o);
         }

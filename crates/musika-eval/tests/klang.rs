@@ -437,7 +437,31 @@ fn growing_integral_loop_is_stopped_with_a_message() {
     let src = "tempo = 120\nv(e) =\n    w = 2 * pi * 110 Hz\n    v = integral(-w * w * x + 40 / 1 s * v, start: w)\n    x = integral(v)\n    x\nx = \"1\" | slow(8) | play(v)";
     let b = render(src, "x", 3.0);
     assert!(b.iter().all(|s| s[0].is_finite() && s[0].abs() <= 8.0), "Spitze {}", peak(&b));
-    assert!(rms(&b[(2.5 * SR) as usize..]) < 1e-6);
     let notes = musika_eval::audio::take_notes();
     assert!(notes.iter().any(|n| n.contains("grew without bound")), "{notes:?}");
+}
+
+const STRING: &str =
+    "tempo = 120\nv(e) =\n    y = noise * decay(4 ms) + delay(y | lowpass(5 kHz) | times(0.98), 1 / e.value)\n    y\n";
+
+#[test]
+fn a_string_next_to_an_unrelated_integral_keeps_its_pitch_and_a_gain_behind_it_is_fine() {
+    musika_eval::audio::take_notes();
+    musika_eval::audio::set_oversampling(4);
+    let plain = render(&format!("{STRING}x = \"1\" | with(value: 220 Hz) | play(v)"), "x", 1.0);
+    let with = render(
+        &format!("{STRING}w(e) = v(e) + 0 * integral(1 Hz)\nx = \"1\" | with(value: 220 Hz) | play(w)"),
+        "x",
+        1.0,
+    );
+    let (fa, fb) = (
+        pitch(&plain[(0.1 * SR) as usize..(0.4 * SR) as usize], 150.0, 300.0),
+        pitch(&with[(0.1 * SR) as usize..(0.4 * SR) as usize], 150.0, 300.0),
+    );
+    assert!((fa - fb).abs() < 2.0, "{fa} gegen {fb}");
+    // Verstärkung dahinter löst den Wächter nicht aus
+    let loud =
+        render(&format!("{STRING}g(e) = v(e) | gain(24 dB)\nx = \"1\" | with(value: 220 Hz) | play(g)"), "x", 1.0);
+    assert!(peak(&loud) > 1.0, "{}", peak(&loud));
+    assert!(musika_eval::audio::take_notes().is_empty());
 }

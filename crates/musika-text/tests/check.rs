@@ -285,3 +285,10 @@ fn levels_scale_like_intervals_and_gain_amplifies() {
     let r = report("a = sine(440 Hz) | echo(feedback: -6 dB)");
     assert!(r.contains("gain("), "{r}");
 }
+
+#[test]
+fn a_level_is_not_sound_where_sound_is_expected() {
+    let r = report("tempo = 120\noutput = sine(220 Hz) * -6 dB\n");
+    assert!(r.contains("gain("), "{r}");
+    assert!(typed("tempo = 120\noutput = sine(220 Hz) | gain(-6 dB)\n").2.is_empty());
+}

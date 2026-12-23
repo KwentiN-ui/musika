@@ -526,6 +526,21 @@ impl Cx<'_> {
         self.via = saved.1;
         if let (Ok(t), Some(d)) = (&r, self.p.def(id)) {
             self.verify_assumed(Assumed::Def(id), t, &d.body.clone());
+            // Ein Pegel ist kein Klang: `sound * -6 dB` verstärkt nicht (verstärkt wird mit `gain`)
+            let auto = d.name.strip_prefix('_').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+            if (d.name == "output" || auto) && dim_of(leaf_of(t)) == Some(Dim::Level) {
+                let node = d.body.clone();
+                let keep = std::mem::replace(&mut self.cur, id);
+                self.report(
+                    &node,
+                    "The sound is a level (dB), not an audio signal",
+                    Some(
+                        "A level is a distance, not a factor; amplify with `gain(...)`, e.g. `x | gain(-6 dB)`".into(),
+                    ),
+                    vec![],
+                );
+                self.cur = keep;
+            }
         }
         self.state.insert(id, DefState::Done(r.as_ref().ok().cloned()));
         r
