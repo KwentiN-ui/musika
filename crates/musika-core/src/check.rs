@@ -183,7 +183,12 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
         (B::Schnell | B::Langsam, P::Faktor) => Expect::NumNone,
         (B::ManchmalWeg, P::P) => Expect::NumNone,
         (B::ManchmalWeg, P::Saat) => Expect::NumNone,
-        (B::Jede, P::N) => Expect::Int,
+        (B::Jede | B::Drehen, P::N) => Expect::Int,
+        (B::Schwung, P::Anteil) => Expect::NumNone,
+        (B::Vermenschlichen, P::Zeit) => Expect::Time,
+        (B::Vermenschlichen, P::Stärke | P::Saat) => Expect::NumNone,
+        (B::Raster, P::Teilung) => Expect::Int,
+        (B::Bereich, P::In) => Expect::NumNone,
         (B::Spielen, P::Stimmen) => Expect::Int,
         (B::Wenn, P::Bedingung) => Expect::Bool,
         (B::Wo | B::Abschneiden, P::Bedingung | P::Gruppe) => Expect::Bool,
@@ -1009,6 +1014,60 @@ impl Cx<'_> {
                     self.expect(name, s, P::Saat, Expect::NumNone)?;
                 }
                 Ok(Ty::Events(Box::new(ev.clone())))
+            }
+            B::Schwung | B::Vermenschlichen | B::Raster => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                for a in tys {
+                    if let ParamKey::Builtin(pk) = a.key {
+                        if pk != P::In {
+                            self.expect(name, a, pk, expect_of(b, pk))?;
+                        }
+                    }
+                }
+                Ok(Ty::Events(Box::new(ev)))
+            }
+            B::Drehen => {
+                let a = self.need(call, b, tys, P::In)?;
+                let n = self.need(call, b, tys, P::N)?;
+                self.expect(name, n, P::N, Expect::Int)?;
+                match &a.ty {
+                    Ty::List(_) => Ok(a.ty.clone()),
+                    t => {
+                        Err(self.report(&a.node, format!("`rotate` expects a list, found: {}", t.name()), None, vec![]))
+                    }
+                }
+            }
+            B::Mittel => {
+                let a = self.need(call, b, tys, P::In)?;
+                match &a.ty {
+                    Ty::List(e) if dim_of(e).is_some() => Ok((**e).clone()),
+                    t => Err(self.report(
+                        &a.node,
+                        format!("`mean` expects a list of numbers, found: {}", t.name()),
+                        None,
+                        vec![],
+                    )),
+                }
+            }
+            B::Bereich => {
+                let a = self.need(call, b, tys, P::In)?;
+                let (from, to) = (self.need(call, b, tys, P::Von)?, self.need(call, b, tys, P::Bis)?);
+                self.expect(name, a, P::In, Expect::NumNone)?;
+                let Some(u) = unify(leaf_of(&from.ty), leaf_of(&to.ty)) else {
+                    return Err(self.report(
+                        &to.node,
+                        format!("`range` mixes {} and {}", leaf_of(&from.ty).name(), leaf_of(&to.ty).name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                let (s, _) = shape_leaf(&a.ty);
+                Ok(match s {
+                    Shape::Scalar => u,
+                    Shape::Sig => Ty::sig(u),
+                    Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: u, fields })),
+                })
             }
             B::Versetzen => {
                 let a = self.need(call, b, tys, P::In)?;

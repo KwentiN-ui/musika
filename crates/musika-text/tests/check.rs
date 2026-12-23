@@ -239,3 +239,10 @@ fn fallback_covers_a_missing_event_field_and_the_report_carries_a_fix() {
     let good = format!("{base}v = e -> sine(e.value) * (1 + (e.accent | fallback(0)))\n");
     assert!(typed(&good).2.is_empty());
 }
+
+#[test]
+fn pattern_transformations_type_check() {
+    let src = "tempo = 120\nm = \"1 3 5 1\" | swing(60 %) | humanize(8 ms, strength: 0.2, seed: 1) | grid(16)\nl = [1, 2, 3] | rotate(1)\nq = l | mean\nr = 0.5 | range(100 Hz, 200 Hz)\n";
+    assert_eq!(ty(src, "r"), "frequency");
+    assert_eq!(ty(src, "m"), "events (integer)");
+}
