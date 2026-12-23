@@ -50,6 +50,12 @@ pub struct App {
     /// Zeiten der Ausdrucks-Punkte einer Kurvenzelle: (Zelle, Text bei der Analyse, Zeit je Punkt)
     curve_times: Option<(usize, String, Vec<Option<f64>>)>,
     sel_probe: Option<Probe>,
+    /// Teilausdruck, der gerade allein gehört wird
+    part: Option<String>,
+    /// Klangsonde je Zelle (und Auswahl): gewählter Tab
+    sound_mode: std::collections::HashMap<(usize, bool), SoundMode>,
+    /// Gerechnete Klangfenster je Zelle, Tab und Zeit (auf 1/32 Takt gerundet); verfällt mit jeder Analyse
+    sound_cache: std::collections::HashMap<(usize, bool, SoundMode), (i64, Probe)>,
     /// Zuletzt geladene oder gespeicherte Datei
     pub path: Option<std::path::PathBuf>,
     dialog: Option<std::sync::mpsc::Receiver<Dialog>>,
@@ -129,6 +135,9 @@ impl App {
             drag_cell: None,
             curve_times: None,
             sel_probe: None,
+            part: None,
+            sound_mode: Default::default(),
+            sound_cache: Default::default(),
             path: None,
             dialog: None,
             bar_secs: 2.0,
@@ -166,6 +175,17 @@ impl App {
             }
         }
         self.commit(k);
+    }
+
+    /// Für Tests: Tab der Klangsonde einer Zelle wählen (`spectrum` oder sonst `scope`).
+    pub fn set_sound_mode_for_test(&mut self, cell: usize, spectrum: bool) {
+        let m = if spectrum { SoundMode::Spectrum } else { SoundMode::Scope };
+        self.sound_mode.insert((cell, false), m);
+    }
+
+    /// Für Tests: die Zelle `k` ins Bild holen.
+    pub fn scroll_to_for_test(&mut self, k: usize) {
+        self.scroll_to = Some(k);
     }
 
     pub fn sel_probe_for_test(&self) -> Option<&Probe> {
@@ -293,6 +313,7 @@ impl App {
     pub fn reanalyze(&mut self) {
         // Gerechnet wird auf dem übernommenen Text; unübernommene Eingaben ändern die Zeilenzuordnung nicht.
         self.analysis = analyze(&self.lib, &self.committed, self.bars, self.from_bar);
+        self.sound_cache.clear();
         self.curve_times = None;
         // Die Auswahl gilt nur, solange ihr Zellentext derselbe ist; Knoten und Sonde kommen aus der neuen Analyse.
         if let Some(s) = self.sel.take() {
@@ -444,7 +465,10 @@ impl App {
         if self.core.is_none() || (!self.analysis.has_output && self.solo.is_none()) {
             return;
         }
-        let src = join_cells(&self.committed);
+        let mut src = join_cells(&self.committed);
+        if let (Some(p), Some("heard_part")) = (&self.part, self.solo.as_deref()) {
+            src.push_str(&format!("\nheard_part = {p}\n"));
+        }
         // Meldungen aus verworfenen oder früheren Rechnungen gelten nicht mehr
         musika_eval::audio::take_notes();
         self.notes.clear();
@@ -465,7 +489,16 @@ impl App {
         }
     }
 
+    /// Nur den gewählten Teilausdruck abhören: er wird als zusätzliche Definition `heard_part` gerechnet.
+    pub fn hear_part(&mut self, expr: &str) {
+        self.part = Some(expr.replace('\n', " "));
+        self.solo = Some("heard_part".into());
+        self.autoplay = true;
+        self.request_render();
+    }
+
     pub fn hear(&mut self, name: Option<String>) {
+        self.part = None;
         self.solo = name;
         self.autoplay = true;
         self.request_render();
@@ -501,6 +534,7 @@ impl App {
                 }
                 self.status = match (&self.solo, done.last) {
                     (_, false) => format!("Computing ... {} of {} bars", done.bars, self.bars),
+                    (Some(n), _) if n == "heard_part" => "Ready: listening to the selected part".to_string(),
                     (Some(n), _) => format!("Ready: listening to `{n}`"),
                     (None, _) => "Ready: output".into(),
                 };
@@ -753,6 +787,54 @@ impl App {
         let c = self.core.as_ref()?;
         let total = self.bars as f64 * self.bar_secs;
         (total > 0.0).then(|| (c.position_secs() / total).clamp(0.0, 1.0) as f32)
+    }
+
+    /// Zeit der Abspielmarke in Takten (ab 0).
+    fn marker_bars(&self) -> f64 {
+        let secs = self.core.as_ref().map_or(0.0, |c| c.position_secs());
+        self.from_bar as f64 + secs / self.bar_secs.max(1e-9)
+    }
+
+    /// Klangsonde: Tabs scope/spectrum zeichnen und das Fenster um die Abspielmarke rechnen; andere Sonden
+    /// bleiben unverändert.
+    fn sound_view(&mut self, ui: &mut Ui, key: (usize, bool), probe: &Probe) -> Probe {
+        let Probe::Sound(snd) = probe else { return probe.clone() };
+        let mode = *self.sound_mode.get(&key).unwrap_or(&SoundMode::Scope);
+        ui.horizontal(|ui| {
+            for (m, label) in [(SoundMode::Scope, "scope"), (SoundMode::Spectrum, "spectrum")] {
+                if ui.selectable_label(mode == m, label).clicked() {
+                    self.sound_mode.insert(key, m);
+                }
+            }
+        });
+        let mode = *self.sound_mode.get(&key).unwrap_or(&SoundMode::Scope);
+        let at = self.marker_bars();
+        let q = (at * 32.0).round() as i64;
+        let ck = (key.0, key.1, mode);
+        if let Some((t, p)) = self.sound_cache.get(&ck) {
+            if *t == q {
+                return p.clone();
+            }
+        }
+        let sr = musika_eval::audio::SR;
+        let shown = match &self.analysis.interp {
+            None => Probe::None,
+            Some(it) => {
+                let res = match mode {
+                    SoundMode::Scope => {
+                        let len = (crate::scope::SCOPE_SECS * sr) as usize;
+                        let pre = crate::scope::SCOPE_SECS / 2.0;
+                        it.sound_window(&snd.0, at, pre, len * 2).map(|w| Probe::Scope(crate::scope::scope_of(&w, len)))
+                    }
+                    SoundMode::Spectrum => it
+                        .sound_window(&snd.0, at, 0.0, crate::scope::SPECTRUM_LEN)
+                        .map(|w| Probe::Spectrum(crate::scope::spectrum_of(&w, sr))),
+                };
+                res.unwrap_or_else(|m| Probe::Text(format!("not available here: {m}")))
+            }
+        };
+        self.sound_cache.insert(ck, (q, shown.clone()));
+        shown
     }
 
     /// Scrubben mit der Maus: jede Bewegung spielt kurz, bei stillstehender Maus ist es still.
@@ -1251,6 +1333,24 @@ impl App {
                                 self.set_sel(None);
                             }
                         }
+                        let is_sound = matches!(self.sel_probe, Some(Probe::Sound(_)));
+                        let why_hear = if !applied {
+                            "First apply the cell (Ctrl+Enter)"
+                        } else if is_sound {
+                            "Plays only the selected expression"
+                        } else {
+                            "The selected expression has no sound of its own"
+                        };
+                        if ui
+                            .add_enabled(is_sound && applied, egui::Button::new("listen to this part").small())
+                            .on_hover_text(why_hear)
+                            .on_disabled_hover_text(why_hear)
+                            .clicked()
+                        {
+                            let text =
+                                self.committed[k].chars().skip(sel.start).take(sel.end - sel.start).collect::<String>();
+                            self.hear_part(&text);
+                        }
                     });
                     if let Some((a, b)) = clicked {
                         if self.select_range(k, a, b) {
@@ -1324,8 +1424,10 @@ impl App {
                         });
                     }
                 } else {
+                    let in_sel = sel_probe.is_some();
                     let probe = sel_probe.as_ref().unwrap_or(&i.probe);
-                    scrub = draw_probe(ui, probe, bars, from, playhead, &mut range_req);
+                    let shown = self.sound_view(ui, (k, in_sel), probe);
+                    scrub = draw_probe(ui, &shown, bars, from, playhead, &mut range_req);
                 }
                 if let Some(f) = scrub {
                     self.scrub_fraction(f);
@@ -1472,6 +1574,12 @@ fn knob_row(ui: &mut Ui, text: &str) -> Option<String> {
     resp.changed().then(|| k.set(text, v))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum SoundMode {
+    Scope,
+    Spectrum,
+}
+
 fn draw_probe(
     ui: &mut Ui,
     probe: &Probe,
@@ -1511,6 +1619,76 @@ fn draw_probe(
                 );
             }
             finish_probe(&p, rect, &resp, playhead)
+        }
+        Probe::Sound(_) => None,
+        Probe::Scope(v) => {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::hover());
+            let p = ui.painter_at(rect);
+            p.rect_filled(rect, 2.0, Color32::from_gray(24));
+            p.line_segment(
+                [egui::pos2(rect.left(), rect.center().y), egui::pos2(rect.right(), rect.center().y)],
+                egui::Stroke::new(1.0, Color32::from_gray(52)),
+            );
+            let n = v.len().max(2) - 1;
+            let pts: Vec<egui::Pos2> = v
+                .iter()
+                .enumerate()
+                .map(|(i, y)| {
+                    egui::pos2(
+                        rect.left() + i as f32 / n as f32 * rect.width(),
+                        rect.center().y - y.clamp(-1.0, 1.0) * (rect.height() * 0.5 - 4.0),
+                    )
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, Color32::from_rgb(120, 200, 140))));
+            p.text(
+                rect.left_top() + egui::vec2(4.0, 2.0),
+                egui::Align2::LEFT_TOP,
+                "20 ms",
+                egui::FontId::proportional(10.0),
+                Color32::from_gray(140),
+            );
+            None
+        }
+        Probe::Spectrum(v) => {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::hover());
+            let p = ui.painter_at(rect);
+            p.rect_filled(rect, 2.0, Color32::from_gray(24));
+            // senkrechte Linien bei 100 Hz, 1 kHz, 10 kHz; waagrechte bei -20, -40, -60 dB
+            for f in [100.0f32, 1000.0, 10000.0] {
+                let x = rect.left() + (f / 20.0).ln() / 1000f32.ln() * rect.width();
+                p.line_segment(
+                    [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                    egui::Stroke::new(1.0, Color32::from_gray(52)),
+                );
+                p.text(
+                    egui::pos2(x + 2.0, rect.bottom() - 2.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    if f >= 1000.0 { format!("{} kHz", f / 1000.0) } else { format!("{f} Hz") },
+                    egui::FontId::proportional(10.0),
+                    Color32::from_gray(140),
+                );
+            }
+            for db in [-20.0f32, -40.0, -60.0] {
+                let y = rect.top() + (6.0 - db) / 96.0 * rect.height();
+                p.line_segment(
+                    [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                    egui::Stroke::new(1.0, Color32::from_gray(52)),
+                );
+            }
+            let n = v.len().max(2) - 1;
+            let pts: Vec<egui::Pos2> = v
+                .iter()
+                .enumerate()
+                .map(|(i, db)| {
+                    egui::pos2(
+                        rect.left() + i as f32 / n as f32 * rect.width(),
+                        rect.top() + ((6.0 - db.clamp(-90.0, 6.0)) / 96.0) * rect.height(),
+                    )
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, Color32::from_rgb(120, 170, 230))));
+            None
         }
         Probe::Curve(v) => {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());

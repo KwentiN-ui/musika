@@ -9,6 +9,7 @@ pub mod knob;
 pub mod render;
 pub mod repair;
 pub mod roll;
+pub mod scope;
 pub mod sheet;
 pub mod tiles;
 

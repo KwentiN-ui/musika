@@ -346,6 +346,8 @@ impl Interp {
         let one = |v: &Value| -> R<Buf> {
             match v {
                 Value::Track(t) => t.render(secs, limit, bar, from),
+                // ein bloßes Klangsignal (z. B. ein abgehörter Teilausdruck) klingt ab dem Beginn der Strecke
+                Value::Audio(a) => Ok(Proc::new(&a.node, from, 1.0 / bar).run(n, n, None)),
                 v => Err(format!("`output` holds {}, a track was expected", v.kind())),
             }
         };
@@ -363,6 +365,38 @@ impl Interp {
             }
             v => one(&v),
         }
+    }
+
+    /// Ein Fenster Klang eines Werts (Spur, Klangsignal oder Paar/Liste davon): `len` Abtastwerte, die
+    /// `pre` Sekunden vor der Zeit `at_bars` (Takte, Zählung ab 0) beginnen, als Mono-Mittel beider Kanäle.
+    /// Gerechnet wird ab dem Taktbeginn, damit Ereignisse und Zustände (Filter, Echo) stimmen.
+    pub fn sound_window(self: &Rc<Self>, v: &Value, at_bars: f64, pre: f64, len: usize) -> Result<Vec<f64>, String> {
+        let bar = self.bar_secs()?;
+        let from = at_bars.floor().max(0.0);
+        let off = (((at_bars - from) * bar - pre).max(0.0) * SR) as usize;
+        let secs = (off + len) as f64 / SR + 0.001;
+        let n = (secs * SR) as usize;
+        let one = |v: &Value| -> R<Buf> {
+            match v {
+                Value::Track(t) => t.render(secs, secs, bar, from),
+                Value::Audio(a) => {
+                    let mut p = Proc::new(&a.node, from, 1.0 / bar);
+                    Ok(p.run(n, n, None))
+                }
+                v => Err(format!("{} has no sound", v.kind())),
+            }
+        };
+        let buf = match v {
+            Value::List(l) => {
+                let mut acc: Buf = vec![[0.0; 2]; n];
+                for item in &l.items {
+                    add_into(&mut acc, &one(item)?, 0);
+                }
+                acc
+            }
+            v => one(v)?,
+        };
+        Ok((off..off + len).map(|i| buf.get(i).map_or(0.0, |s| 0.5 * (s[0] + s[1]))).collect())
     }
 
     /// Funktionswert mit einem Eingang aufrufen.
