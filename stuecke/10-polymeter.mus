@@ -1,9 +1,10 @@
 # Stück 10: Polymeter, Schwung, Tempofahrt
 # Abgeschrieben aus docs/stuecke.md.
+#! stage1: five_against_four threes flow
 
 # aus Stück 9 (verkürzt)
 flow = sequence([{ length: 8 bar, speed: ramp(0, 1) }])
-bass   = "1 ~ 1 3" | pick(scale(a3, minor)) | play(bass_voice)
+bass   = "1 ~ 1 3" | scale(a3, minor) | play(bass_voice)
 
 five_against_four = stack("1*5", "2*4") | pick(kit) | play
 threes = "1 2 3" | step(1/8 bar)                      # Durchlauf dauert 3/8 Takt, verschiebt sich gegen den Takt

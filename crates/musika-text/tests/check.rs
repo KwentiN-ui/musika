@@ -246,3 +246,11 @@ fn pattern_transformations_type_check() {
     assert_eq!(ty(src, "r"), "frequency");
     assert_eq!(ty(src, "m"), "events (integer)");
 }
+
+#[test]
+fn signs_pitch_sometimes_and_slice_type_check() {
+    let src = "tempo = 120\nm = \"1 3# 5b\" | scale(c4, major)\ns = \"1 2 3 4\" | slice(0, 1/2) | sometimes(0.3, f -> f | fast(2), seed: 1)\nc = m | with(value: [c4, e4]) | voice_lead\nw = 0.5 | window\n";
+    assert!(typed(src).2.is_empty());
+    assert_eq!(ty(src, "s"), "events (integer)");
+    assert_eq!(ty(src, "w"), "number without unit");
+}

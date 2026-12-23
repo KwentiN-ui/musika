@@ -646,6 +646,43 @@ impl Interp {
                     v => Err(format!("if needs a truth value, found: {}", v.kind())),
                 }
             }
+            B::Tonhöhe => {
+                // `pick` über die Tonart, danach der Versatz des Vorzeichens in Halbtönen
+                let remap: Args = args
+                    .iter()
+                    .map(|(k, s)| {
+                        let k = match k {
+                            ParamKey::Builtin(P::In) => ParamKey::Builtin(P::Nummer),
+                            ParamKey::Builtin(P::Tonart) => ParamKey::Builtin(P::Aus),
+                            k => *k,
+                        };
+                        (k, s.clone())
+                    })
+                    .collect();
+                let v = self.builtin(B::Wählen, remap, env)?;
+                let key = FieldKey::Builtin(BuiltinField::Versatz);
+                match v {
+                    Value::Events(p) => Ok(Value::Events(p.map_events(move |mut e| {
+                        let k = e.field(key).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        if k != 0.0 {
+                            let f = 2f64.powf(k / 12.0);
+                            let up = |v: &Value| match v {
+                                Value::Num(x, d) => Value::Num(x * f, *d),
+                                v => v.clone(),
+                            };
+                            e.value = match &e.value {
+                                Value::List(l) => Value::List(Rc::new(ListV {
+                                    items: l.items.iter().map(up).collect(),
+                                    step_semitones: l.step_semitones,
+                                })),
+                                v => up(v),
+                            };
+                        }
+                        Some(e)
+                    }))),
+                    v => Ok(v),
+                }
+            }
             B::Wählen => {
                 let n = self.need(&args, P::Nummer)?;
                 match self.need(&args, P::Aus)? {
@@ -735,60 +772,230 @@ impl Interp {
                 let steps = p.steps();
                 let out = match b {
                     B::Schwung => {
-                        // Raster: die Schritte des Literals; ein einziger Schritt (`"3*8"`) schwingt auf Achteln
-                        let n = steps.filter(|n| *n > 1).unwrap_or(8);
-                        let amount = plain_num(&self.need(&args, P::Anteil)?, "amount")?;
-                        // das zweite Achtel eines Paares liegt bei `amount` statt bei 0,5 des Paares
-                        let d = (Ratio::new((amount * 10000.0).round() as i64, 10000) - Ratio::new(1, 2))
-                            * Ratio::from_integer(2)
-                            / Ratio::from_integer(n);
-                        retime(p, if d < Ratio::from_integer(0) { -d } else { d }, move |e| {
-                            let pos = e.start * Ratio::from_integer(n);
-                            if pos.is_integer() && pos.to_integer().rem_euclid(2) == 1 {
-                                d
+                        let amount = match self.arg(&args, P::Anteil)? {
+                            Some(v) => plain_num(&v, "amount")?,
+                            None => 0.5,
+                        };
+                        if !(0.1..=0.9).contains(&amount) {
+                            return Err("swing: amount must be between 10 % and 90 %".into());
+                        }
+                        let div = match self.arg(&args, P::Teilung)? {
+                            Some(v) => time_of(&v)?,
+                            None => Ratio::new(1, 8),
+                        };
+                        if div <= Ratio::from_integer(0) {
+                            return Err("swing: division must be greater than zero".into());
+                        }
+                        let a = Ratio::new((amount * 10000.0).round() as i64, 10000);
+                        let pair = div * Ratio::from_integer(2);
+                        // Zeitverzerrung je Paar: 0..0,5 wird auf 0..a gestreckt, 0,5..1 auf a..1 (auch für das Ende)
+                        let warp = move |t: Time| {
+                            let c = (t / pair).floor();
+                            let p = t / pair - c;
+                            let half = Ratio::new(1, 2);
+                            let q = if p < half {
+                                p * (a / half)
                             } else {
-                                Ratio::from_integer(0)
-                            }
+                                a + (p - half) * ((Ratio::from_integer(1) - a) / half)
+                            };
+                            (c + q) * pair
+                        };
+                        retime(p, pair, move |e| {
+                            let (s, z) = (warp(e.start), warp(e.start + e.dur));
+                            (s, z - s)
                         })
                     }
                     B::Vermenschlichen => {
                         let secs = match self.arg(&args, P::Zeit)? {
                             Some(v) => to_secs(&v, bar)?,
-                            None => 0.0,
+                            None => 0.01,
                         };
                         let strength = match self.arg(&args, P::Stärke)? {
                             Some(v) => plain_num(&v, "strength")?,
-                            None => 0.0,
+                            None => 0.1,
                         };
                         let seed = self.arg(&args, P::Saat)?.and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
                         let max = to_ratio(secs / bar);
                         let key = FieldKey::Builtin(BuiltinField::Stärke);
-                        // Beginn um bis zu `time` früher oder später; die Stärke fällt um bis zu `strength` (anteilig)
-                        let shifted =
-                            retime(p, max, move |e| to_ratio((hash01(seed, e.start, 1) * 2.0 - 1.0) * secs / bar));
-                        shifted.map_events(move |mut e| {
-                            if strength > 0.0 {
-                                // der Zufall hängt am ursprünglichen Beginn nicht mehr; am neuen Beginn gelesen
-                                let cut = hash01(seed, e.start, 2) * strength;
+                        // Dreiecksverteilung: Mittel zweier gleichverteilter Würfe; die Würfel hängen an Seed, Beginn
+                        // und der Nummer unter gleichzeitigen Ereignissen
+                        let tri = move |t: Time, n: u64, salt: u64| {
+                            (hash01(seed, t, salt + 2 * n) + hash01(seed, t, salt + 2 * n + 1)) - 1.0
+                        };
+                        let shifted = Pat::new(move |span, out| {
+                            let mut tmp = vec![];
+                            (p.0)(Span::new(span.start - max, span.end + max), &mut tmp);
+                            for (mut e, n) in number_by_start(tmp) {
+                                let d = to_ratio(tri(e.start, n, 10) * secs / bar);
+                                let r = 1.0 + tri(e.start, n, 100) * strength;
                                 let old = e.field(key).and_then(|v| v.as_f64()).unwrap_or(1.0);
-                                e.set(key, plain(old * (1.0 - cut)));
+                                e.set(key, plain((old * r).max(0.0)));
+                                e.start += d;
+                                if span.contains(e.start) {
+                                    out.push(e);
+                                }
                             }
-                            Some(e)
-                        })
+                        });
+                        shifted
                     }
                     _ => {
-                        let div = self.need(&args, P::Teilung)?.as_f64().ok_or("division must be a number")? as i64;
-                        if div < 1 {
-                            return Err("grid: division must be at least 1".into());
+                        let div = match self.arg(&args, P::Teilung)? {
+                            Some(v) => time_of(&v)?,
+                            None => Ratio::new(1, 16),
+                        };
+                        if div <= Ratio::from_integer(0) {
+                            return Err("grid: division must be greater than zero".into());
                         }
-                        let q = Ratio::from_integer(div);
-                        retime(p, Ratio::new(1, div), move |e| {
-                            let to = (e.start * q + Ratio::new(1, 2)).floor() / q;
-                            to - e.start
+                        let amount = match self.arg(&args, P::Anteil)? {
+                            Some(v) => plain_num(&v, "amount")?.clamp(0.0, 1.0),
+                            None => 1.0,
+                        };
+                        let am = Ratio::new((amount * 10000.0).round() as i64, 10000);
+                        retime(p, div, move |e| {
+                            let to = (e.start / div + Ratio::new(1, 2)).floor() * div;
+                            (e.start + (to - e.start) * am, e.dur)
                         })
                     }
                 };
                 Ok(Value::Events(out.with_steps(steps)))
+            }
+            B::Manchmal => {
+                let Value::Events(p) = self.need(&args, P::In)? else { return Err("sometimes needs events".into()) };
+                let pr = self.need(&args, P::P)?;
+                let seed = self.arg(&args, P::Saat)?.and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+                let f = self.need(&args, P::F)?;
+                // die Würfel hängen an Seed, Beginn und der Nummer unter gleichzeitigen Ereignissen
+                let pick = |p: Pat, pr: Value, want: bool| {
+                    Pat::new(move |span, out| {
+                        let mut tmp = vec![];
+                        (p.0)(span, &mut tmp);
+                        for (e, n) in number_by_start(tmp) {
+                            let q = sample(&pr, e.start).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                            if (hash01(seed, e.start, 5 + 2 * n) < q) == want {
+                                out.push(e);
+                            }
+                        }
+                    })
+                };
+                let chosen = pick(p.clone(), pr.clone(), true);
+                let rest = pick(p, pr, false);
+                let Value::Events(g) = self.call1(&f, Value::Events(chosen))? else {
+                    return Err("sometimes: f must yield events".into());
+                };
+                Ok(Value::Events(Pat::stack(vec![rest, g])))
+            }
+            B::Ausschnitt => {
+                let Value::Events(p) = self.need(&args, P::In)? else { return Err("slice needs events".into()) };
+                let (from, to) = (time_of(&self.need(&args, P::Von)?)?, time_of(&self.need(&args, P::Bis)?)?);
+                if to <= from {
+                    return Err("slice: `to` must be after `from`".into());
+                }
+                let len = to - from;
+                Ok(Value::Events(Pat::new(move |span, out| {
+                    let mut inner = vec![];
+                    (p.0)(Span::new(from, to), &mut inner);
+                    let first = (span.start / len).floor().to_integer();
+                    let last = (span.end / len).ceil().to_integer();
+                    for c in first..last {
+                        let off = Ratio::from_integer(c) * len;
+                        for e in inner.iter().filter(|e| e.start >= from && e.start < to) {
+                            let start = e.start - from + off;
+                            let end = (e.start + e.dur).min(to) - from + off;
+                            if span.contains(start) {
+                                out.push(Event { start, dur: end - start, ..e.clone() });
+                            }
+                        }
+                    }
+                })))
+            }
+            B::Fenster => {
+                let x = self.need(&args, P::Verlauf)?;
+                lift1(
+                    &x,
+                    Rc::new(|v| {
+                        let p = v.as_f64().ok_or("window needs a number")?;
+                        // Hann-Fenster über 0 bis 1, außerhalb 0
+                        Ok(plain(if (0.0..=1.0).contains(&p) {
+                            0.5 * (1.0 - (std::f64::consts::TAU * p).cos())
+                        } else {
+                            0.0
+                        }))
+                    }),
+                )
+            }
+            B::Lfo => {
+                let f = self.need(&args, P::Frequenz)?;
+                let bar = self.bar_secs()?;
+                let shape = match self.arg(&args, P::Form)? {
+                    Some(Value::Func(f)) => match &*f {
+                        FuncV::Builtin(b) => *b,
+                        _ => return Err("lfo: shape must be sine, triangle, saw or square".into()),
+                    },
+                    Some(_) => return Err("lfo: shape must be sine, triangle, saw or square".into()),
+                    None => B::Sinus,
+                };
+                // feste Frequenz (der Prüfer lässt nichts anderes zu): Phase = Zeit in Sekunden mal Frequenz
+                let hz =
+                    sample(&f, Ratio::from_integer(0)).and_then(|v| v.as_f64()).ok_or("lfo: frequency not readable")?;
+                Ok(Value::Sig(SigV::new(move |t| {
+                    let ph = (t.to_f() * bar * hz).rem_euclid(1.0);
+                    let v = match shape {
+                        B::Säge => ph,
+                        B::Dreieck => 1.0 - (2.0 * ph - 1.0).abs(),
+                        B::Rechteck => f64::from(ph < 0.5),
+                        _ => 0.5 - 0.5 * (std::f64::consts::TAU * ph).cos(),
+                    };
+                    Some(plain(v))
+                })))
+            }
+            B::Akkordlage => {
+                let Value::Events(p) = self.need(&args, P::In)? else { return Err("voice_lead needs events".into()) };
+                let around = match self.arg(&args, P::Umgebung)? {
+                    Some(v) => Some(v.as_f64().ok_or("around must be a frequency")?),
+                    None => None,
+                };
+                Ok(Value::Events(Pat::new(move |span, out| {
+                    // gerechnet ab Beginn: jeder Akkord hängt am Ergebnis des vorigen
+                    let mut all = vec![];
+                    (p.0)(Span::new(Ratio::from_integer(0), span.end), &mut all);
+                    all.sort_by_key(|e| e.start);
+                    let mut prev: Option<Vec<f64>> = None;
+                    for e in all {
+                        let Value::List(l) = &e.value else { continue };
+                        let tones: Vec<f64> = l.items.iter().filter_map(|v| v.as_f64()).collect();
+                        let center = match (&prev, around) {
+                            (Some(pv), _) => Some(pv.iter().map(|f| f.ln()).sum::<f64>() / pv.len() as f64),
+                            (None, Some(a)) => Some(a.ln()),
+                            (None, None) => None,
+                        };
+                        let mut tones = match center {
+                            Some(c) => tones
+                                .iter()
+                                .map(|f| {
+                                    // oktavweise in ±6 Halbtöne um die Mitte, bei Gleichstand nach unten
+                                    let d = 12.0 * (f.ln() - c) / std::f64::consts::LN_2;
+                                    let k = (d / 12.0).round();
+                                    let mut folded = d - 12.0 * k;
+                                    if (folded - 6.0).abs() < 1e-9 {
+                                        folded = -6.0;
+                                    }
+                                    (c + folded * std::f64::consts::LN_2 / 12.0).exp()
+                                })
+                                .collect(),
+                            None => tones,
+                        };
+                        tones.sort_by(|a, b| a.total_cmp(b));
+                        if span.contains(e.start) {
+                            let items = tones.iter().map(|f| Value::Num(*f, Dim::FREQ)).collect();
+                            let step = l.step_semitones;
+                            out.push(Event {
+                                value: Value::List(Rc::new(ListV { items, step_semitones: step })),
+                                ..e.clone()
+                            });
+                        }
+                        prev = Some(tones);
+                    }
+                })))
             }
             B::Drehen => {
                 let Value::List(l) = self.need(&args, P::In)? else { return Err("rotate needs a list".into()) };
@@ -803,6 +1010,11 @@ impl Interp {
             B::Mittel => {
                 let Value::List(l) = self.need(&args, P::In)? else { return Err("mean needs a list".into()) };
                 let Some(first) = l.items.first() else { return Err("mean of an empty list".into()) };
+                // Frequenzen im Logarithmus (geometrisches Mittel), alles andere arithmetisch
+                if l.items.iter().all(|v| matches!(v, Value::Num(_, Dim::FREQ))) {
+                    let sum: f64 = l.items.iter().filter_map(|v| v.as_f64()).map(f64::ln).sum();
+                    return Ok(Value::Num((sum / l.items.len() as f64).exp(), Dim::FREQ));
+                }
                 let mut acc = first.clone();
                 for v in &l.items[1..] {
                     acc = bin(Op::Add, &acc, v)?;
@@ -1225,6 +1437,10 @@ impl ToF for Time {
 fn lit(l: &Lit) -> Value {
     match l {
         Lit::Int(i) => Value::Int(*i),
+        Lit::Signed(n, k) => Value::Bundle(Rc::new(vec![
+            (FieldKey::Builtin(BuiltinField::Wert), Value::Int(*n)),
+            (FieldKey::Builtin(BuiltinField::Versatz), Value::Int(*k)),
+        ])),
         Lit::Num(x, u) => match u {
             Unit::None => plain(*x),
             Unit::Percent => plain(x / 100.0),
@@ -1595,17 +1811,30 @@ fn progress_at(len: Option<Time>, t: Time) -> f64 {
     }
 }
 
-/// Verschiebt jedes Ereignis um `shift(e)` (höchstens `max`): fragt dafür ein weiteres Fenster ab.
-fn retime(p: Pat, max: Time, shift: impl Fn(&Event) -> Time + 'static) -> Pat {
+/// Verschiebt jedes Ereignis: `shift(e)` liefert neuen Beginn und neue Dauer, höchstens `max` vom alten Beginn entfernt.
+fn retime(p: Pat, max: Time, shift: impl Fn(&Event) -> (Time, Time) + 'static) -> Pat {
     Pat::new(move |span, out| {
         let mut tmp = vec![];
         (p.0)(Span::new(span.start - max, span.end + max), &mut tmp);
         for e in tmp {
-            let d = shift(&e);
-            let start = e.start + d;
+            let (start, dur) = shift(&e);
             if span.contains(start) {
-                out.push(Event { start, ..e });
+                out.push(Event { start, dur, ..e });
             }
         }
     })
+}
+
+/// Sortiert nach Beginn und nummeriert Ereignisse mit gleichem Beginn (0, 1, ...).
+fn number_by_start(mut v: Vec<Event>) -> Vec<(Event, u64)> {
+    v.sort_by_key(|e| e.start);
+    let mut last: Option<Time> = None;
+    let mut n = 0u64;
+    v.into_iter()
+        .map(|e| {
+            n = if last == Some(e.start) { n + 1 } else { 0 };
+            last = Some(e.start);
+            (e, n)
+        })
+        .collect()
 }

@@ -32,7 +32,7 @@ label_enum!(
         Gruppe "group", Dauer "duration", Anteil "amount", Stärke "strength", Abstand "spacing",
         Rückgabe "feedback", Teilung "division", Durch "replacement", Punkte "points", Datei "file",
         Aufnahme "recording", Tempo "tempo", Verlauf "progress", Farbe "color", Wert "value", Tonart "key",
-        K "k", A "a", Mitte "center", Release "release",
+        K "k", A "a", Mitte "center", Release "release", Umgebung "around",
     }
 );
 
@@ -115,16 +115,16 @@ builtin_enum! {
     Schnell "fast" "in factor", Langsam "slow" "in factor", Versetzen "shift" "in by",
     Umkehren "reverse" "in", Ausschnitt "slice" "in from to", Stapeln "stack" "items...",
     Wo "where" "in @condition", Jede "every" "in n f", Manchmal "sometimes" "in p f seed?",
-    ManchmalWeg "drop_sometimes" "in p seed?", Euklid "euclid" "k n", Schwung "swing" "in amount",
+    ManchmalWeg "drop_sometimes" "in p seed?", Euklid "euclid" "k n", Schwung "swing" "in amount? division?",
     Schrittweite "step" "in duration", Vermenschlichen "humanize" "in time? strength? seed?",
-    Überblenden "crossfade" "a b amount seed?", Zwischen "between" "in from to", Raster "grid" "in division",
+    Überblenden "crossfade" "a b amount seed?", Zwischen "between" "in from to", Raster "grid" "in division? amount?",
     Binden "tie" "in #field", Abschneiden "choke" "in @group",
     // Muster, Werte
     Runden "round" "in", Bereich "range" "in from to", Mit "with" "in ..", Zufall "random" "seed",
-    Rampe "ramp" "from to", Sonst "fallback" "in default", Wenn "if" "condition then else",
-    Wählen "pick" "index of", Skala "scale" "root kind", Tonhöhe "pitch" "index key",
+    Rampe "ramp" "from to", Lfo "lfo" "freq shape?", Akkordlage "voice_lead" "in around?", Sonst "fallback" "in default", Wenn "if" "condition then else",
+    Wählen "pick" "index of", Skala "scale" "root kind", Tonhöhe "pitch" "in key",
     // Listen und Bündel
-    Summe "sum" "in", Mittel "mean" "in", Drehen "rotate" "in n", Umsortieren "reorder" "in index",
+    Summe "sum" "in", Mittel "mean" "in", Drehen "rotate" "in n",
     Länge "count" "in", Ändern "change" "in ..", Nur "only" "in #fields...", Ohne "without" "in #fields...",
     AmEnde "at_end" "in duration ..", AmAnfang "at_start" "in duration ..", Jeder "each" "in f",
     Ersetzen "replace" "in from to? replacement", Überlagern "overlay" "in b",

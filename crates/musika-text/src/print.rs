@@ -238,6 +238,7 @@ impl<'a> Printer<'a> {
         match &n.expr {
             Expr::Lit(l) => match l {
                 Lit::Int(i) => i.to_string(),
+                Lit::Signed(n, k) => signed_text(*n, *k),
                 Lit::Num(v, u) => num_text(*v, *u),
                 Lit::Takt(t) => {
                     if *t.denom() == 1 {
@@ -357,9 +358,9 @@ impl<'a> Printer<'a> {
             if let (BuiltinId::Neg, Some(x), 1) = (b, get(musika_core::BuiltinParam::In), args.len()) {
                 return Shape::Neg(x);
             }
-            // `m | pick(scale(a, b))` heißt kurz `m | scale(a, b)`
-            if let (BuiltinId::Wählen, Some(m), Some(of), 2) =
-                (b, get(musika_core::BuiltinParam::Nummer), get(musika_core::BuiltinParam::Aus), args.len())
+            // `m | pitch(scale(a, b))` heißt kurz `m | scale(a, b)`
+            if let (BuiltinId::Tonhöhe, Some(m), Some(of), 2) =
+                (b, get(musika_core::BuiltinParam::In), get(musika_core::BuiltinParam::Tonart), args.len())
             {
                 if let Expr::Call { func: f2, args: a2 } = &of.expr {
                     if matches!(f2.expr, Expr::Builtin(BuiltinId::Skala)) && a2.len() == 2 {
@@ -608,6 +609,7 @@ impl<'a> Printer<'a> {
     fn leaf(&self, n: &Node) -> String {
         match &n.expr {
             Expr::Lit(Lit::Int(i)) => i.to_string(),
+            Expr::Lit(Lit::Signed(n, k)) => signed_text(*n, *k),
             Expr::Lit(Lit::Num(v, Unit::None)) => num_text(*v, Unit::None),
             Expr::Lit(Lit::Note(m)) => note_name(*m),
             // Name oder Aufruf ohne Argumente
@@ -663,4 +665,8 @@ fn builtin_name(b: BuiltinId) -> &'static str {
         BuiltinId::Div => "durch",
         _ => b.name(),
     }
+}
+
+fn signed_text(n: i64, k: i64) -> String {
+    format!("{n}{}", if k >= 0 { "#".repeat(k as usize) } else { "b".repeat((-k) as usize) })
 }

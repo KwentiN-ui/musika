@@ -167,11 +167,22 @@ impl Pat {
 
     /// Ein Wert je Durchlauf als ganzer Durchlauf (Blatt der Kurzschreibweise).
     pub fn atom(v: Value) -> Pat {
+        // Stufe mit Vorzeichen (`3#`): Wert und Feld `offset`
+        let (v, fields) = match &v {
+            Value::Bundle(b)
+                if b.len() == 2
+                    && b.iter()
+                        .any(|(k, _)| *k == musika_core::FieldKey::Builtin(musika_core::BuiltinField::Versatz)) =>
+            {
+                (b[0].1.clone(), vec![b[1].clone()])
+            }
+            _ => (v, vec![]),
+        };
         Pat::new(move |span, out| {
             for c in floor_t(span.start)..ceil_t(span.end) {
                 let a = Ratio::from_integer(c);
                 if span.contains(a) {
-                    out.push(Event { start: a, dur: one(), value: v.clone(), fields: vec![] });
+                    out.push(Event { start: a, dur: one(), value: v.clone(), fields: fields.clone() });
                 }
             }
         })

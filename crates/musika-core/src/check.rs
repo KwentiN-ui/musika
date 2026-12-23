@@ -185,10 +185,15 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
         (B::ManchmalWeg, P::Saat) => Expect::NumNone,
         (B::Jede | B::Drehen, P::N) => Expect::Int,
         (B::Schwung, P::Anteil) => Expect::NumNone,
+        (B::Schwung | B::Raster, P::Teilung) => Expect::Bars,
+        (B::Raster, P::Anteil) => Expect::NumNone,
+        (B::Manchmal, P::P | P::Saat) => Expect::NumNone,
         (B::Vermenschlichen, P::Zeit) => Expect::Time,
         (B::Vermenschlichen, P::Stärke | P::Saat) => Expect::NumNone,
-        (B::Raster, P::Teilung) => Expect::Int,
         (B::Bereich, P::In) => Expect::NumNone,
+        (B::Fenster, P::Verlauf) => Expect::NumNone,
+        (B::Lfo, P::Frequenz) => Expect::Freq,
+        (B::Akkordlage, P::Umgebung) => Expect::Freq,
         (B::Spielen, P::Stimmen) => Expect::Int,
         (B::Wenn, P::Bedingung) => Expect::Bool,
         (B::Wo | B::Abschneiden, P::Bedingung | P::Gruppe) => Expect::Bool,
@@ -518,7 +523,7 @@ impl Cx<'_> {
     fn ty_of(&mut self, n: &Arc<Node>, env: &Env) -> R {
         match &n.expr {
             Expr::Lit(l) => Ok(match l {
-                Lit::Int(_) => Ty::Int,
+                Lit::Int(_) | Lit::Signed(..) => Ty::Int,
                 Lit::Num(_, u) => Ty::Num(match u {
                     Unit::None | Unit::Percent => Dim::NONE,
                     Unit::Ms | Unit::S => Dim::TIME,
@@ -711,7 +716,14 @@ impl Cx<'_> {
                 },
             });
         }
-        Ok(Ty::events(acc.unwrap_or(Ty::Int)))
+        let mut ev = Ty::events(acc.unwrap_or(Ty::Int));
+        // Vorzeichen setzen das Feld `offset` (ganze Halbtöne)
+        if leaves.iter().any(|l| matches!(l.expr, Expr::Lit(Lit::Signed(..)))) {
+            if let Ty::Events(e) = &mut ev {
+                e.fields.push((FieldKey::Builtin(crate::builtins::BuiltinField::Versatz), Ty::Int));
+            }
+        }
+        Ok(ev)
     }
 
     // --- Aufrufe ------------------------------------------------------------------------------
@@ -1038,6 +1050,37 @@ impl Cx<'_> {
                 }
                 Ok(Ty::Events(Box::new(ev)))
             }
+            B::Lfo => {
+                let f = self.need(call, b, tys, P::Frequenz)?;
+                self.expect(name, f, P::Frequenz, Expect::Freq)?;
+                if matches!(shape_leaf(&f.ty).0, Shape::Sig) {
+                    return Err(self.report(
+                        call,
+                        "`lfo` needs a fixed frequency",
+                        Some("A changing frequency is not supported yet.".into()),
+                        vec![],
+                    ));
+                }
+                Ok(Ty::sig(Ty::NUM))
+            }
+            B::Fenster => {
+                let a = self.need(call, b, tys, P::Verlauf)?;
+                self.expect(name, a, P::Verlauf, Expect::NumNone)?;
+                let (s, _) = shape_leaf(&a.ty);
+                Ok(match s {
+                    Shape::Scalar => Ty::NUM,
+                    Shape::Sig => Ty::sig(Ty::NUM),
+                    Shape::Events(fields) => Ty::Events(Box::new(EvTy { value: Ty::NUM, fields })),
+                })
+            }
+            B::Akkordlage => {
+                let a = self.need(call, b, tys, P::In)?;
+                let ev = self.events_of(b, a)?.clone();
+                if let Some(u) = Self::get(tys, P::Umgebung) {
+                    self.expect(name, u, P::Umgebung, Expect::Freq)?;
+                }
+                Ok(Ty::Events(Box::new(ev)))
+            }
             B::Drehen => {
                 let a = self.need(call, b, tys, P::In)?;
                 let n = self.need(call, b, tys, P::N)?;
@@ -1131,11 +1174,19 @@ impl Cx<'_> {
                 self.expect(name, c, p, Expect::Bool)?;
                 Ok(Ty::Events(Box::new(ev)))
             }
-            B::Jede => {
+            B::Jede | B::Manchmal => {
                 let a = self.need(call, b, tys, P::In)?;
                 let ev = self.events_of(b, a)?.clone();
-                let n = self.need(call, b, tys, P::N)?;
-                self.expect(name, n, P::N, Expect::Int)?;
+                if b == B::Jede {
+                    let n = self.need(call, b, tys, P::N)?;
+                    self.expect(name, n, P::N, Expect::Int)?;
+                } else {
+                    let n = self.need(call, b, tys, P::P)?;
+                    self.expect(name, n, P::P, Expect::NumNone)?;
+                    if let Some(s) = Self::get(tys, P::Saat) {
+                        self.expect(name, s, P::Saat, Expect::NumNone)?;
+                    }
+                }
                 let f = self.need(call, b, tys, P::F)?;
                 let Ty::Func(cands) = &f.ty else {
                     return Err(self.report(
@@ -1231,6 +1282,20 @@ impl Cx<'_> {
                     ));
                 };
                 Ok(if matches!(c.ty, Ty::Sig(_)) && !matches!(u, Ty::Sig(_)) { Ty::sig(u) } else { u })
+            }
+            B::Tonhöhe => {
+                let remap: Vec<TArg> = tys
+                    .iter()
+                    .map(|t| {
+                        let key = match t.key {
+                            ParamKey::Builtin(P::In) => ParamKey::Builtin(P::Nummer),
+                            ParamKey::Builtin(P::Tonart) => ParamKey::Builtin(P::Aus),
+                            k => k,
+                        };
+                        TArg { key, ty: t.ty.clone(), node: t.node.clone() }
+                    })
+                    .collect();
+                self.builtin_call(call, B::Wählen, &remap, env)
             }
             B::Wählen => {
                 let n = self.need(call, b, tys, P::Nummer)?;
@@ -1524,7 +1589,7 @@ impl Cx<'_> {
                 };
                 Ok(Ty::sig(if matches!(v, Ty::Int) { Ty::NUM } else { v }))
             }
-            B::Zwischen => {
+            B::Zwischen | B::Ausschnitt => {
                 let a = self.need(call, b, tys, P::In)?;
                 let ev = self.events_of(b, a)?.clone();
                 for p in [P::Von, P::Bis] {

@@ -111,6 +111,11 @@ fn picks<'a>(
             if let (Some(num), Some(of)) = (get(P::Nummer), get(P::Aus)) {
                 out.push((num, of));
             }
+        } else if matches!(func.expr, Expr::Builtin(B::Tonhöhe)) {
+            let get = |k: P| args.iter().find(|a| a.key == ParamKey::Builtin(k)).map(|a| a.value.as_ref());
+            if let (Some(num), Some(of)) = (get(P::In), get(P::Tonart)) {
+                out.push((num, of));
+            }
         } else if let (Expr::Def(fid), 0) = (&func.expr, depth) {
             // `in | drums`: im Rumpf nach `pick(<erster Parameter>, Aus)` suchen, das Argument ist die Nummer
             if let (Some(def), Some(first)) = (project.def(*fid), args.first()) {
