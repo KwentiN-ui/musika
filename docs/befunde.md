@@ -258,3 +258,6 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 - `swing(amount)`: Raster = Schritte des Literals, bei nur einem Schritt (`"3*8"`) Achtel; jedes zweite Rasterereignis wird um `(amount - 0.5) * 2 / Schritte` Takte verschoben (60 % von 1/8: das zweite Achtel liegt bei 0,6 des Paares). `amount` ist eine Zahl ohne Einheit oder Prozent.
 - `humanize(time?, strength?, seed?)`: Beginn zufällig um bis zu ±`time` (Sekunden oder Takt, gerechnet mit dem Tempo), `strength` fällt um bis zu den Anteil `strength` (fehlt das Feld, gilt 1); der Zufall hängt am Beginn und am Seed, ist also wiederholbar.
 - `grid(n)`: Beginn rastet auf `1/n` Takt ein (Dauer bleibt). `rotate(list, n)`: nach links drehen. `mean(list)`: Mittelwert. `range(x, from, to)`: bildet 0..1 auf `from..to` ab (auch Einheiten, über Signale und Ereignisse).
+
+## S1 (2026-12-23)
+- `count` (Liste), `length`, `instance` (Behälter-Eingänge, Signale) gebaut; `instance` zählt je Quelldefinition im Ablauf und wertet nur Abschnitte neu aus, die es lesen (auch über Verweise). Offen: in einer Stimme `length = e.duration` und `instance` = Ereignisnummer; verschachtelte Definitionen (`intro = verse | change(...)`) sehen die Nummer nur, wenn sie selbst im Ablauf stehen; Hervorhebung in der Einfärbung.

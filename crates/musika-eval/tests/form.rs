@@ -87,6 +87,19 @@ fn progress_is_the_named_input_behind_ramp() {
 }
 
 #[test]
+fn instance_counts_per_source_definition() {
+    // `a` kommt zweimal vor (1, 2), `b` einmal (1); `length` ist die Länge des Abschnitts
+    let src = "a = { length: 4 bar, n: instance, len: length }\nb = { length: 4 bar, n: instance, len: length }\nflow = sequence([a, a, b])\nn = flow.n\nl = flow.len";
+    for (t, want) in [(0, "1"), (4, "2"), (8, "1")] {
+        assert_eq!(at(src, "n", Ratio::from_integer(t)).as_deref(), Some(want), "bar {t}");
+    }
+    assert_eq!(at(src, "l", Ratio::from_integer(1)).as_deref(), Some("4 bar"));
+    // ohne Abschnitt: Taktnummer ab 1, Länge ein Takt
+    assert_eq!(at("x = instance", "x", Ratio::from_integer(3)).as_deref(), Some("4"));
+    assert_eq!(value("c = [1, 2, 3] | count", "c").to_string(), "3");
+}
+
+#[test]
 fn song_with_sections_changes_key_and_chords() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../stuecke/04-song-abschnitte.mus");
     let src = std::fs::read_to_string(root).unwrap();

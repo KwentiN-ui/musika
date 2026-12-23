@@ -983,6 +983,17 @@ impl Cx<'_> {
             b if SCALE_KINDS.contains(&b) => Ok(Ty::ScaleKind),
             B::Pi => Ok(Ty::NUM),
             B::Fortschritt => Ok(Ty::sig(Ty::NUM)),
+            B::BehälterLänge => Ok(Ty::sig(Ty::Num(Dim::BARS))),
+            B::Instanz => Ok(Ty::sig(Ty::Int)),
+            B::Länge => {
+                let a = self.need(call, b, tys, P::In)?;
+                match &a.ty {
+                    Ty::List(_) => Ok(Ty::Int),
+                    t => {
+                        Err(self.report(&a.node, format!("`count` expects a list, found: {}", t.name()), None, vec![]))
+                    }
+                }
+            }
             B::Skala => {
                 let g = self.need(call, b, tys, P::Grundton)?;
                 self.expect(name, g, P::Grundton, Expect::Freq)?;
