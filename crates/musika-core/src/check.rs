@@ -167,7 +167,19 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
         (B::Adsr, P::An | P::Ab | P::Aus) => Expect::Time,
         (B::Adsr, P::Halten) => Expect::NumNone,
         (B::Glätten | B::Verzögerung, P::Zeit) => Expect::Time,
-        (B::Verzerren, P::Antrieb) => Expect::Level,
+        (B::Verzerren | B::Sättigen | B::Falten, P::Antrieb) => Expect::Level,
+        (B::PegelFn | B::Kompressor, P::An | P::Ab | P::Release) => Expect::Time,
+        (B::Kompressor, P::Schwelle | P::Knie | P::Nachpegel) => Expect::Level,
+        (B::Kompressor, P::Verhältnis) => Expect::NumNone,
+        (B::Kompressor, P::Seite) => Expect::Audio,
+        (B::Breite, P::Anteil) => Expect::NumNone,
+        (B::Equalizer | B::Tiefregal | B::Hochregal, P::Gewinn) => Expect::Level,
+        (B::Tiefregal | B::Hochregal, P::Grenze) => Expect::Freq,
+        (B::Tiefregal | B::Hochregal, P::Güte) => Expect::NumNone,
+        (B::Tiefregal | B::Hochregal, P::In) => Expect::Audio,
+        (B::Stufen, P::Anzahl) => Expect::NumNone,
+        (B::Abtastrate, P::Frequenz) => Expect::Freq,
+        (B::Abtastrate | B::Stufen | B::Sättigen | B::Falten | B::Verzerren | B::PegelFn, P::In) => Expect::Audio,
         (B::Pan, P::Lage) => Expect::NumNone,
         (
             B::Pan | B::Summe | B::Begrenzen | B::Hall | B::Echo | B::Chor | B::Phaser | B::Breite | B::Kompressor,
@@ -245,6 +257,8 @@ fn is_audio_fn(b: BuiltinId) -> bool {
             | B::Begrenzen
             | B::Breite
             | B::Kompressor
+            | B::Tiefregal
+            | B::Hochregal
             | B::Verzögerung
             | B::Hüllkurve
             | B::Auslösen

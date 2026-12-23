@@ -156,3 +156,80 @@ fn fallback_replaces_a_missing_event_field_but_not_a_present_one() {
     let zero = render(&format!("{voice}x = \"1\" | with(value: 440 Hz, accent: 0) | play(v)"), "x", 0.5);
     assert!(rms(&zero) < 1e-9, "mit Feld gilt das Feld");
 }
+
+/// Rendert `v(e) = <expr> | times(e.gate)` eine Sekunde lang.
+fn fx(expr: &str, secs: f64) -> Buf {
+    let src = format!("tempo = 120\nv(e) = {expr} | times(e.gate)\nx = \"1\" | play(v)");
+    render(&src, "x", secs)
+}
+
+fn settled(b: &Buf) -> &[[f64; 2]] {
+    &b[b.len() / 2..]
+}
+
+#[test]
+fn level_follows_the_envelope() {
+    let b = fx("level(sine(440 Hz) * 0.5, attack: 1 ms, decay: 50 ms)", 1.0);
+    let r = rms(settled(&b));
+    assert!((0.25..0.5).contains(&r), "{r}");
+}
+
+#[test]
+fn compressor_lowers_loud_signals_only_and_listens_to_the_sidechain() {
+    let loud = rms(settled(&fx("sine(440 Hz) * 0.5", 1.0)));
+    let comp = rms(settled(&fx("sine(440 Hz) * 0.5 | compressor(threshold: -18 dB, ratio: 4)", 1.0)));
+    assert!(comp < loud * 0.7 && comp > loud * 0.15, "{comp} gegen {loud}");
+    // leise bleibt unverändert (unter der Schwelle, auch im Knie nicht)
+    let quiet = rms(settled(&fx("sine(440 Hz) * 0.01", 1.0)));
+    let qc = rms(settled(&fx("sine(440 Hz) * 0.01 | compressor(threshold: -18 dB, ratio: 4, knee: 0 dB)", 1.0)));
+    assert!((qc / quiet - 1.0).abs() < 0.02, "{qc} gegen {quiet}");
+    // Sidechain: ein lautes Signal in `side` senkt den leisen Klang, Stille in `side` nicht
+    let ducked =
+        rms(settled(&fx("sine(440 Hz) * 0.1 | compressor(threshold: -30 dB, ratio: 8, side: sine(100 Hz))", 1.0)));
+    let free = rms(settled(&fx("sine(440 Hz) * 0.1 | compressor(threshold: -30 dB, ratio: 8, side: 0)", 1.0)));
+    assert!(ducked < free * 0.5, "{ducked} gegen {free}");
+}
+
+#[test]
+fn width_zero_makes_it_mono() {
+    let b = fx("pan(noise, 1) | width(amount: 0)", 0.5);
+    assert!(b.iter().all(|s| (s[0] - s[1]).abs() < 1e-9));
+    let wide = fx("pan(noise, 1)", 0.5);
+    assert!(wide.iter().any(|s| (s[0] - s[1]).abs() > 0.1));
+}
+
+#[test]
+fn equalizer_shelves_and_allpass_change_levels_as_asked() {
+    let plain = rms(settled(&fx("sine(1 kHz)", 1.0)));
+    let boosted = rms(settled(&fx("sine(1 kHz) | equalizer(1 kHz, gain: 12 dB)", 1.0)));
+    assert!((boosted / plain - 3.98).abs() < 0.25, "{}", boosted / plain);
+    let low =
+        rms(settled(&fx("sine(100 Hz) | lowshelf(1 kHz, gain: 12 dB)", 1.0))) / rms(settled(&fx("sine(100 Hz)", 1.0)));
+    assert!((low - 3.98).abs() < 0.3, "{low}");
+    let high_untouched =
+        rms(settled(&fx("sine(8 kHz) | lowshelf(1 kHz, gain: 12 dB)", 1.0))) / rms(settled(&fx("sine(8 kHz)", 1.0)));
+    assert!((high_untouched - 1.0).abs() < 0.1, "{high_untouched}");
+    let hi =
+        rms(settled(&fx("sine(8 kHz) | highshelf(1 kHz, gain: 12 dB)", 1.0))) / rms(settled(&fx("sine(8 kHz)", 1.0)));
+    assert!((hi - 3.98).abs() < 0.3, "{hi}");
+    let ap = rms(settled(&fx("sine(500 Hz) | allpass(500 Hz)", 1.0)));
+    assert!((ap / rms(settled(&fx("sine(500 Hz)", 1.0))) - 1.0).abs() < 0.02);
+}
+
+#[test]
+fn shapers_crush_and_resample() {
+    let sat = fx("sine(440 Hz) | saturate(drive: 12 dB)", 0.5);
+    assert!(peak(&sat) <= 1.0001 && rms(settled(&sat)) > 0.75, "{}", rms(settled(&sat)));
+    let dist = fx("sine(440 Hz) | distort(drive: 12 dB)", 0.5);
+    assert!((peak(&dist) - 10f64.powf(-6.0 / 20.0)).abs() < 0.01, "{}", peak(&dist));
+    let fold = fx("sine(440 Hz) | fold(drive: 12 dB)", 0.5);
+    assert!(peak(&fold) <= 1.0001 && rms(settled(&fold)) > 0.3);
+    let crush = fx("sine(440 Hz) | crush(count: 4)", 0.5);
+    let mut levels: Vec<i64> = crush.iter().map(|s| (s[0] * 1000.0).round() as i64).collect();
+    levels.sort_unstable();
+    levels.dedup();
+    assert!(levels.len() <= 4, "{levels:?}");
+    let held = fx("sine(440 Hz) | resample(freq: 1 kHz)", 0.5);
+    let changes = held.windows(2).filter(|w| w[0][0] != w[1][0]).count();
+    assert!((changes as f64 - 500.0).abs() < 30.0, "{changes}");
+}
