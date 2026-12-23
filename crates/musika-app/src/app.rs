@@ -55,7 +55,7 @@ pub struct App {
     /// Klangsonde je Zelle (und Auswahl): gewählter Tab
     sound_mode: std::collections::HashMap<(usize, bool), SoundMode>,
     /// Gerechnete Klangfenster je Zelle, Tab und Zeit (auf 1/32 Takt gerundet); verfällt mit jeder Analyse
-    sound_cache: std::collections::HashMap<(usize, bool, SoundMode), (i64, Probe)>,
+    sound_cache: std::collections::HashMap<(usize, bool), (i64, f64, Vec<f64>)>,
     /// Zuletzt geladene oder gespeicherte Datei
     pub path: Option<std::path::PathBuf>,
     dialog: Option<std::sync::mpsc::Receiver<Dialog>>,
@@ -466,8 +466,10 @@ impl App {
             return;
         }
         let mut src = join_cells(&self.committed);
-        if let (Some(p), Some("heard_part")) = (&self.part, self.solo.as_deref()) {
-            src.push_str(&format!("\nheard_part = {p}\n"));
+        if let (Some(p), Some(n)) = (&self.part, self.solo.as_deref()) {
+            if n.starts_with("heard_part") {
+                src.push_str(&format!("\n{n} = {p}\n"));
+            }
         }
         // Meldungen aus verworfenen oder früheren Rechnungen gelten nicht mehr
         musika_eval::audio::take_notes();
@@ -492,7 +494,13 @@ impl App {
     /// Nur den gewählten Teilausdruck abhören: er wird als zusätzliche Definition `heard_part` gerechnet.
     pub fn hear_part(&mut self, expr: &str) {
         self.part = Some(expr.replace('\n', " "));
-        self.solo = Some("heard_part".into());
+        // eigener Name, falls das Stück selbst eine Definition `heard_part` hat
+        let src = join_cells(&self.committed);
+        let mut name = "heard_part".to_string();
+        while src.contains(&format!("{name} =")) {
+            name.push('_');
+        }
+        self.solo = Some(name);
         self.autoplay = true;
         self.request_render();
     }
@@ -534,7 +542,7 @@ impl App {
                 }
                 self.status = match (&self.solo, done.last) {
                     (_, false) => format!("Computing ... {} of {} bars", done.bars, self.bars),
-                    (Some(n), _) if n == "heard_part" => "Ready: listening to the selected part".to_string(),
+                    (Some(n), _) if n.starts_with("heard_part") => "Ready: listening to the selected part".to_string(),
                     (Some(n), _) => format!("Ready: listening to `{n}`"),
                     (None, _) => "Ready: output".into(),
                 };
@@ -549,7 +557,13 @@ impl App {
                 }
             }
             // Fehlerhafte Zellen schweigen: der letzte gültige Stand läuft weiter.
-            Err(m) => self.status = m,
+            Err(m) => {
+                self.status = if self.solo.as_deref().is_some_and(|n| n.starts_with("heard_part")) {
+                    format!("This part cannot be heard on its own (it may use names from its surroundings): {m}")
+                } else {
+                    m
+                }
+            }
         }
     }
 
@@ -809,32 +823,36 @@ impl App {
         });
         let mode = *self.sound_mode.get(&key).unwrap_or(&SoundMode::Scope);
         let at = self.marker_bars();
-        let q = (at * 32.0).round() as i64;
-        let ck = (key.0, key.1, mode);
-        if let Some((t, p)) = self.sound_cache.get(&ck) {
-            if *t == q {
-                return p.clone();
+        let bar_idx = at.floor().max(0.0) as i64;
+        let sr = musika_eval::audio::SR;
+        let Some(it) = self.analysis.interp.clone() else { return Probe::None };
+        // je Zelle einmal pro Takt rechnen: ein Takt Vorlauf (ausklingende Klänge) und 0,15 s dahinter
+        let cached = self.sound_cache.get(&key).is_some_and(|c| c.0 == bar_idx);
+        if !cached {
+            let from = (bar_idx - 1).max(0) as f64;
+            let secs = (bar_idx as f64 + 1.0 - from) * self.bar_secs + 0.15;
+            match it.sound_buffer(&snd.0, from, secs) {
+                Ok(buf) => {
+                    self.sound_cache.insert(key, (bar_idx, from, buf));
+                }
+                Err(m) => return Probe::Text(format!("not available here: {m}")),
             }
         }
-        let sr = musika_eval::audio::SR;
-        let shown = match &self.analysis.interp {
-            None => Probe::None,
-            Some(it) => {
-                let res = match mode {
-                    SoundMode::Scope => {
-                        let len = (crate::scope::SCOPE_SECS * sr) as usize;
-                        let pre = crate::scope::SCOPE_SECS / 2.0;
-                        it.sound_window(&snd.0, at, pre, len * 2).map(|w| Probe::Scope(crate::scope::scope_of(&w, len)))
-                    }
-                    SoundMode::Spectrum => it
-                        .sound_window(&snd.0, at, 0.0, crate::scope::SPECTRUM_LEN)
-                        .map(|w| Probe::Spectrum(crate::scope::spectrum_of(&w, sr))),
-                };
-                res.unwrap_or_else(|m| Probe::Text(format!("not available here: {m}")))
-            }
+        let (_, from, buf) = &self.sound_cache[&key];
+        let at_s = (at - from) * self.bar_secs;
+        let cut = |pre: f64, len: usize| -> Vec<f64> {
+            let off = ((at_s - pre).max(0.0) * sr) as usize;
+            (off..off + len).map(|i| buf.get(i).copied().unwrap_or(0.0)).collect()
         };
-        self.sound_cache.insert(ck, (q, shown.clone()));
-        shown
+        match mode {
+            SoundMode::Scope => {
+                let len = (crate::scope::SCOPE_SECS * sr) as usize;
+                Probe::Scope(crate::scope::scope_of(&cut(crate::scope::SCOPE_SECS / 2.0, len * 2), len))
+            }
+            SoundMode::Spectrum => {
+                Probe::Spectrum(crate::scope::spectrum_of(&cut(0.0, crate::scope::SPECTRUM_LEN), sr))
+            }
+        }
     }
 
     /// Scrubben mit der Maus: jede Bewegung spielt kurz, bei stillstehender Maus ist es still.
@@ -1629,22 +1647,31 @@ fn draw_probe(
                 [egui::pos2(rect.left(), rect.center().y), egui::pos2(rect.right(), rect.center().y)],
                 egui::Stroke::new(1.0, Color32::from_gray(52)),
             );
+            // Maßstab: mindestens ±1, bei größerem Ausschlag die Spitze; ±1 bleibt als Linie sichtbar
+            let peak = v.iter().fold(1.0f32, |m, y| m.max(y.abs())).max(1.0);
+            let half = rect.height() * 0.5 - 4.0;
+            if peak > 1.0 {
+                for sgn in [-1.0f32, 1.0] {
+                    let y = rect.center().y - sgn * half / peak;
+                    p.line_segment(
+                        [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                        egui::Stroke::new(1.0, Color32::from_rgb(120, 70, 70)),
+                    );
+                }
+            }
             let n = v.len().max(2) - 1;
             let pts: Vec<egui::Pos2> = v
                 .iter()
                 .enumerate()
                 .map(|(i, y)| {
-                    egui::pos2(
-                        rect.left() + i as f32 / n as f32 * rect.width(),
-                        rect.center().y - y.clamp(-1.0, 1.0) * (rect.height() * 0.5 - 4.0),
-                    )
+                    egui::pos2(rect.left() + i as f32 / n as f32 * rect.width(), rect.center().y - y / peak * half)
                 })
                 .collect();
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, Color32::from_rgb(120, 200, 140))));
             p.text(
                 rect.left_top() + egui::vec2(4.0, 2.0),
                 egui::Align2::LEFT_TOP,
-                "20 ms",
+                format!("20 ms, ±{peak:.1}"),
                 egui::FontId::proportional(10.0),
                 Color32::from_gray(140),
             );
@@ -1669,11 +1696,18 @@ fn draw_probe(
                     Color32::from_gray(140),
                 );
             }
-            for db in [-20.0f32, -40.0, -60.0] {
+            for db in [0.0f32, -20.0, -40.0, -60.0] {
                 let y = rect.top() + (6.0 - db) / 96.0 * rect.height();
                 p.line_segment(
                     [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
                     egui::Stroke::new(1.0, Color32::from_gray(52)),
+                );
+                p.text(
+                    egui::pos2(rect.right() - 2.0, y - 1.0),
+                    egui::Align2::RIGHT_BOTTOM,
+                    format!("{db:.0} dB"),
+                    egui::FontId::proportional(10.0),
+                    Color32::from_gray(140),
                 );
             }
             let n = v.len().max(2) - 1;

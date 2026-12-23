@@ -8,7 +8,7 @@ pub const SPECTRUM_LEN: usize = 4096;
 pub const SPECTRUM_BINS: usize = 240;
 
 /// Wellenform: `window` beginnt `pre` Abtastwerte vor der Marke; gerastet wird auf den ersten steigenden
-/// Nulldurchgang ab der Mitte der Vorlaufstrecke, dann folgen `len` Abtastwerte.
+/// Nulldurchgang ab Anfang des Fensters, dann folgen `len` Abtastwerte.
 pub fn scope_of(window: &[f64], len: usize) -> Vec<f32> {
     let search = window.len().saturating_sub(len);
     let start = (0..search).find(|&i| window[i] < 0.0 && window[i + 1] >= 0.0).map_or(0, |i| i + 1);
@@ -31,8 +31,16 @@ pub fn spectrum_of(window: &[f64], sr: f64) -> Vec<f32> {
             let f0 = 20.0 * 1000f64.powf(b as f64 / SPECTRUM_BINS as f64);
             let f1 = 20.0 * 1000f64.powf((b + 1) as f64 / SPECTRUM_BINS as f64);
             let (k0, k1) = ((f0 * n as f64 / sr).floor() as usize, (f1 * n as f64 / sr).ceil() as usize);
-            let m = (k0..=k1.max(k0 + 1)).filter(|&k| k < n / 2).map(mag).fold(0.0, f64::max);
-            (20.0 * m.max(1e-9).log10()) as f32
+            let db = |m: f64| 20.0 * m.max(1e-9).log10();
+            if k1 <= k0 + 1 {
+                // Spalte schmaler als ein Bin: in dB zwischen den Nachbarbins mitteln
+                let x = (f0 + f1) * 0.5 * n as f64 / sr;
+                let (k, t) = (x.floor() as usize, x - x.floor());
+                let (a, b) = (db(mag(k.min(n / 2 - 1))), db(mag((k + 1).min(n / 2 - 1))));
+                return (a + (b - a) * t) as f32;
+            }
+            let m = (k0..=k1).filter(|&k| k < n / 2).map(mag).fold(0.0, f64::max);
+            db(m) as f32
         })
         .collect()
 }

@@ -367,14 +367,11 @@ impl Interp {
         }
     }
 
-    /// Ein Fenster Klang eines Werts (Spur, Klangsignal oder Paar/Liste davon): `len` Abtastwerte, die
-    /// `pre` Sekunden vor der Zeit `at_bars` (Takte, Zählung ab 0) beginnen, als Mono-Mittel beider Kanäle.
-    /// Gerechnet wird ab dem Taktbeginn, damit Ereignisse und Zustände (Filter, Echo) stimmen.
-    pub fn sound_window(self: &Rc<Self>, v: &Value, at_bars: f64, pre: f64, len: usize) -> Result<Vec<f64>, String> {
+    /// Mono-Klang von Takt `from_bar` an für `secs` Sekunden (Spur, Klangsignal oder Liste davon). Die Sonden
+    /// rechnen damit einmal je Takt und schneiden ihre Fenster daraus.
+    pub fn sound_buffer(self: &Rc<Self>, v: &Value, from_bar: f64, secs: f64) -> Result<Vec<f64>, String> {
         let bar = self.bar_secs()?;
-        let from = at_bars.floor().max(0.0);
-        let off = (((at_bars - from) * bar - pre).max(0.0) * SR) as usize;
-        let secs = (off + len) as f64 / SR + 0.001;
+        let from = from_bar.floor().max(0.0);
         let n = (secs * SR) as usize;
         let one = |v: &Value| -> R<Buf> {
             match v {
@@ -396,7 +393,16 @@ impl Interp {
             }
             v => one(v)?,
         };
-        Ok((off..off + len).map(|i| buf.get(i).map_or(0.0, |s| 0.5 * (s[0] + s[1]))).collect())
+        Ok((0..n).map(|i| buf.get(i).map_or(0.0, |s| 0.5 * (s[0] + s[1]))).collect())
+    }
+
+    /// Fenster von `len` Abtastwerten, `pre` Sekunden vor der Marke `at_bars` (Takte), aus `sound_buffer`.
+    pub fn sound_window(self: &Rc<Self>, v: &Value, at_bars: f64, pre: f64, len: usize) -> Result<Vec<f64>, String> {
+        let bar = self.bar_secs()?;
+        let from = at_bars.floor().max(0.0);
+        let off = (((at_bars - from) * bar - pre).max(0.0) * SR) as usize;
+        let buf = self.sound_buffer(v, from, (off + len) as f64 / SR + 0.001)?;
+        Ok(buf[off..off + len].to_vec())
     }
 
     /// Funktionswert mit einem Eingang aufrufen.
