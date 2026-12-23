@@ -61,6 +61,9 @@ pub enum Au {
         fb: Rc<Au>,
     },
     Hall(Rc<Au>, f64),
+    /// Verzögerung um `t` Sekunden (darf ein Verlauf sein), höchstens `max` Sekunden
+    Delay(Rc<Au>, Rc<Au>, f64),
+    Chorus(Box<ChorusArgs>),
     Limit(Rc<Au>),
     /// Hüllkurvenfolger (Betrag, bei Stereo der größere Kanal): Eingang, Anstieg, Abfall in Sekunden
     Level(Rc<Au>, Rc<Au>, Rc<Au>),
@@ -88,6 +91,16 @@ pub enum ShapeKind {
     Tanh,
     Hard,
     Fold,
+}
+
+/// Eingänge des Chorus (Zeiten in Sekunden)
+pub struct ChorusArgs {
+    pub x: Rc<Au>,
+    pub rate: Rc<Au>,
+    pub mix: Rc<Au>,
+    pub depth: f64,
+    pub delay: f64,
+    pub voices: usize,
 }
 
 /// Eingänge des Kompressors (Schwelle, Knie, Nachpegel in dB; Zeiten in Sekunden)
@@ -160,6 +173,8 @@ enum K {
     Sum(Vec<usize>),
     Echo { x: usize, fb: usize },
     Hall(usize),
+    Delay(usize, usize, f64),
+    Chorus { x: usize, rate: usize, mix: usize, depth: f64, delay: f64, voices: usize },
     Limit(usize),
     Level(usize, usize, usize),
     Comp { x: usize, side: usize, a: [usize; 6] },
@@ -168,6 +183,16 @@ enum K {
     Shape(ShapeKind, usize, usize),
     Crush(usize, usize),
     Resample(usize, usize),
+}
+
+/// Liest `d` Abtastwerte zurück (linear interpoliert); der neueste Wert liegt bei `pos`.
+fn delay_read(buf: &[f64], pos: usize, d: f64) -> P2 {
+    let n = buf.len() / 2;
+    let d = d.min((n - 2) as f64);
+    let i = d.floor() as usize;
+    let f = d - i as f64;
+    let at = |k: usize, ch: usize| buf[((pos + n - k) % n) * 2 + ch];
+    [at(i, 0) * (1.0 - f) + at(i + 1, 0) * f, at(i, 1) * (1.0 - f) + at(i + 1, 1) * f]
 }
 
 #[derive(Default)]
@@ -264,6 +289,21 @@ impl Proc {
                     st.bufs.push((vec![0.0; ((ms / 1000.0 * SR) as usize).max(2) * 2], 0));
                 }
                 K::Hall(self.add(x, memo))
+            }
+            Au::Delay(x, t, max) => {
+                st.bufs.push((vec![0.0; ((max * SR) as usize + 3) * 2], 0));
+                K::Delay(self.add(x, memo), self.add(t, memo), *max)
+            }
+            Au::Chorus(c) => {
+                st.bufs.push((vec![0.0; (((c.delay + c.depth) * SR) as usize + 3) * 2], 0));
+                K::Chorus {
+                    x: self.add(&c.x, memo),
+                    rate: self.add(&c.rate, memo),
+                    mix: self.add(&c.mix, memo),
+                    depth: c.depth,
+                    delay: c.delay,
+                    voices: c.voices,
+                }
             }
             Au::Limit(x) => K::Limit(self.add(x, memo)),
             Au::Level(x, a, d) => K::Level(self.add(x, memo), self.add(a, memo), self.add(d, memo)),
@@ -471,6 +511,43 @@ impl Proc {
                 }
                 *pos = (*pos + 1) % n;
                 o
+            }
+            K::Delay(x, t, max) => {
+                let d = (vals[*t][0].clamp(0.0, *max)) * SR;
+                let (buf, pos) = &mut st.bufs[0];
+                let n = buf.len() / 2;
+                for ch in 0..2 {
+                    buf[*pos * 2 + ch] = vals[*x][ch];
+                }
+                let o = delay_read(buf, *pos, d);
+                *pos = (*pos + 1) % n;
+                o
+            }
+            K::Chorus { x, rate, mix, depth, delay, voices } => {
+                let (buf, pos) = &mut st.bufs[0];
+                let n = buf.len() / 2;
+                for ch in 0..2 {
+                    buf[*pos * 2 + ch] = vals[*x][ch];
+                }
+                let ph = st.phase;
+                st.phase = (st.phase + vals[*rate][0].abs() / SR).fract();
+                let mut wet = [0.0; 2];
+                for v in 0..*voices {
+                    let lfo = ((ph + v as f64 / *voices as f64) * std::f64::consts::TAU).sin();
+                    let d = (*delay + *depth * lfo).max(0.0) * SR;
+                    let y = delay_read(buf, *pos, d);
+                    let p = if *voices == 1 { 0.0 } else { -1.0 + 2.0 * v as f64 / (*voices - 1) as f64 };
+                    let a = (p + 1.0) * std::f64::consts::FRAC_PI_4;
+                    // Mono-Anteil beider Kanäle, dann im Stereobild verteilt
+                    let m = 0.5 * (y[0] + y[1]);
+                    wet[0] += m * a.cos();
+                    wet[1] += m * a.sin();
+                }
+                let g = std::f64::consts::SQRT_2 / (*voices as f64).sqrt().max(1.0);
+                let mx = vals[*mix][0].clamp(0.0, 1.0);
+                *pos = (*pos + 1) % n;
+                let xin = vals[*x];
+                [xin[0] * (1.0 - mx) + wet[0] * g * mx, xin[1] * (1.0 - mx) + wet[1] * g * mx]
             }
             K::Hall(x) => {
                 let xin = vals[*x];

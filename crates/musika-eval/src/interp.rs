@@ -1,6 +1,6 @@
 //! Ausdrücke auswerten. Verweise laufen nur über IDs.
 use crate::arith::{arith, neg, op_of, plain, to_ratio, Op, R};
-use crate::audio::{add_into, Au, AuV, Buf, CompArgs, EqKind, FiltKind, Form, Proc, ShapeKind, Track, SR};
+use crate::audio::{add_into, Au, AuV, Buf, ChorusArgs, CompArgs, EqKind, FiltKind, Form, Proc, ShapeKind, Track, SR};
 use crate::pat::{floor_t, hash01, one, Pat};
 use crate::value::{Event, FlowV, FuncV, ListV, ScaleKind, Sect, SigV, Value};
 use musika_core::{
@@ -403,6 +403,8 @@ impl Interp {
                 | B::Glätten
                 | B::Hall
                 | B::Echo
+                | B::Verzögerung
+                | B::Chor
                 | B::Begrenzen
                 | B::Pan
                 | B::Sättigen
@@ -653,6 +655,47 @@ impl Interp {
                     None => Rc::new(Au::Const(0.4)),
                 };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb: fb.clone() })
+            }
+            B::Verzögerung => {
+                let bar = self.bar_secs()?;
+                let tv = self.need(&args, P::Zeit)?;
+                // feste Zeit: Puffer genau so lang; ein Verlauf darf bis 0.5 s reichen
+                let max = match &tv {
+                    Value::Num(..) | Value::Takt(_) => to_secs(&tv, bar)?.clamp(0.0, 10.0),
+                    _ => 0.5,
+                };
+                let t = match &tv {
+                    Value::Takt(_) => Rc::new(Au::Const(to_secs(&tv, bar)?)),
+                    _ => rc(&tv)?,
+                };
+                self.fx(&self.need(&args, P::In)?, |x| Au::Delay(x, t, max))
+            }
+            B::Chor => {
+                let bar = self.bar_secs()?;
+                let secs = |v: Option<Value>, d: f64| -> R<f64> {
+                    Ok(match v {
+                        Some(v) => to_secs(&v, bar)?.clamp(0.0, 0.5),
+                        None => d,
+                    })
+                };
+                let depth = secs(self.arg(&args, P::Tiefe)?, 0.004)?;
+                let delay = secs(self.arg(&args, P::Vorlauf)?, 0.015)?;
+                let voices = match self.arg(&args, P::Stimmen)? {
+                    Some(Value::Int(n)) if (1..=16).contains(&n) => n as usize,
+                    Some(_) => return Err("chorus: voices must be a whole number from 1 to 16".into()),
+                    None => 3,
+                };
+                let rate = match self.arg(&args, P::Rate)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(0.8)),
+                };
+                let mix = match self.arg(&args, P::Mix)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(0.5)),
+                };
+                self.fx(&self.need(&args, P::In)?, |x| {
+                    Au::Chorus(Box::new(ChorusArgs { x, rate, mix, depth, delay, voices }))
+                })
             }
             B::Begrenzen => self.fx(&self.need(&args, P::In)?, Au::Limit),
             B::Summe => match self.need(&args, P::In)? {
