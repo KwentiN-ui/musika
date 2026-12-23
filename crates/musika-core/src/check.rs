@@ -1053,6 +1053,14 @@ impl Cx<'_> {
             B::Lfo => {
                 let f = self.need(call, b, tys, P::Frequenz)?;
                 self.expect(name, f, P::Frequenz, Expect::Freq)?;
+                if matches!(shape_leaf(&f.ty).0, Shape::Sig) {
+                    return Err(self.report(
+                        call,
+                        "`lfo` needs a fixed frequency",
+                        Some("A changing frequency is not supported yet.".into()),
+                        vec![],
+                    ));
+                }
                 Ok(Ty::sig(Ty::NUM))
             }
             B::Fenster => {

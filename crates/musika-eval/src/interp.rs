@@ -825,12 +825,7 @@ impl Interp {
                         let shifted = Pat::new(move |span, out| {
                             let mut tmp = vec![];
                             (p.0)(Span::new(span.start - max, span.end + max), &mut tmp);
-                            tmp.sort_by_key(|e| e.start);
-                            let mut last: Option<Time> = None;
-                            let mut n = 0u64;
-                            for mut e in tmp {
-                                n = if last == Some(e.start) { n + 1 } else { 0 };
-                                last = Some(e.start);
+                            for (mut e, n) in number_by_start(tmp) {
                                 let d = to_ratio(tri(e.start, n, 10) * secs / bar);
                                 let r = 1.0 + tri(e.start, n, 100) * strength;
                                 let old = e.field(key).and_then(|v| v.as_f64()).unwrap_or(1.0);
@@ -869,17 +864,21 @@ impl Interp {
                 let pr = self.need(&args, P::P)?;
                 let seed = self.arg(&args, P::Saat)?.and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
                 let f = self.need(&args, P::F)?;
-                let chosen = {
-                    let pr = pr.clone();
-                    p.clone().map_events(move |e| {
-                        let q = sample(&pr, e.start)?.as_f64()?;
-                        (hash01(seed, e.start, 5) < q).then_some(e)
+                // die Würfel hängen an Seed, Beginn und der Nummer unter gleichzeitigen Ereignissen
+                let pick = |p: Pat, pr: Value, want: bool| {
+                    Pat::new(move |span, out| {
+                        let mut tmp = vec![];
+                        (p.0)(span, &mut tmp);
+                        for (e, n) in number_by_start(tmp) {
+                            let q = sample(&pr, e.start).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                            if (hash01(seed, e.start, 5 + 2 * n) < q) == want {
+                                out.push(e);
+                            }
+                        }
                     })
                 };
-                let rest = p.map_events(move |e| {
-                    let q = sample(&pr, e.start)?.as_f64()?;
-                    (hash01(seed, e.start, 5) >= q).then_some(e)
-                });
+                let chosen = pick(p.clone(), pr.clone(), true);
+                let rest = pick(p, pr, false);
                 let Value::Events(g) = self.call1(&f, Value::Events(chosen))? else {
                     return Err("sometimes: f must yield events".into());
                 };
@@ -935,9 +934,10 @@ impl Interp {
                     Some(_) => return Err("lfo: shape must be sine, triangle, saw or square".into()),
                     None => B::Sinus,
                 };
-                // Phase = Integral der Frequenz über die Zeit in Sekunden (Takt mal Sekunden je Takt)
+                // feste Frequenz (der Prüfer lässt nichts anderes zu): Phase = Zeit in Sekunden mal Frequenz
+                let hz =
+                    sample(&f, Ratio::from_integer(0)).and_then(|v| v.as_f64()).ok_or("lfo: frequency not readable")?;
                 Ok(Value::Sig(SigV::new(move |t| {
-                    let hz = sample(&f, t)?.as_f64()?;
                     let ph = (t.to_f() * bar * hz).rem_euclid(1.0);
                     let v = match shape {
                         B::Säge => ph,
@@ -1823,4 +1823,18 @@ fn retime(p: Pat, max: Time, shift: impl Fn(&Event) -> (Time, Time) + 'static) -
             }
         }
     })
+}
+
+/// Sortiert nach Beginn und nummeriert Ereignisse mit gleichem Beginn (0, 1, ...).
+fn number_by_start(mut v: Vec<Event>) -> Vec<(Event, u64)> {
+    v.sort_by_key(|e| e.start);
+    let mut last: Option<Time> = None;
+    let mut n = 0u64;
+    v.into_iter()
+        .map(|e| {
+            n = if last == Some(e.start) { n + 1 } else { 0 };
+            last = Some(e.start);
+            (e, n)
+        })
+        .collect()
 }

@@ -256,3 +256,17 @@ fn voice_lead_lfo_and_window() {
     assert_eq!(e.len(), 2);
     assert_eq!(e[1], "[261.6256 Hz, 349.2282 Hz, 440 Hz]@1/2 1");
 }
+
+#[test]
+fn sometimes_rolls_each_layer_on_its_own() {
+    // zwei gleichzeitige Schichten dürfen nicht immer gemeinsam fallen
+    let e = events("m = stack(\"1*16\", \"2*16\") | sometimes(0.5, ev -> ev + 10)", "m", 1);
+    let changed = |v: &str| e.iter().filter(|s| s.starts_with(v)).count();
+    let (a, b) = (changed("11@"), changed("12@"));
+    assert_eq!(a + changed("1@"), 16);
+    assert!(a > 0 && a < 16 && b > 0 && b < 16, "{a} {b}");
+    let at = |v: &str| -> Vec<String> {
+        e.iter().filter(|s| s.starts_with(v)).map(|s| s.split('@').nth(1).unwrap().to_string()).collect()
+    };
+    assert_ne!(at("11@"), at("12@"));
+}
