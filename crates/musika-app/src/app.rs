@@ -498,6 +498,9 @@ impl App {
                     (Some(n), _) => format!("Ready: listening to `{n}`"),
                     (None, _) => "Ready: output".into(),
                 };
+                if let Some(n) = musika_eval::audio::take_notes().into_iter().next() {
+                    self.status = n;
+                }
                 if self.autoplay {
                     self.autoplay = false;
                     self.play();

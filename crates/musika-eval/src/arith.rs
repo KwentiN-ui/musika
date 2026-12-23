@@ -1,4 +1,5 @@
 //! Rechnen mit Werten: Dimensionen, Listen, Vergleiche. Form (Signal, Ereignisse) regelt der Aufrufer.
+use crate::audio::{Au, AuV};
 use crate::value::{ListV, Value};
 use musika_core::{BuiltinId, Dim};
 use num_rational::Ratio;
@@ -195,6 +196,7 @@ pub fn neg(a: &Value) -> R {
             let items: R<Vec<Value>> = l.items.iter().map(neg).collect();
             Ok(Value::list(items?))
         }
+        Value::Audio(a) => Ok(Value::Audio(AuV { node: Rc::new(Au::Neg(a.node.clone())), dim: a.dim })),
         v => Err(format!("Sign on {} is not defined", v.kind())),
     }
 }

@@ -1,5 +1,6 @@
 # Stück 6: Glocke (FM) und gezupfte Saite (Rückkopplung)
 # Abgeschrieben aus docs/stuecke.md.
+#! stage1: bell_notes string_notes
 
 bell(e) =
     mod = sine(e.value * 3.5) * 800 Hz * decay(2 s)
@@ -9,3 +10,6 @@ string(e) =
     excitation = noise * decay(4 ms)
     y = excitation + delay(y | lowpass(5 kHz) | times(0.995), 1 / e.value)
     y
+
+bell_notes = "1 ~" | with(value: 440 Hz) | play(bell)
+string_notes = "1 ~ 1 ~" | with(value: 196 Hz) | play(string)

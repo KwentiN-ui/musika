@@ -309,3 +309,89 @@ fn chorus_with_one_voice_and_mix_zero_is_exact_in_both_channels() {
     let r = rms(settled(&one));
     assert!((0.5..1.0).contains(&r), "{r}");
 }
+
+/// Grundfrequenz aus der Autokorrelation (Suchbereich in Hz).
+fn pitch(b: &[[f64; 2]], lo: f64, hi: f64) -> f64 {
+    let x: Vec<f64> = b.iter().map(|s| s[0]).collect();
+    let (mut best, mut lag_best) = (f64::MIN, 0usize);
+    for lag in (SR / hi) as usize..(SR / lo) as usize {
+        let c: f64 = x.iter().zip(&x[lag..]).map(|(a, b)| a * b).sum();
+        if c > best {
+            best = c;
+            lag_best = lag;
+        }
+    }
+    SR / lag_best as f64
+}
+
+#[test]
+fn plucked_string_rings_near_its_pitch_and_decays() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = std::fs::read_to_string(root.join("stuecke/06-glocke-saite.mus")).unwrap();
+    // e.value = 196 Hz: die Saite klingt eine Spur tiefer (Filterlaufzeit), nahe am Grundton
+    let b = render(&src, "string_notes", 3.0);
+    let f = pitch(&b[(0.3 * SR) as usize..(0.8 * SR) as usize], 150.0, 260.0);
+    assert!((180.0..=197.0).contains(&f), "{f}");
+    let (early, late) =
+        (rms(&b[(0.2 * SR) as usize..(0.5 * SR) as usize]), rms(&b[(0.8 * SR) as usize..(1.0 * SR) as usize]));
+    assert!(early > late * 1.2 && late > 0.0, "{early} {late}");
+    assert!(b.iter().all(|s| s[0].is_finite()));
+}
+
+#[test]
+fn runaway_feedback_stops_with_a_message_instead_of_crashing() {
+    musika_eval::audio::take_notes();
+    let src = "tempo = 120\nv(e) =\n    y = noise * decay(4 ms) + delay(y * 1.1, 1 / e.value)\n    y\nx = \"1\" | with(value: 220 Hz) | play(v)";
+    let b = render(src, "x", 2.0);
+    assert!(b.iter().all(|s| s[0].is_finite() && s[0].abs() < 1000.0));
+    let late = rms(&b[(1.5 * SR) as usize..]);
+    assert!(late < 1e-6, "{late}");
+    let notes = musika_eval::audio::take_notes();
+    assert!(notes.iter().any(|n| n.contains("grew without bound")), "{notes:?}");
+}
+
+#[test]
+fn comb_resonates_at_its_frequency_and_phaser_keeps_energy() {
+    let plain = rms(settled(&fx("sine(440 Hz)", 1.0)));
+    let comb = rms(settled(&fx("sine(440 Hz) | comb(440 Hz, feedback: 0.5)", 1.0)));
+    assert!((comb / plain - 2.0).abs() < 0.3, "{}", comb / plain);
+    let off =
+        rms(settled(&fx("sine(660 Hz) | comb(440 Hz, feedback: 0.5)", 1.0))) / rms(settled(&fx("sine(660 Hz)", 1.0)));
+    assert!(off < 1.0, "{off}");
+    // Phaser mit mix 1 und ohne Rückkopplung ist ein Allpass: gleiche Energie
+    let dry = rms(settled(&fx("noise", 1.0)));
+    let wet = rms(settled(&fx("noise | phaser(feedback: 0, mix: 1)", 1.0)));
+    assert!((wet / dry - 1.0).abs() < 0.15, "{}", wet / dry);
+    // gemischt mit dem Trockenen entstehen Kerben: weniger Energie
+    let mixed = rms(settled(&fx("noise | phaser(feedback: 0, mix: 0.5)", 1.0)));
+    assert!(mixed < dry * 0.9, "{mixed} {dry}");
+}
+
+#[test]
+fn undamped_oscillator_keeps_its_amplitude_over_ten_seconds() {
+    let src = "tempo = 120\nv(e) =\n    w = 2 * pi * 110 Hz\n    v = integral(-w * w * x, start: w)\n    x = integral(v)\n    x\nx = \"1\" | slow(8) | play(v)";
+    let b = render(src, "x", 10.0);
+    let peak_in = |a: f64, z: f64| peak(&b[(a * SR) as usize..(z * SR) as usize]);
+    let (first, last) = (peak_in(0.1, 0.5), peak_in(9.5, 9.99));
+    assert!((first - 1.0).abs() < 0.02, "{first}");
+    assert!((last - first).abs() / first < 0.01, "{first} {last}");
+    // Frequenz stimmt: 110 Hz
+    let f = pitch(&b[(2.0 * SR) as usize..(2.5 * SR) as usize], 80.0, 150.0);
+    assert!((f - 110.0).abs() < 1.5, "{f}");
+}
+
+#[test]
+fn drum_skin_swings_and_decays_with_falling_pitch() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = std::fs::read_to_string(root.join("stuecke/07-trommelfell.mus")).unwrap();
+    let b = render(&src, "hits", 3.0);
+    let early = peak(&b[(0.005 * SR) as usize..(0.05 * SR) as usize]);
+    let late = peak(&b[(1.5 * SR) as usize..(1.6 * SR) as usize]);
+    assert!(early > 0.5 && late < early * 0.1 && late > 0.0, "{early} {late}");
+    assert!(b.iter().all(|s| s[0].is_finite()));
+    // Tonhöhe fällt: Nulldurchgänge je 50 ms vorn gegen hinten
+    let zc = |a: f64| {
+        b[(a * SR) as usize..((a + 0.05) * SR) as usize].windows(2).filter(|w| w[0][0] < 0.0 && w[1][0] >= 0.0).count()
+    };
+    assert!(zc(0.0) > zc(0.3), "{} {}", zc(0.0), zc(0.3));
+}

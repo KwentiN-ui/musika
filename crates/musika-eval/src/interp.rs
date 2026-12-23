@@ -1,6 +1,9 @@
 //! Ausdrücke auswerten. Verweise laufen nur über IDs.
 use crate::arith::{arith, neg, op_of, plain, to_ratio, Op, R};
-use crate::audio::{add_into, Au, AuV, Buf, ChorusArgs, CompArgs, EqKind, FiltKind, Form, Proc, ShapeKind, Track, SR};
+use crate::audio::{
+    add_into, Au, AuV, Buf, ChorusArgs, CompArgs, EqKind, FiltKind, Form, PhaserArgs, Proc, RecCell, ShapeKind, Track,
+    SR,
+};
 use crate::pat::{floor_t, hash01, one, Pat};
 use crate::value::{Event, FlowV, FuncV, ListV, ScaleKind, Sect, SigV, Value};
 use musika_core::{
@@ -46,6 +49,8 @@ pub struct Interp {
     ambient_len: RefCell<Option<Time>>,
     /// Nummer des Abschnitts unter gleichen Quelldefinitionen im Ablauf (ab 1), solange er ausgewertet wird
     ambient_instance: RefCell<Option<i64>>,
+    /// Verweise auf Definitionen im Kreis (Rückkopplung), solange sie noch gerechnet werden
+    recs: RefCell<HashMap<Id<musika_core::Def>, Rc<RecCell>>>,
 }
 
 type Args = Vec<(ParamKey, Src)>;
@@ -58,6 +63,7 @@ impl Interp {
             active: RefCell::new(vec![]),
             ambient_len: RefCell::new(None),
             ambient_instance: RefCell::new(None),
+            recs: RefCell::new(HashMap::new()),
         })
     }
 
@@ -70,13 +76,18 @@ impl Interp {
             return Ok(v.clone());
         }
         if self.active.borrow().contains(&id) {
-            return Err("Cycle without memory".into());
+            // Rückbezug: ein vorläufiger Verweis; er wird fertig, wenn die Definition fertig ist
+            let cell = self.recs.borrow_mut().entry(id).or_default().clone();
+            return Ok(Value::Audio(AuV { node: Rc::new(Au::Rec(cell)), dim: Dim::NONE }));
         }
         let d = self.project.def(id).ok_or("Definition missing")?.clone();
         self.active.borrow_mut().push(id);
         let v = self.eval(&d.body, &Env::default());
         self.active.borrow_mut().pop();
         let v = v?;
+        if let Some(cell) = self.recs.borrow_mut().remove(&id) {
+            *cell.0.borrow_mut() = au_of(&v).map(|a| a.node);
+        }
         self.cache.borrow_mut().insert(id, v.clone());
         Ok(v)
     }
@@ -144,9 +155,16 @@ impl Interp {
                 .ok_or_else(|| "Name not bound".to_string()),
             Expr::Lambda { .. } => Ok(Value::Func(Rc::new(FuncV::Closure(n.clone(), env.clone())))),
             Expr::Block { lets, result } => {
+                // Vorläufige Verweise auf alle Namen des Blocks: Rückbezüge (Rückkopplung) lesen sie, bis der
+                // Wert fertig ist; danach gilt der echte Wert.
+                let cells: Vec<Rc<RecCell>> = lets.iter().map(|_| Rc::default()).collect();
                 let mut e = env.clone();
-                for l in lets {
+                for (l, c) in lets.iter().zip(&cells) {
+                    e = e.with(l.id, Value::Audio(AuV { node: Rc::new(Au::Rec(c.clone())), dim: Dim::NONE }));
+                }
+                for (l, c) in lets.iter().zip(&cells) {
                     let v = self.eval(&l.value, &e)?;
+                    *c.0.borrow_mut() = au_of(&v).map(|a| a.node);
                     e = e.with(l.id, v);
                 }
                 self.eval(result, &e)
@@ -405,6 +423,7 @@ impl Interp {
                 | B::Echo
                 | B::Verzögerung
                 | B::Chor
+                | B::Phaser
                 | B::Begrenzen
                 | B::Pan
                 | B::Sättigen
@@ -656,6 +675,20 @@ impl Interp {
                 };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb: fb.clone() })
             }
+            B::Integral => {
+                let input = self.need(&args, P::In)?;
+                let a = au_of(&input).ok_or_else(|| format!("integral needs a signal, found {}", input.kind()))?;
+                let start = match self.arg(&args, P::Start)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(0.0)),
+                };
+                let dim = match Dim::times(a.dim, Dim::TIME) {
+                    Some(d) => d,
+                    None if a.node.has_rec() => Dim::NONE,
+                    None => return Err("integral: the unit of the input cannot be integrated".into()),
+                };
+                Ok(mk(Au::Integral(a.node, start), dim))
+            }
             B::Verzögerung => {
                 let bar = self.bar_secs()?;
                 let tv = self.need(&args, P::Zeit)?;
@@ -668,7 +701,13 @@ impl Interp {
                     Value::Takt(_) => Rc::new(Au::Const(to_secs(&tv, bar)?)),
                     _ => rc(&tv)?,
                 };
-                self.fx(&self.need(&args, P::In)?, |x| Au::Delay(x, t, max))
+                self.fx(&self.need(&args, P::In)?, |x| {
+                    if x.has_rec() {
+                        Au::DelayLoop(x, t, max)
+                    } else {
+                        Au::Delay(x, t, max)
+                    }
+                })
             }
             B::Chor => {
                 let bar = self.bar_secs()?;
@@ -695,6 +734,31 @@ impl Interp {
                 };
                 self.fx(&self.need(&args, P::In)?, |x| {
                     Au::Chorus(Box::new(ChorusArgs { x, rate, mix, depth, delay, voices }))
+                })
+            }
+            B::Phaser => {
+                let au = |v: Option<Value>, d: f64| -> R<Rc<Au>> {
+                    Ok(match v {
+                        Some(v) => rc(&v)?,
+                        None => Rc::new(Au::Const(d)),
+                    })
+                };
+                let rate = au(self.arg(&args, P::Rate)?, 0.4)?;
+                let center = au(self.arg(&args, P::Mitte)?, 800.0)?;
+                let fb = au(self.arg(&args, P::Rückgabe)?, 0.5)?;
+                let mix = au(self.arg(&args, P::Mix)?, 0.5)?;
+                let depth = match self.arg(&args, P::Tiefe)? {
+                    Some(Value::Num(x, Dim::Interval)) => x,
+                    Some(_) => return Err("phaser: depth must be an interval like `2 oct`".into()),
+                    None => 24.0,
+                };
+                let stages = match self.arg(&args, P::Stufenzahl)? {
+                    Some(Value::Int(n)) if (1..=24).contains(&n) => n as usize,
+                    Some(_) => return Err("phaser: stages must be a whole number from 1 to 24".into()),
+                    None => 4,
+                };
+                self.fx(&self.need(&args, P::In)?, |x| {
+                    Au::Phaser(Box::new(PhaserArgs { x, rate, center, fb, mix, depth, stages }))
                 })
             }
             B::Begrenzen => self.fx(&self.need(&args, P::In)?, Au::Limit),
@@ -1844,6 +1908,10 @@ fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
         Op::Div => Dim::over(x.dim, y.dim),
         _ => Some(Dim::NONE),
     }
+    .or_else(|| {
+        // Rückbezüge in einer Rückkopplung kennen ihre Einheit erst später (der Prüfer hat sie geprüft)
+        (x.node.has_rec() || y.node.has_rec()).then_some(if x.node.has_rec() { y.dim } else { x.dim })
+    })
     .ok_or_else(|| format!("{} and {} do not fit together", x.dim.name(), y.dim.name()))?;
     Ok(mk(Au::Bin(op, x.node, x.dim, y.node, y.dim), dim))
 }

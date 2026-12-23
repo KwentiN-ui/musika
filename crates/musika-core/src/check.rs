@@ -51,6 +51,8 @@ pub fn check(p: &Project) -> Checked {
         state: HashMap::new(),
         diags: vec![],
         tolerant: false,
+        memory: vec![],
+        assumed: vec![],
         cur: Id::new(0),
         via: vec![],
         depth: 0,
@@ -79,7 +81,8 @@ pub fn check(p: &Project) -> Checked {
 enum Slot {
     Ty(Ty),
     Todo(Arc<Node>, Env),
-    Busy,
+    /// wird gerade geprüft; der Ausdruck dahinter
+    Busy(Id<Node>, usize),
 }
 
 type Scope = Rc<RefCell<HashMap<Id<Local>, Slot>>>;
@@ -100,7 +103,8 @@ impl Env {
 }
 
 enum DefState {
-    Busy,
+    /// wird gerade geprüft; Tiefe von `memory` zu diesem Zeitpunkt
+    Busy(usize),
     Done(Option<Ty>),
 }
 
@@ -112,12 +116,23 @@ enum Fail {
 
 type R<T = Ty> = Result<T, Fail>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Assumed {
+    Def(Id<Def>),
+    Local(Id<Local>),
+}
+
 struct Cx<'a> {
     p: &'a Project,
     state: HashMap<Id<Def>, DefState>,
     diags: Vec<Diagnostic>,
     /// Im Eingang von `fallback`: ein fehlendes Ereignisfeld ist erlaubt (die Vorgabe gilt)
     tolerant: bool,
+    /// Im Eingang von `delay`/`integral`: ein Rückbezug auf eine noch ungeprüfte Definition ist erlaubt;
+    /// er gilt als Signal dieser Einheit (Zahl ohne Einheit, oder die von `start:`)
+    memory: Vec<(Dim, Id<Node>)>,
+    /// Rückbezüge, die mit einer Annahme beantwortet wurden: (Name, angenommene Einheit)
+    assumed: Vec<(Assumed, Dim)>,
     cur: Id<Def>,
     via: Vec<Id<Node>>,
     depth: usize,
@@ -135,6 +150,8 @@ struct TArg {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Expect {
     Any,
+    /// Intervall (`2 oct`)
+    Interval,
     NumNone,
     Int,
     Freq,
@@ -154,15 +171,9 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
         (B::Sinus | B::Säge | B::Dreieck | B::Phase | B::Oszillator, P::Frequenz) => Expect::Freq,
         (B::Rechteck, P::Frequenz) => Expect::Freq,
         (B::Rechteck, P::Breite) => Expect::NumNone,
-        (B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Allpass | B::Kamm | B::Equalizer, P::Grenze) => {
-            Expect::Freq
-        }
-        (B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Allpass | B::Kamm | B::Equalizer, P::Güte) => {
-            Expect::NumNone
-        }
-        (B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Allpass | B::Kamm | B::Equalizer, P::In) => {
-            Expect::Audio
-        }
+        (B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Allpass | B::Equalizer, P::Grenze) => Expect::Freq,
+        (B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Allpass | B::Equalizer, P::Güte) => Expect::NumNone,
+        (B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe | B::Allpass | B::Equalizer, P::In) => Expect::Audio,
         (B::Abfall, P::Zeit) => Expect::Time,
         (B::Adsr, P::An | P::Ab | P::Aus) => Expect::Time,
         (B::Adsr, P::Halten) => Expect::NumNone,
@@ -186,7 +197,11 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
             P::In,
         ) => Expect::Audio,
         (B::Hall, P::Größe) => Expect::NumNone,
-        (B::Chor, P::Rate) => Expect::Freq,
+        (B::Chor | B::Phaser, P::Rate) => Expect::Freq,
+        (B::Phaser, P::Mitte) => Expect::Freq,
+        (B::Phaser, P::Tiefe) => Expect::Interval,
+        (B::Phaser, P::Stufenzahl) => Expect::Int,
+        (B::Phaser, P::Rückgabe | P::Mix) => Expect::NumNone,
         (B::Chor, P::Tiefe | P::Vorlauf) => Expect::Time,
         (B::Chor, P::Stimmen) => Expect::Int,
         (B::Chor, P::Mix) => Expect::NumNone,
@@ -220,6 +235,7 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
 fn expect_name(e: Expect) -> &'static str {
     match e {
         Expect::Any => "a value",
+        Expect::Interval => "an interval (e.g. `2 oct`)",
         Expect::NumNone => "a number without unit",
         Expect::Int => "an integer",
         Expect::Freq => "a frequency",
@@ -248,7 +264,6 @@ fn is_audio_fn(b: BuiltinId) -> bool {
             | B::Bandpass
             | B::Kerbe
             | B::Allpass
-            | B::Kamm
             | B::Equalizer
             | B::Abfall
             | B::Adsr
@@ -476,7 +491,13 @@ impl Cx<'_> {
         match self.state.get(&id) {
             Some(DefState::Done(Some(t))) => return Ok(t.clone()),
             Some(DefState::Done(None)) => return Err(Fail::Silent),
-            Some(DefState::Busy) => {
+            Some(DefState::Busy(depth)) if self.memory.len() > *depth => {
+                let body = self.p.def(id).map(|d| d.body.id);
+                let dim = self.assumed_dim(body);
+                self.assumed.push((Assumed::Def(id), dim));
+                return Ok(Ty::sig(Ty::Num(dim)));
+            }
+            Some(DefState::Busy(_)) => {
                 let d = self.p.def(id).cloned();
                 if let Some(d) = d {
                     let name = d.name.clone();
@@ -492,7 +513,7 @@ impl Cx<'_> {
             None => {}
         }
         let Some(def) = self.p.def(id).cloned() else { return Err(Fail::Silent) };
-        self.state.insert(id, DefState::Busy);
+        self.state.insert(id, DefState::Busy(self.memory.len()));
         let saved = (self.cur, std::mem::take(&mut self.via));
         self.cur = id;
         let r = match &def.body.expr {
@@ -502,8 +523,36 @@ impl Cx<'_> {
         };
         self.cur = saved.0;
         self.via = saved.1;
+        if let (Ok(t), Some(d)) = (&r, self.p.def(id)) {
+            self.verify_assumed(Assumed::Def(id), t, &d.body.clone());
+        }
         self.state.insert(id, DefState::Done(r.as_ref().ok().cloned()));
         r
+    }
+
+    /// Angenommene Einheit eines Rückbezugs: die `start:`-Einheit des Integrals, das ihn selbst definiert,
+    /// sonst Zahl ohne Einheit.
+    fn assumed_dim(&self, body: Option<Id<Node>>) -> Dim {
+        match body {
+            Some(b) => self.memory.iter().rev().find(|(_, n)| *n == b).map_or(Dim::NONE, |(d, _)| *d),
+            None => Dim::NONE,
+        }
+    }
+
+    /// Stimmt die Einheit, die ein Rückbezug angenommen hat, mit dem Ergebnis überein?
+    fn verify_assumed(&mut self, key: Assumed, t: &Ty, node: &Arc<Node>) {
+        let got = dim_of(leaf_of(t));
+        let wrong: Vec<Dim> =
+            self.assumed.iter().filter(|(k, d)| *k == key && Some(*d) != got).map(|(_, d)| *d).collect();
+        self.assumed.retain(|(k, _)| *k != key);
+        if let (Some(d), Some(g)) = (wrong.first(), got) {
+            self.report(
+                node,
+                format!("Feedback: used before it is defined as a {}, but it is a {}", d.name(), g.name()),
+                Some("Fix the unit with `start:` of the `integral` in the loop.".into()),
+                vec![],
+            );
+        }
     }
 
     fn lookup_local(&mut self, node: &Node, id: Id<Local>, env: &Env) -> R {
@@ -511,7 +560,12 @@ impl Cx<'_> {
             let slot = s.borrow().get(&id).cloned();
             match slot {
                 Some(Slot::Ty(t)) => return Ok(t),
-                Some(Slot::Busy) => {
+                Some(Slot::Busy(body, depth)) if self.memory.len() > depth => {
+                    let dim = self.assumed_dim(Some(body));
+                    self.assumed.push((Assumed::Local(id), dim));
+                    return Ok(Ty::sig(Ty::Num(dim)));
+                }
+                Some(Slot::Busy(..)) => {
                     return Err(self.report(
                         node,
                         "Cycle without memory in local definitions",
@@ -520,8 +574,11 @@ impl Cx<'_> {
                     ))
                 }
                 Some(Slot::Todo(value, denv)) => {
-                    s.borrow_mut().insert(id, Slot::Busy);
+                    s.borrow_mut().insert(id, Slot::Busy(value.id, self.memory.len()));
                     let r = self.ty_of(&value, &denv);
+                    if let Ok(t) = &r {
+                        self.verify_assumed(Assumed::Local(id), t, &value);
+                    }
                     match &r {
                         Ok(t) => {
                             s.borrow_mut().insert(id, Slot::Ty(t.clone()));
@@ -822,6 +879,19 @@ impl Cx<'_> {
                     self.tolerant = saved;
                     t?
                 }
+                ParamKind::Value
+                    if matches!(b, BuiltinId::Verzögerung | BuiltinId::Integral) && pk == BuiltinParam::In =>
+                {
+                    // Rückbezüge im Eingang gelten als Signal; `start:` gibt die Einheit vor
+                    let dim = match args.iter().find(|x| x.key == ParamKey::Builtin(BuiltinParam::Start)) {
+                        Some(st) => dim_of(leaf_of(&self.ty_of(&st.value, env)?)).unwrap_or(Dim::NONE),
+                        None => Dim::NONE,
+                    };
+                    self.memory.push((dim, n.id));
+                    let t = self.ty_of(&a.value, env);
+                    self.memory.pop();
+                    t?
+                }
                 ParamKind::Value => self.ty_of(&a.value, env)?,
             };
             out.push(TArg { key: a.key, ty, node: a.value.clone() });
@@ -903,6 +973,7 @@ impl Cx<'_> {
         let leaf = leaf_of(&a.ty);
         let ok = match e {
             Expect::Any => true,
+            Expect::Interval => dim_of(leaf) == Some(Dim::Interval),
             Expect::NumNone | Expect::Audio => dim_of(leaf) == Some(Dim::NONE),
             Expect::Int => matches!(leaf, Ty::Int),
             Expect::Freq => dim_of(leaf) == Some(Dim::FREQ),
@@ -1719,6 +1790,36 @@ impl Cx<'_> {
                         vec![],
                     )),
                 }
+            }
+            B::Integral => {
+                // Einheit: Einheit von `in` mal Sekunde (Hz gilt als 1/s); `start:` muss dazu passen
+                let a = self.need(call, b, tys, P::In)?;
+                let Some(d) = dim_of(leaf_of(&a.ty)) else {
+                    return Err(self.report(&a.node, "`integral` expects a number or signal as input", None, vec![]));
+                };
+                let Some(out) = Dim::times(d, Dim::TIME) else {
+                    return Err(self.report(
+                        &a.node,
+                        format!("`integral` cannot integrate a {}", d.name()),
+                        None,
+                        vec![],
+                    ));
+                };
+                if let Some(st) = Self::get(tys, P::Start) {
+                    if dim_of(leaf_of(&st.ty)) != Some(out) {
+                        return Err(self.report(
+                            &st.node,
+                            format!(
+                                "`start` of `integral` must be a {} (input unit times seconds), found: {}",
+                                out.name(),
+                                leaf_of(&st.ty).name()
+                            ),
+                            None,
+                            vec![],
+                        ));
+                    }
+                }
+                Ok(Ty::sig(Ty::Num(out)))
             }
             B::Spielen => self.spielen(call, tys),
             b if is_audio_fn(b) => {
