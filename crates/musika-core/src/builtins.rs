@@ -142,7 +142,7 @@ builtin_enum! {
     Equalizer "equalizer" "in cutoff gain? q?", Tiefregal "lowshelf" "in cutoff gain q?", Hochregal "highshelf" "in cutoff gain q?",
     // Verformen
     Sättigen "saturate" "in shape? drive?", Verzerren "distort" "in drive?", Falten "fold" "in drive?",
-    Begrenzen "limit" "in", Stufen "crush" "in count?", Abtastrate "resample" "in freq?",
+    Begrenzen "limit" "in", Gain "gain" "in level", ZuDb "to_db" "in", Stufen "crush" "in count?", Abtastrate "resample" "in freq?",
     // Raum und Dynamik
     Hall "reverb" "in size?", Echo "echo" "in n? spacing? feedback? f?", Chor "chorus" "in rate? depth? delay? voices? mix?", Phaser "phaser" "in rate? center? depth? stages? feedback? mix?",
     Pan "pan" "in position", Breite "width" "in amount?", Kompressor "compressor" "in threshold? ratio? attack? release? knee? makeup? side?",

@@ -141,11 +141,7 @@ pub fn arith(op: Op, a: &Value, b: &Value) -> R {
                 Mul => {
                     let d = Dim::times(dx, dy)
                         .ok_or_else(|| format!("{} times {} is not defined", dx.name(), dy.name()))?;
-                    let v = match (dx, dy) {
-                        (Dim::Level, Dim::NONE) => 10f64.powf(x / 20.0) * y,
-                        (Dim::NONE, Dim::Level) => 10f64.powf(y / 20.0) * x,
-                        _ => x * y,
-                    };
+                    let v = x * y;
                     if both_int {
                         Ok(Value::Int(v as i64))
                     } else {

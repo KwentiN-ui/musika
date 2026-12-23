@@ -91,7 +91,7 @@ fn peak(b: &[[f64; 2]]) -> f64 {
 #[test]
 fn track_gain_in_db_and_with_audio() {
     let ref_peak = peak(&render(BASIS, "x", 0.5));
-    let quiet = peak(&render(&format!("{BASIS}y = x * -6 dB"), "y", 0.5));
+    let quiet = peak(&render(&format!("{BASIS}y = x | gain(-6 dB)"), "y", 0.5));
     assert!((quiet / ref_peak - 0.501).abs() < 0.01, "{quiet} gegen {ref_peak}");
     let am = render(&format!("{BASIS}y = x * (0.5 + 0.5 * sine(2 Hz))"), "y", 0.5);
     assert!(peak(&am) > 0.2, "Spur mal Klang ist nicht still");
@@ -387,11 +387,81 @@ fn drum_skin_swings_and_decays_with_falling_pitch() {
     let b = render(&src, "hits", 3.0);
     let early = peak(&b[(0.005 * SR) as usize..(0.05 * SR) as usize]);
     let late = peak(&b[(1.5 * SR) as usize..(1.6 * SR) as usize]);
-    assert!(early > 0.5 && late < early * 0.1 && late > 0.0, "{early} {late}");
+    assert!((0.7..2.2).contains(&early) && late < early * 0.1 && late > 0.0, "{early} {late}");
     assert!(b.iter().all(|s| s[0].is_finite()));
     // Tonhöhe fällt: Nulldurchgänge je 50 ms vorn gegen hinten
     let zc = |a: f64| {
         b[(a * SR) as usize..((a + 0.05) * SR) as usize].windows(2).filter(|w| w[0][0] < 0.0 && w[1][0] >= 0.0).count()
     };
     assert!(zc(0.0) > zc(0.3), "{} {}", zc(0.0), zc(0.3));
+}
+
+#[test]
+fn gain_and_to_db_convert_between_levels_and_factors() {
+    let g = |expr: &str| -> f64 {
+        let p = parse_with_library(&lib(), &format!("a = {expr}\n"));
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        let id = p.project.defs.iter().find(|d| d.name == "a" && !d.library).unwrap().id;
+        Interp::new(p.project).def_value(id).unwrap().as_f64().unwrap()
+    };
+    assert!((g("gain(1, -6 dB)") - 0.5012).abs() < 1e-3);
+    assert!((g("to_db(0.5)") + 6.0206).abs() < 1e-3);
+    assert_eq!(g("0.5 * 24 dB"), 12.0);
+    assert_eq!(g("12 dB / 6 dB"), 2.0);
+}
+
+#[test]
+fn oversampling_only_touches_the_loop_and_keeps_live_and_export_alike() {
+    // Rauschen neben einem unabhängigen Integral bleibt gleich laut, live (4x) wie Export (16x)
+    let plain = rms(settled(&fx("noise * 0.5", 1.0)));
+    for os in [4, 16] {
+        musika_eval::audio::set_oversampling(os);
+        let with = rms(settled(&fx("noise * 0.5 + 0 * integral(1 Hz)", 1.0)));
+        assert!((with / plain - 1.0).abs() < 0.1, "os {os}: {with} gegen {plain}");
+    }
+    // Schwinger: live und Export liegen nahe beieinander
+    let src = "tempo = 120\nv(e) =\n    w = 2 * pi * 110 Hz\n    v = integral(-w * w * x, start: w)\n    x = integral(v)\n    x\nx = \"1\" | slow(8) | play(v)";
+    musika_eval::audio::set_oversampling(4);
+    let live = render(src, "x", 1.0);
+    musika_eval::audio::set_oversampling(16);
+    let export = render(src, "x", 1.0);
+    musika_eval::audio::set_oversampling(4);
+    let diff = live.iter().zip(&export).map(|(a, b)| (a[0] - b[0]).abs()).fold(0.0, f64::max);
+    assert!(diff < 0.05, "{diff}");
+}
+
+#[test]
+fn growing_integral_loop_is_stopped_with_a_message() {
+    musika_eval::audio::take_notes();
+    // negative Dämpfung: der Schwinger schaukelt sich auf
+    let src = "tempo = 120\nv(e) =\n    w = 2 * pi * 110 Hz\n    v = integral(-w * w * x + 40 / 1 s * v, start: w)\n    x = integral(v)\n    x\nx = \"1\" | slow(8) | play(v)";
+    let b = render(src, "x", 3.0);
+    assert!(b.iter().all(|s| s[0].is_finite() && s[0].abs() <= 8.0), "Spitze {}", peak(&b));
+    let notes = musika_eval::audio::take_notes();
+    assert!(notes.iter().any(|n| n.contains("grew without bound")), "{notes:?}");
+}
+
+const STRING: &str =
+    "tempo = 120\nv(e) =\n    y = noise * decay(4 ms) + delay(y | lowpass(5 kHz) | times(0.98), 1 / e.value)\n    y\n";
+
+#[test]
+fn a_string_next_to_an_unrelated_integral_keeps_its_pitch_and_a_gain_behind_it_is_fine() {
+    musika_eval::audio::take_notes();
+    musika_eval::audio::set_oversampling(4);
+    let plain = render(&format!("{STRING}x = \"1\" | with(value: 220 Hz) | play(v)"), "x", 1.0);
+    let with = render(
+        &format!("{STRING}w(e) = v(e) + 0 * integral(1 Hz)\nx = \"1\" | with(value: 220 Hz) | play(w)"),
+        "x",
+        1.0,
+    );
+    let (fa, fb) = (
+        pitch(&plain[(0.1 * SR) as usize..(0.4 * SR) as usize], 150.0, 300.0),
+        pitch(&with[(0.1 * SR) as usize..(0.4 * SR) as usize], 150.0, 300.0),
+    );
+    assert!((fa - fb).abs() < 2.0, "{fa} gegen {fb}");
+    // Verstärkung dahinter löst den Wächter nicht aus
+    let loud =
+        render(&format!("{STRING}g(e) = v(e) | gain(24 dB)\nx = \"1\" | with(value: 220 Hz) | play(g)"), "x", 1.0);
+    assert!(peak(&loud) > 1.0, "{}", peak(&loud));
+    assert!(musika_eval::audio::take_notes().is_empty());
 }

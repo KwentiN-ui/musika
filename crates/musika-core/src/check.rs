@@ -197,6 +197,7 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
             P::In,
         ) => Expect::Audio,
         (B::Hall, P::Größe) => Expect::NumNone,
+        (B::Gain, P::Pegel) => Expect::Level,
         (B::Chor | B::Phaser, P::Rate) => Expect::Freq,
         (B::Phaser, P::Mitte) => Expect::Freq,
         (B::Phaser, P::Tiefe) => Expect::Interval,
@@ -525,6 +526,21 @@ impl Cx<'_> {
         self.via = saved.1;
         if let (Ok(t), Some(d)) = (&r, self.p.def(id)) {
             self.verify_assumed(Assumed::Def(id), t, &d.body.clone());
+            // Ein Pegel ist kein Klang: `sound * -6 dB` verstärkt nicht (verstärkt wird mit `gain`)
+            let auto = d.name.strip_prefix('_').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+            if (d.name == "output" || auto) && dim_of(leaf_of(t)) == Some(Dim::Level) {
+                let node = d.body.clone();
+                let keep = std::mem::replace(&mut self.cur, id);
+                self.report(
+                    &node,
+                    "The sound is a level (dB), not an audio signal",
+                    Some(
+                        "A level is a distance, not a factor; amplify with `gain(...)`, e.g. `x | gain(-6 dB)`".into(),
+                    ),
+                    vec![],
+                );
+                self.cur = keep;
+            }
         }
         self.state.insert(id, DefState::Done(r.as_ref().ok().cloned()));
         r
@@ -998,6 +1014,9 @@ impl Cx<'_> {
             }),
             (Expect::Freq, Ty::Int) => {
                 Some("Missing `pick(key)` or a scale, e.g. `| scale(c4, minor)` before the instrument?".to_string())
+            }
+            (Expect::NumNone | Expect::Audio, Ty::Num(Dim::Level)) => {
+                Some("A level is a distance in dB, not a factor; amplify with `gain(...)`".to_string())
             }
             (Expect::Bool, Ty::Int | Ty::Num(_)) => Some("Comparison missing, e.g. `{0} > 0.5`".to_string()),
             _ => None,
@@ -1820,6 +1839,24 @@ impl Cx<'_> {
                     }
                 }
                 Ok(Ty::sig(Ty::Num(out)))
+            }
+            B::Gain => {
+                let a = self.need(call, b, tys, P::In)?;
+                let l = self.need(call, b, tys, P::Pegel)?;
+                self.expect(name, l, P::Pegel, Expect::Level)?;
+                self.expect(name, a, P::In, Expect::NumNone)?;
+                Ok(match &a.ty {
+                    Ty::Int => Ty::NUM,
+                    t => t.clone(),
+                })
+            }
+            B::ZuDb => {
+                let a = self.need(call, b, tys, P::In)?;
+                self.expect(name, a, P::In, Expect::NumNone)?;
+                Ok(match shape_leaf(&a.ty).0 {
+                    Shape::Sig => Ty::sig(Ty::Num(Dim::Level)),
+                    _ => Ty::Num(Dim::Level),
+                })
             }
             B::Spielen => self.spielen(call, tys),
             b if is_audio_fn(b) => {

@@ -675,6 +675,31 @@ impl Interp {
                 };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb: fb.clone() })
             }
+            B::Gain => {
+                let input = self.need(&args, P::In)?;
+                let level = self.need(&args, P::Pegel)?;
+                let factor = match &level {
+                    Value::Sig(g) => {
+                        let g = g.clone();
+                        Value::Sig(SigV::new(move |t| to_gain(&g.at(t)?).ok().map(plain)))
+                    }
+                    v => plain(to_gain(v)?),
+                };
+                bin(Op::Mul, &input, &factor)
+            }
+            B::ZuDb => {
+                let db = |v: &Value| -> R {
+                    let x = v.as_f64().ok_or("to_db needs a number")?;
+                    if x <= 0.0 {
+                        return Err("to_db needs a factor above zero".into());
+                    }
+                    Ok(Value::Num(20.0 * x.log10(), Dim::Level))
+                };
+                match self.need(&args, P::In)? {
+                    Value::Sig(g) => Ok(Value::Sig(SigV::new(move |t| db(&g.at(t)?).ok()))),
+                    v => db(&v),
+                }
+            }
             B::Integral => {
                 let input = self.need(&args, P::In)?;
                 let a = au_of(&input).ok_or_else(|| format!("integral needs a signal, found {}", input.kind()))?;
@@ -1880,8 +1905,8 @@ fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
         | (g @ (Value::Int(_) | Value::Num(..) | Value::Sig(_)), Value::Track(x))
             if op == Op::Mul =>
         {
-            if !matches!(g, Value::Sig(_)) {
-                to_gain(g)?;
+            if matches!(g, Value::Num(_, Dim::Level)) {
+                return Err("A level scales a level; amplify with `gain(...)`".into());
             }
             return Ok(Value::Track(Rc::new(Track::Gain(x.clone(), g.clone()))));
         }
