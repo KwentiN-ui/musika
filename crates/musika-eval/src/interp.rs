@@ -677,6 +677,93 @@ impl Interp {
                     v => Ok(v),
                 }
             }
+            B::Schwung | B::Vermenschlichen | B::Raster => {
+                let Value::Events(p) = self.need(&args, P::In)? else { return Err("needs events".into()) };
+                let bar = self.bar_secs()?;
+                let steps = p.steps();
+                let out = match b {
+                    B::Schwung => {
+                        // Raster: die Schritte des Literals; ein einziger Schritt (`"3*8"`) schwingt auf Achteln
+                        let n = steps.filter(|n| *n > 1).unwrap_or(8);
+                        let amount = plain_num(&self.need(&args, P::Anteil)?, "amount")?;
+                        // das zweite Achtel eines Paares liegt bei `amount` statt bei 0,5 des Paares
+                        let d = (Ratio::new((amount * 10000.0).round() as i64, 10000) - Ratio::new(1, 2))
+                            * Ratio::from_integer(2)
+                            / Ratio::from_integer(n);
+                        retime(p, if d < Ratio::from_integer(0) { -d } else { d }, move |e| {
+                            let pos = e.start * Ratio::from_integer(n);
+                            if pos.is_integer() && pos.to_integer().rem_euclid(2) == 1 {
+                                d
+                            } else {
+                                Ratio::from_integer(0)
+                            }
+                        })
+                    }
+                    B::Vermenschlichen => {
+                        let secs = match self.arg(&args, P::Zeit)? {
+                            Some(v) => to_secs(&v, bar)?,
+                            None => 0.0,
+                        };
+                        let strength = match self.arg(&args, P::Stärke)? {
+                            Some(v) => plain_num(&v, "strength")?,
+                            None => 0.0,
+                        };
+                        let seed = self.arg(&args, P::Saat)?.and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+                        let max = to_ratio(secs / bar);
+                        let key = FieldKey::Builtin(BuiltinField::Stärke);
+                        // Beginn um bis zu `time` früher oder später; die Stärke fällt um bis zu `strength` (anteilig)
+                        let shifted =
+                            retime(p, max, move |e| to_ratio((hash01(seed, e.start, 1) * 2.0 - 1.0) * secs / bar));
+                        shifted.map_events(move |mut e| {
+                            if strength > 0.0 {
+                                // der Zufall hängt am ursprünglichen Beginn nicht mehr; am neuen Beginn gelesen
+                                let cut = hash01(seed, e.start, 2) * strength;
+                                let old = e.field(key).and_then(|v| v.as_f64()).unwrap_or(1.0);
+                                e.set(key, plain(old * (1.0 - cut)));
+                            }
+                            Some(e)
+                        })
+                    }
+                    _ => {
+                        let div = self.need(&args, P::Teilung)?.as_f64().ok_or("division must be a number")? as i64;
+                        if div < 1 {
+                            return Err("grid: division must be at least 1".into());
+                        }
+                        let q = Ratio::from_integer(div);
+                        retime(p, Ratio::new(1, div), move |e| {
+                            let to = (e.start * q + Ratio::new(1, 2)).floor() / q;
+                            to - e.start
+                        })
+                    }
+                };
+                Ok(Value::Events(out.with_steps(steps)))
+            }
+            B::Drehen => {
+                let Value::List(l) = self.need(&args, P::In)? else { return Err("rotate needs a list".into()) };
+                let n = self.need(&args, P::N)?.as_f64().ok_or("n must be a number")? as i64;
+                let len = l.items.len() as i64;
+                let mut items = l.items.clone();
+                if len > 0 {
+                    items.rotate_left(n.rem_euclid(len) as usize);
+                }
+                Ok(Value::List(Rc::new(ListV { items, step_semitones: l.step_semitones })))
+            }
+            B::Mittel => {
+                let Value::List(l) = self.need(&args, P::In)? else { return Err("mean needs a list".into()) };
+                let Some(first) = l.items.first() else { return Err("mean of an empty list".into()) };
+                let mut acc = first.clone();
+                for v in &l.items[1..] {
+                    acc = bin(Op::Add, &acc, v)?;
+                }
+                bin(Op::Div, &acc, &plain(l.items.len() as f64))
+            }
+            B::Bereich => {
+                let x = self.need(&args, P::In)?;
+                let (from, to) = (self.need(&args, P::Von)?, self.need(&args, P::Bis)?);
+                let span = bin(Op::Sub, &to, &from)?;
+                let f = Rc::new(move |v: &Value| bin(Op::Add, &from, &bin(Op::Mul, v, &span)?));
+                lift1(&x, f)
+            }
             B::Versetzen => {
                 let x = self.need(&args, P::In)?;
                 let u = self.need(&args, P::Um)?;
@@ -1454,4 +1541,19 @@ fn progress_at(len: Option<Time>, t: Time) -> f64 {
         Some(l) if l > Ratio::from_integer(0) => (t.to_f() / l.to_f()).clamp(0.0, 1.0),
         _ => (t - Ratio::from_integer(floor_t(t))).to_f(),
     }
+}
+
+/// Verschiebt jedes Ereignis um `shift(e)` (höchstens `max`): fragt dafür ein weiteres Fenster ab.
+fn retime(p: Pat, max: Time, shift: impl Fn(&Event) -> Time + 'static) -> Pat {
+    Pat::new(move |span, out| {
+        let mut tmp = vec![];
+        (p.0)(Span::new(span.start - max, span.end + max), &mut tmp);
+        for e in tmp {
+            let d = shift(&e);
+            let start = e.start + d;
+            if span.contains(start) {
+                out.push(Event { start, ..e });
+            }
+        }
+    })
 }

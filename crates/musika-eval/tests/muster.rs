@@ -170,3 +170,42 @@ fn step_after_plus_stretches_the_whole_expression_with_the_step_count_of_the_lef
     assert_eq!(e, ["1@0 1", "2@1/3 1", "4@1/2 1", "5@5/6 1"]);
     assert!(events("m = (\"1 - 2\" | step(1/6 bar)) + \"<0 3>\"", "m", 1).len() >= 3);
 }
+
+#[test]
+fn swing_delays_every_second_step() {
+    // 60 %: das zweite Achtel eines Paares liegt bei 0,6 des Paares (Paar = 1/4 Takt, also 3/20 statt 1/8)
+    let e = events("m = \"1*8\" | swing(60 %)", "m", 1);
+    assert_eq!(e.len(), 8);
+    assert_eq!(e[1], "1@3/20 1");
+    let e = events("m = \"1 1 1 1\" | swing(75 %)", "m", 1);
+    assert_eq!(e, ["1@0 1", "1@3/8 1", "1@1/2 1", "1@7/8 1"]);
+    // 50 %: unverändert
+    assert_eq!(events("m = \"1 1\" | swing(50 %)", "m", 1), ["1@0 1", "1@1/2 1"]);
+}
+
+#[test]
+fn grid_snaps_and_humanize_stays_near() {
+    let src = "tempo = 120\\nm = \"1*4\" | humanize(10 ms, strength: 0.5, seed: 3) | grid(16)";
+    let e = events(&src.replace("\\n", "\n"), "m", 1);
+    assert_eq!(e.len(), 4);
+    // nach dem Einrasten wieder genau auf dem Sechzehntel
+    assert!(e.iter().all(|x| ["0", "1/4", "1/2", "3/4"].iter().any(|t| x.contains(&format!("@{t} ")))), "{e:?}");
+    // die Stärke fällt höchstens um den Anteil
+    assert!(e.iter().all(|x| {
+        let s: f64 = x.rsplit(' ').next().unwrap().parse().unwrap();
+        (0.5..=1.0).contains(&s)
+    }));
+}
+
+#[test]
+fn rotate_mean_and_range() {
+    let r = |src: &str| {
+        let p = parse_project(src);
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        let id = p.project.defs.iter().find(|d| d.name == "x").unwrap().id;
+        Interp::new(p.project).def_value(id).unwrap().to_string()
+    };
+    assert_eq!(r("x = [1, 2, 3, 4] | rotate(1)"), "[2, 3, 4, 1]");
+    assert_eq!(r("x = [1, 2, 3, 6] | mean"), "3");
+    assert_eq!(r("x = 0.5 | range(100, 200)"), "150");
+}
