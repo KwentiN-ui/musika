@@ -34,6 +34,8 @@ pub enum Au {
     Gate,
     /// Eingang von außen (Wirkung auf einer Spur)
     Input,
+    /// zweiter Eingang einer Spur (Sidechain)
+    Input2,
     /// Steuersignal in Songzeit
     Ctl(SigV),
     Bin(Op, Rc<Au>, Dim, Rc<Au>, Dim),
@@ -68,7 +70,7 @@ pub enum Au {
     /// Glocke oder Kuhschwanz: Art, Eingang, Frequenz, Güte, Gewinn in dB
     Eq(EqKind, Rc<Au>, Rc<Au>, Rc<Au>, Rc<Au>),
     /// Kennlinie je Abtastwert nach Vorverstärkung (dB) und Pegelausgleich (dB)
-    Shape(ShapeKind, Rc<Au>, Rc<Au>, f64),
+    Shape(ShapeKind, Rc<Au>, Rc<Au>),
     Crush(Rc<Au>, Rc<Au>),
     Resample(Rc<Au>, Rc<Au>),
 }
@@ -144,6 +146,7 @@ enum K {
     Const(f64),
     Gate,
     Input,
+    Input2,
     Ctl(SigV),
     Bin(Op, usize, Dim, usize, Dim),
     Neg(usize),
@@ -162,7 +165,7 @@ enum K {
     Comp { x: usize, side: usize, a: [usize; 6] },
     Width(usize, usize),
     Eq(EqKind, usize, usize, usize, usize),
-    Shape(ShapeKind, usize, usize, f64),
+    Shape(ShapeKind, usize, usize),
     Crush(usize, usize),
     Resample(usize, usize),
 }
@@ -189,12 +192,20 @@ pub struct Proc {
     vals: Vec<P2>,
     start_bars: f64,
     bars_per_s: f64,
+    side: Option<Vec<P2>>,
+    cur: usize,
 }
 
 impl Proc {
+    /// Zweiter Eingang (Sidechain-Spur), Index wie beim ersten Eingang.
+    pub fn with_side(mut self, side: Vec<P2>) -> Proc {
+        self.side = Some(side);
+        self
+    }
+
     /// `start_bars`: Beginn der Stimme in Songzeit; `bars_per_s`: Takte je Sekunde.
     pub fn new(root: &Rc<Au>, start_bars: f64, bars_per_s: f64) -> Proc {
-        let mut p = Proc { nodes: vec![], out: 0, vals: vec![], start_bars, bars_per_s };
+        let mut p = Proc { nodes: vec![], out: 0, vals: vec![], start_bars, bars_per_s, side: None, cur: 0 };
         let mut memo = HashMap::new();
         p.out = p.add(root, &mut memo);
         let salt = start_bars.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -221,6 +232,7 @@ impl Proc {
             Au::Const(v) => K::Const(*v),
             Au::Gate => K::Gate,
             Au::Input => K::Input,
+            Au::Input2 => K::Input2,
             Au::Ctl(s) => K::Ctl(s.clone()),
             Au::Bin(op, x, dx, y, dy) => K::Bin(*op, self.add(x, memo), *dx, self.add(y, memo), *dy),
             Au::Neg(x) => K::Neg(self.add(x, memo)),
@@ -271,7 +283,7 @@ impl Proc {
             Au::Eq(k, x, c, q, g) => {
                 K::Eq(*k, self.add(x, memo), self.add(c, memo), self.add(q, memo), self.add(g, memo))
             }
-            Au::Shape(k, x, d, mk) => K::Shape(*k, self.add(x, memo), self.add(d, memo), *mk),
+            Au::Shape(k, x, d) => K::Shape(*k, self.add(x, memo), self.add(d, memo)),
             Au::Crush(x, n) => K::Crush(self.add(x, memo), self.add(n, memo)),
             Au::Resample(x, f) => K::Resample(self.add(x, memo), self.add(f, memo)),
         };
@@ -297,6 +309,7 @@ impl Proc {
         for s in 0..n {
             let gate = if from + s < gate_n { 1.0 } else { 0.0 };
             let tsec = (from + s) as f64 / SR;
+            self.cur = from + s;
             for i in 0..self.nodes.len() {
                 let v = self.step(i, gate, tsec, input.and_then(|b| b.get(from + s)).copied().unwrap_or([0.0; 2]));
                 // Eine entgleiste Stimme darf die Mischung nicht zerstören.
@@ -316,6 +329,7 @@ impl Proc {
             K::Const(v) => [*v; 2],
             K::Gate => [gate; 2],
             K::Input => input,
+            K::Input2 => self.side.as_ref().and_then(|b| b.get(self.cur)).copied().unwrap_or([0.0; 2]),
             K::Ctl(sig) => {
                 let t = quant(self.start_bars + tsec * self.bars_per_s);
                 let v = sig.at(t).and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -568,11 +582,11 @@ impl Proc {
                 }
                 out
             }
-            K::Shape(kind, x, d, mk) => {
+            K::Shape(kind, x, d) => {
                 let g = 10f64.powf(m(*d) / 20.0);
                 let f = |v: f64| match kind {
                     ShapeKind::Tanh => (v * g).tanh(),
-                    ShapeKind::Hard => (v * g).clamp(-1.0, 1.0) * 10f64.powf(*mk / 20.0),
+                    ShapeKind::Hard => (v * g).clamp(-1.0, 1.0) * 10f64.powf(-m(*d) / 40.0),
                     ShapeKind::Fold => {
                         let u = (v * g + 1.0).rem_euclid(4.0);
                         if u < 2.0 {
@@ -585,8 +599,9 @@ impl Proc {
                 [f(vals[*x][0]), f(vals[*x][1])]
             }
             K::Crush(x, n) => {
-                let n = m(*n).max(2.0);
-                let f = |v: f64| ((v.clamp(-1.0, 1.0) * 0.5 + 0.5) * (n - 1.0)).round() / (n - 1.0) * 2.0 - 1.0;
+                // Stufen symmetrisch um 0 (0 liegt immer auf einer Stufe): k Stufen je Seite
+                let k = ((m(*n).max(2.0) - 1.0) / 2.0).max(0.5);
+                let f = |v: f64| (v.clamp(-1.0, 1.0) * k).round() / k;
                 [f(vals[*x][0]), f(vals[*x][1])]
             }
             K::Resample(x, f) => {
@@ -627,6 +642,8 @@ pub enum Track {
     Sum(Vec<Rc<Track>>),
     /// Wirkung: Graph mit `Au::Input`, gespeist von der Spur
     Fx(Rc<Track>, Rc<Au>),
+    /// Wirkung mit zweiter Spur als Nebeneingang (`Au::Input2`)
+    Fx2(Rc<Track>, Rc<Track>, Rc<Au>),
 }
 
 pub type Buf = Vec<P2>;
@@ -674,6 +691,12 @@ impl Track {
                     add_into(&mut acc, &t.render(secs, limit, bar_s, from)?, 0);
                 }
                 Ok(acc)
+            }
+            Track::Fx2(t, side, g) => {
+                let b = t.render(secs, limit, bar_s, from)?;
+                let sb = side.render(secs, limit, bar_s, from)?;
+                let mut p = Proc::new(g, from, 1.0 / bar_s).with_side(sb);
+                Ok(p.run(b.len(), b.len(), Some(&b)))
             }
             Track::Fx(t, g) => {
                 let b = t.render(secs, limit, bar_s, from)?;

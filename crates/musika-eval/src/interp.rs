@@ -535,7 +535,17 @@ impl Interp {
                     })
                 };
                 let side = self.arg(&args, P::Seite)?;
+                let input = self.need(&args, P::In)?;
+                // Sidechain mit einer Spur: beide Spuren werden gerendert, die zweite speist `Au::Input2`
+                let side_track = match (&side, &input) {
+                    (Some(Value::Track(s)), Value::Track(_)) => Some(s.clone()),
+                    (Some(Value::Track(_)), _) => {
+                        return Err("compressor: a track as `side` needs a track as `in`".into());
+                    }
+                    _ => None,
+                };
                 let side = match &side {
+                    Some(Value::Track(_)) => Some(Rc::new(Au::Input2)),
                     Some(s) => Some(rc(s)?),
                     None => None,
                 };
@@ -547,7 +557,7 @@ impl Interp {
                     t(P::Knie, 6.0)?,
                     t(P::Nachpegel, 0.0)?,
                 );
-                self.fx(&self.need(&args, P::In)?, |x| {
+                let build = |x: Rc<Au>| {
                     Au::Comp(Box::new(CompArgs {
                         side: side.unwrap_or_else(|| x.clone()),
                         x,
@@ -558,7 +568,13 @@ impl Interp {
                         knee,
                         makeup,
                     }))
-                })
+                };
+                match (&input, side_track) {
+                    (Value::Track(t), Some(st)) => {
+                        Ok(Value::Track(Rc::new(Track::Fx2(t.clone(), st, Rc::new(build(Rc::new(Au::Input)))))))
+                    }
+                    _ => self.fx(&input, build),
+                }
             }
             B::Breite => {
                 let a = match self.arg(&args, P::Anteil)? {
@@ -596,16 +612,8 @@ impl Interp {
                     Some(v) => rc(&v)?,
                     None => Rc::new(Au::Const(default_drive)),
                 };
-                // `distort` gleicht den Pegel um die halbe Vorverstärkung aus (feste Vorgaben vorausgesetzt)
-                let makeup = if b == B::Verzerren {
-                    match &*d {
-                        Au::Const(x) => -x / 2.0,
-                        _ => -default_drive / 2.0,
-                    }
-                } else {
-                    0.0
-                };
-                self.fx(&self.need(&args, P::In)?, |x| Au::Shape(kind, x, d, makeup))
+                // `distort` gleicht den Pegel im Abtastwert um die halbe Vorverstärkung aus (im Knoten)
+                self.fx(&self.need(&args, P::In)?, |x| Au::Shape(kind, x, d))
             }
             B::Stufen => {
                 let n = match self.arg(&args, P::Anzahl)? {

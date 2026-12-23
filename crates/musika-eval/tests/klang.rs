@@ -233,3 +233,23 @@ fn shapers_crush_and_resample() {
     let changes = held.windows(2).filter(|w| w[0][0] != w[1][0]).count();
     assert!((changes as f64 - 500.0).abs() < 30.0, "{changes}");
 }
+
+#[test]
+fn compressor_side_takes_a_track() {
+    let src = "tempo = 120\nk(e) = sine(60 Hz) | times(decay(80 ms))\nkick = \"1 ~ ~ ~\" | play(k)\n\
+               v(e) = sine(220 Hz) * 0.5 | times(e.gate)\npad = \"1\" | play(v)\n\
+               x = pad | compressor(threshold: -30 dB, ratio: 8, side: kick)";
+    let b = render(src, "x", 1.5);
+    let ducked = rms(&b[(0.02 * SR) as usize..(0.06 * SR) as usize]);
+    let free = rms(&b[(1.0 * SR) as usize..(1.4 * SR) as usize]);
+    assert!(ducked < free * 0.5, "{ducked} gegen {free}");
+}
+
+#[test]
+fn distort_balances_a_moving_drive_and_crush_keeps_silence_silent() {
+    // Signal als Antrieb: Spitze = 10^(-drive/40)
+    let sig = fx("sine(440 Hz) | distort(drive: 24 dB / ramp(1, 1))", 0.3);
+    assert!((peak(&sig) - 10f64.powf(-24.0 / 40.0)).abs() < 0.02, "{}", peak(&sig));
+    let z = fx("0 | crush(count: 16)", 0.1);
+    assert!(z.iter().all(|s| s[0] == 0.0 && s[1] == 0.0));
+}
