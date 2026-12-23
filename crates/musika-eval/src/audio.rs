@@ -513,7 +513,7 @@ impl Proc {
                 o
             }
             K::Delay(x, t, max) => {
-                let d = (vals[*t][0].clamp(0.0, *max)) * SR;
+                let d = (if vals[*t][0].is_finite() { vals[*t][0].clamp(0.0, *max) } else { 0.0 }) * SR;
                 let (buf, pos) = &mut st.bufs[0];
                 let n = buf.len() / 2;
                 for ch in 0..2 {
@@ -538,10 +538,9 @@ impl Proc {
                     let y = delay_read(buf, *pos, d);
                     let p = if *voices == 1 { 0.0 } else { -1.0 + 2.0 * v as f64 / (*voices - 1) as f64 };
                     let a = (p + 1.0) * std::f64::consts::FRAC_PI_4;
-                    // Mono-Anteil beider Kanäle, dann im Stereobild verteilt
-                    let m = 0.5 * (y[0] + y[1]);
-                    wet[0] += m * a.cos();
-                    wet[1] += m * a.sin();
+                    // jeder Kanal behält seine Breite; die Stimme wird im Stereobild gewichtet
+                    wet[0] += y[0] * a.cos();
+                    wet[1] += y[1] * a.sin();
                 }
                 let g = std::f64::consts::SQRT_2 / (*voices as f64).sqrt().max(1.0);
                 let mx = vals[*mix][0].clamp(0.0, 1.0);

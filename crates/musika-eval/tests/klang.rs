@@ -281,3 +281,31 @@ fn chorus_makes_stereo_and_keeps_level() {
     let plain = fx("sine(440 Hz)", 0.3);
     assert!(dry.iter().zip(&plain).all(|(x, y)| (x[0] - y[0]).abs() < 1e-9));
 }
+
+#[test]
+fn delay_keeps_the_phase_for_whole_and_fractional_times() {
+    let w = std::f64::consts::TAU * 440.0;
+    // gebrochene Zeit: 10.01 ms sind kein Vielfaches der Abtastperiode
+    let b = fx("sine(440 Hz) | delay(10.01 ms)", 0.2);
+    let t0 = 0.01001;
+    for (i, s) in b.iter().enumerate().skip((0.0105 * SR) as usize) {
+        let want = (w * (i as f64 / SR - t0)).sin();
+        assert!((s[0] - want).abs() < 0.01, "Abtastwert {i}: {} gegen {want}", s[0]);
+    }
+    // ganzzahlige Verzögerung (441 Abtastwerte = 10 ms): exakt der verschobene Eingang
+    let a = fx("sine(440 Hz)", 0.2);
+    let d = fx("sine(440 Hz) | delay(10 ms)", 0.2);
+    for i in 442..a.len() {
+        assert!((d[i][0] - a[i - 441][0]).abs() < 1e-9, "Abtastwert {i}");
+    }
+}
+
+#[test]
+fn chorus_with_one_voice_and_mix_zero_is_exact_in_both_channels() {
+    let dry = fx("sine(440 Hz) | chorus(mix: 0)", 0.2);
+    let plain = fx("sine(440 Hz)", 0.2);
+    assert!(dry.iter().zip(&plain).all(|(x, y)| (x[0] - y[0]).abs() < 1e-9 && (x[1] - y[1]).abs() < 1e-9));
+    let one = fx("sine(440 Hz) | chorus(voices: 1, mix: 1)", 0.5);
+    let r = rms(settled(&one));
+    assert!((0.5..1.0).contains(&r), "{r}");
+}
