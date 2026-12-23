@@ -422,6 +422,49 @@ fn cell_names(cells: &[String], parsed: &musika_text::Parsed) -> Vec<Option<Stri
     cells.iter().map(|c| if has_def(c) { it.next().map(|n| n.to_string()) } else { None }).collect()
 }
 
+/// Was der Auflöser über einen Textbereich einer Zelle weiß (für die Umbau-Tasten).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RepairFacts {
+    /// Im Bereich steht ein lokaler Name (Parameter, Lambda, Block): er bliebe beim Herausziehen ungebunden.
+    pub has_local: bool,
+    /// Der Bereich ist genau ein Name, der an die Definition in dieser Zelle gebunden ist.
+    pub def_cell: Option<usize>,
+}
+
+/// Bereich `a..b` (Zeichenindizes) der Zelle `k`.
+pub fn repair_facts(lib: &str, cells: &[String], k: usize, a: usize, b: usize) -> RepairFacts {
+    let src = join_cells(cells);
+    let parsed = musika_text::parse_with_library(lib, &src);
+    let first = crate::doc::first_line(cells, k);
+    let pos = |idx: usize| {
+        let before: Vec<char> = cells[k].chars().take(idx).collect();
+        let line = first + before.iter().filter(|c| **c == '\n').count();
+        let col = before.iter().rev().take_while(|c| **c != '\n').count() + 1;
+        (line, col)
+    };
+    let (la, ca) = pos(a);
+    let (lb, cb) = pos(b);
+    let inside = |o: &musika_text::resolve::Occ| {
+        o.file == 0 && (o.pos.line, o.pos.col) >= (la, ca) && (o.pos.line, o.pos.col + o.pos.len) <= (lb, cb)
+    };
+    let mut facts = RepairFacts::default();
+    let names = cell_names(cells, &parsed);
+    for o in parsed.occurrences.iter().filter(|o| inside(o)) {
+        match o.bind {
+            musika_text::resolve::Bind::Local(_) => facts.has_local = true,
+            musika_text::resolve::Bind::Def(id)
+                if (o.pos.line, o.pos.col) == (la, ca) && o.pos.line == lb && o.pos.col + o.pos.len == cb =>
+            {
+                if let Some(d) = parsed.project.def(id).filter(|d| !d.library) {
+                    facts.def_cell = names.iter().position(|n| n.as_deref() == Some(d.name.as_str()));
+                }
+            }
+            _ => {}
+        }
+    }
+    facts
+}
+
 pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) -> Analysis {
     let src = join_cells(cells);
     // Zeilenbeginn je Zelle (1-basiert) für Lesefehler

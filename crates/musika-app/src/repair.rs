@@ -2,7 +2,9 @@
 
 /// Ein Name, der in keiner Zelle als Definition vorkommt: `base`, `base2`, `base3`, ...
 pub fn fresh_name(cells: &[String], base: &str) -> String {
-    let taken = |n: &str| cells.iter().any(|c| def_name(c) == Some(n));
+    // vergeben: als Definition oder als Wort irgendwo (Parameter, lokale Namen, Felder)
+    let word = |c: &str, n: &str| c.split(|ch: char| !(ch.is_alphanumeric() || ch == '_')).any(|w| w == n);
+    let taken = |n: &str| cells.iter().any(|c| def_name(c) == Some(n) || word(c, n));
     if !taken(base) {
         return base.to_string();
     }
@@ -24,7 +26,7 @@ fn is_whole_body(cell: &str, a: usize, b: usize) -> bool {
 }
 
 /// Zieht `cell[a..b]` als neue Definition `name` heraus: (neue Zelle davor, geänderte Zelle).
-/// `None`, wenn der Bereich die ganze rechte Seite ist oder ein Zeilenumbruch darin liegt.
+/// `None`, wenn der Bereich die ganze rechte Seite ist oder ein Kommentar darin liegt.
 pub fn extract(cell: &str, a: usize, b: usize, name: &str) -> Option<(String, String)> {
     if a >= b || b > cell.len() || is_whole_body(cell, a, b) {
         return None;
@@ -46,14 +48,44 @@ fn body_of(def_cell: &str) -> Option<&str> {
     (!lhs.contains('(') && !rhs.trim().is_empty()).then(|| rhs.trim())
 }
 
-/// Ersetzt den Namen `cell[a..b]` durch den Ausdruck seiner Definition (in Klammern, wenn er zusammengesetzt ist).
-pub fn inline(cell: &str, a: usize, b: usize, cells: &[String]) -> Option<String> {
-    let name = cell.get(a..b)?;
-    let def = cells.iter().find(|c| def_name(c) == Some(name) && c.as_str() != cell)?;
-    let body = body_of(def)?;
-    let quoted = body.starts_with('"') && body.ends_with('"') && body.matches('"').count() == 2;
-    let simple = quoted || !body.contains(char::is_whitespace);
-    let text = if simple { body.to_string() } else { format!("({body})") };
+/// Ist der Ausdruck ein Atom, das ohne Klammern in jeder Umgebung dasselbe bedeutet?
+fn is_atom(body: &str) -> bool {
+    let ident = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let wrapped = |t: &str| {
+        // äußere Klammern, die einander entsprechen (nicht `(a) + (b)`)
+        let mut depth = 0i32;
+        for (i, c) in t.char_indices() {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    depth -= 1;
+                    if depth == 0 && i + 1 != t.len() {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        depth == 0
+    };
+    if body.starts_with('"') {
+        return body.ends_with('"') && body.matches('"').count() == 2;
+    }
+    if ident(body) || body.parse::<f64>().is_ok() {
+        return true;
+    }
+    if body.starts_with('(') || body.starts_with('[') || body.starts_with('{') {
+        return wrapped(body);
+    }
+    // Aufruf `name(...)`
+    body.split_once('(').is_some_and(|(n, _)| ident(n) && body.ends_with(')') && wrapped(&body[n.len()..]))
+}
+
+/// Ersetzt den Namen `cell[a..b]` durch den Ausdruck der Definition in `def_cell` (in Klammern, wenn er kein Atom ist).
+pub fn inline(cell: &str, a: usize, b: usize, def_cell: &str) -> Option<String> {
+    cell.get(a..b)?;
+    let body = body_of(def_cell)?;
+    let text = if is_atom(body) { body.to_string() } else { format!("({body})") };
     Some(format!("{}{}{}", &cell[..a], text, &cell[b..]))
 }
 
@@ -84,12 +116,14 @@ mod tests {
 
     #[test]
     fn inlines_a_definition() {
-        let cells = vec!["k = \"1 ~ 3\"".to_string(), "f = m | lowpass(800 Hz)".to_string(), "out = k | f".to_string()];
-        let cell = &cells[2];
+        let cell = "out = k | f";
         let a = cell.find("k |").unwrap();
-        assert_eq!(inline(cell, a, a + 1, &cells).unwrap(), "out = \"1 ~ 3\" | f");
+        assert_eq!(inline(cell, a, a + 1, "k = \"1 ~ 3\"").unwrap(), "out = \"1 ~ 3\" | f");
         let a = cell.rfind('f').unwrap();
-        assert_eq!(inline(cell, a, a + 1, &cells).unwrap(), "out = k | (m | lowpass(800 Hz))");
-        assert!(inline(cell, 0, 3, &cells).is_none());
+        assert_eq!(inline(cell, a, a + 1, "f = m | lowpass(800 Hz)").unwrap(), "out = k | (m | lowpass(800 Hz))");
+        // Rechenausdrücke werden immer geklammert
+        assert_eq!(inline("o = k * 2", 4, 5, "k = a+b").unwrap(), "o = (a+b) * 2");
+        assert_eq!(inline("o = k * 2", 4, 5, "k = f(1, 2)").unwrap(), "o = f(1, 2) * 2");
+        assert_eq!(inline("o = k * 2", 4, 5, "k = (a)+(b)").unwrap(), "o = ((a)+(b)) * 2");
     }
 }
