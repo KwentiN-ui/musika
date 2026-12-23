@@ -141,7 +141,9 @@ in den Kreis. Wer absichtlich mehr als 8 braucht, teilt im Verbund und verstärk
 **Typen im Verbund.** Ein Durchlauf, kein Lösen von Gleichungen: Ein noch unbekannter Rückbezug gilt als Signal
 einer Zahl ohne Einheit; hat ein `integral` ein `start:` mit Einheit, gilt diese. Danach wird jede Gleichung
 geprüft. Ein Widerspruch ist ein Fehler mit dem Hinweis, die Einheit über `start:` festzulegen.
-Stück 7 geht damit auf: `v` in Hz (aus `start: w`), `x` ohne Einheit, Ausschlag rund 1.
+Stück 7 geht damit auf: `v` in Hz (aus `start: w`), `x` ohne Einheit. Der Ausschlag beginnt bei 1 und wächst bis etwa 1,8, weil die Spannung nachlässt
+(bei sinkender Frequenz bleibt Energie durch Frequenz erhalten, der Ausschlag wächst mit der Wurzel des
+Frequenzverhältnisses, hier höchstens 2, abzüglich Dämpfung). Das ist richtige Physik; das Stück bleibt so.
 
 **Stimmen.** Ein Verbund in einer Stimme lebt je Stimme. Die Stimme endet wie bisher, wenn das Tor zu ist und der
 Ausgang still wurde (unter −90 dB über 50 ms).
@@ -173,7 +175,7 @@ Jeder Schritt ein PR mit Klangtest. Reihenfolge ist Pflicht.
 | **S3** | Abschnitt 3 ohne die Effekte, die `delay` brauchen: `level`, `compressor`, `width`, `allpass`, `equalizer`, Kuhschwänze, `saturate`, `distort`, `fold`, `crush`, `resample` | Je Effekt ein Test (Pegel oder Spektrum); Sidechain aus Stück 1 einmal mit `compressor(side: kick)` |
 | **S4** | `delay` ohne Kreis (gebrochene und schwingende Zeit); `chorus` | Sinus durch `delay` kommt mit richtiger Phase an |
 | **S5** | Verbund mit `delay` (Abschnitt 5 ohne `integral`), Wächter, Meldungen; `comb`, `phaser` | Stück 6 scharf: Saite klingt mit Grundton nahe `e.value` und klingt ab; Rückkopplung 1.1 löst die Meldung aus, nicht einen Absturz |
-| **S6** | `integral`, Überabtastung, Typen im Verbund | Stück 7 scharf: Ausschlag rund 1, Tonhöhe fällt wie `f`; ungedämpfter Schwinger hält seine Amplitude über 10 s auf 1 % |
+| **S6** | `integral`, Überabtastung, Typen im Verbund | Stück 7 scharf: Ausschlag beginnt bei 1, Spitze zwischen 1,5 und 2, Tonhöhe fällt wie `f`; ungedämpfter Schwinger hält seine Amplitude über 10 s auf 1 % |
 | **S7** | Abschnitt 7: scope, spectrum, Teilausdruck abhören | Bildtests |
 | **Testpunkt** | Quentin: Stücke 6 und 7 laden, Dämpfung und Spannung mit dem Regler ändern, scope und spectrum ansehen; dann einen eigenen Klang aus einem Instrument der Bibliothek ableiten | |
 | **S8** | Abschnitt 6: Formen, Listen im Oszillator, Blenden mit `pick`, Gleiten | Stück 11 scharf |
