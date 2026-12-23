@@ -51,11 +51,23 @@ pub struct CellInfo {
     pub name: Option<String>,
     pub ty: Option<String>,
     pub messages: Vec<String>,
+    /// Reparaturen zu den Meldungen dieser Zelle (Tasten)
+    pub fixes: Vec<Fix>,
     pub probe: Probe,
     /// Ergibt Klang (Spur): kann gehört werden
     pub sound: bool,
     /// Zellen (Index), die diese Definition verwenden
     pub used_by: Vec<usize>,
+}
+
+/// Eine Reparatur, die eine Meldung anbietet: In Zelle `cell` wird der Bereich `start..end` (Zeichen) durch `with` ersetzt.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fix {
+    pub cell: usize,
+    pub start: usize,
+    pub end: usize,
+    pub with: String,
+    pub label: String,
 }
 
 /// Beschriftung der Zeilen eines Musterblatts aus seiner Verwendung (Regel 7 in `fach-editoren.md`): Notennamen, wenn das
@@ -483,6 +495,7 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) ->
             name: cell_names[k].clone(),
             ty: None,
             messages: vec![],
+            fixes: vec![],
             probe: Probe::None,
             sound: false,
             used_by: vec![],
@@ -505,6 +518,39 @@ pub fn analyze(lib: &str, cells: &[String], probe_bars: i64, probe_from: i64) ->
                 infos[k].messages.push(musika_text::render_diagnostic(&parsed.project, d));
             }
         }
+    }
+    // Reparaturen: der Ausdruck, an dem die Meldung hängt, muss in einer eigenen Zelle stehen
+    for d in &diags {
+        let Some(fix) = &d.fix else { continue };
+        let Some(def) = parsed.project.def(d.def) else { continue };
+        let Some(&home) = by_name.get(&def.name) else { continue };
+        let Some(span) = parsed.nodes.iter().find(|n| n.file == 0 && n.node.id == d.node) else { continue };
+        let kk = cell_of_line(span.start.0);
+        let first = first_line[kk];
+        let idx = |(l, c): (usize, usize)| -> Option<usize> {
+            let mut at = 0;
+            for (i, tl) in cells[kk].split('\n').enumerate() {
+                if first + i == l {
+                    return Some(at + (c - 1).min(tl.chars().count()));
+                }
+                at += tl.chars().count() + 1;
+            }
+            None
+        };
+        let (Some(a), Some(b)) = (idx(span.start), idx(span.end)) else { continue };
+        let chars: Vec<char> = cells[kk].chars().collect();
+        let text: String = chars[a..b.min(chars.len())].iter().collect();
+        // `fallback` gilt für Felder von Ereignissen (`e.accent`), nicht für beliebige Bündel
+        if !text.starts_with("e.") {
+            continue;
+        }
+        infos[home].fixes.push(Fix {
+            cell: kk,
+            start: a,
+            end: b,
+            label: format!("({text} | {fix})"),
+            with: format!("({text} | {fix})"),
+        });
     }
     let has_output = parsed.project.output.is_some();
     let has_errors = !parsed.errors.is_empty() || diags.iter().any(|d| d.class == musika_core::Class::Fehler);

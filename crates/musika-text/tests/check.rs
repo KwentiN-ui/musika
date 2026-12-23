@@ -228,3 +228,14 @@ fn an_instrument_without_a_scale_says_where_to_put_one() {
     let ok = musika_text::parse_with_library(&lib, "x = \"1 3 5\" | scale(c4, minor) | piano\n");
     assert!(ok.check().1.is_empty());
 }
+
+#[test]
+fn fallback_covers_a_missing_event_field_and_the_report_carries_a_fix() {
+    let base = "tempo = 120\nm = \"1 3\" | scale(c4, minor)\nout = m | play(v)\n";
+    let bad = format!("{base}v = e -> sine(e.value) * (1 + e.accent)\n");
+    let (_, _, d) = typed(&bad);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].fix.as_deref(), Some("fallback(0)"));
+    let good = format!("{base}v = e -> sine(e.value) * (1 + (e.accent | fallback(0)))\n");
+    assert!(typed(&good).2.is_empty());
+}

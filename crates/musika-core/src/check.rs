@@ -24,6 +24,8 @@ pub struct Diagnostic {
     pub class: Class,
     pub message: String,
     pub hint: Option<String>,
+    /// Ein Ausweg als Text: der Ausdruck an `node` wird zu `(<Ausdruck> | <fix>)`
+    pub fix: Option<String>,
     pub nodes: Vec<Id<Node>>,
     /// Aufrufe, über die die Stelle erreicht wurde (innerster zuletzt)
     pub via: Vec<Id<Node>>,
@@ -48,6 +50,7 @@ pub fn check(p: &Project) -> Checked {
         p,
         state: HashMap::new(),
         diags: vec![],
+        tolerant: false,
         cur: Id::new(0),
         via: vec![],
         depth: 0,
@@ -113,6 +116,8 @@ struct Cx<'a> {
     p: &'a Project,
     state: HashMap<Id<Def>, DefState>,
     diags: Vec<Diagnostic>,
+    /// Im Eingang von `fallback`: ein fehlendes Ereignisfeld ist erlaubt (die Vorgabe gilt)
+    tolerant: bool,
     cur: Id<Def>,
     via: Vec<Id<Node>>,
     depth: usize,
@@ -432,6 +437,7 @@ impl Cx<'_> {
             class: Class::Fehler,
             message: message.into(),
             hint,
+            fix: None,
             nodes,
             via: self.via.clone(),
         });
@@ -611,14 +617,19 @@ impl Cx<'_> {
         match t {
             Ty::Bundle(fs) => match fs.iter().find(|(x, _)| *x == k) {
                 Some((_, t)) => Ok(t.clone()),
+                None if self.tolerant => Ok(Ty::NUM),
                 None => {
                     let name = self.field_name(k);
-                    Err(self.report(
+                    let fail = self.report(
                         n,
                         format!("Field `{name}` is missing"),
                         Some(format!("`with({name}: 0)` on the pattern or `e.{name} | fallback(0)` in the voice.")),
                         vec![],
-                    ))
+                    );
+                    if let Some(d) = self.diags.last_mut() {
+                        d.fix = Some("fallback(0)".into());
+                    }
+                    Err(fail)
                 }
             },
             Ty::Flow(fs) => match fs.iter().find(|(x, _)| *x == k) {
@@ -769,6 +780,12 @@ impl Cx<'_> {
                     let mut e2 = env.clone();
                     e2.ev = Some(ev);
                     self.ty_of(&a.value, &e2)?
+                }
+                ParamKind::Value if b == BuiltinId::Sonst && pk == BuiltinParam::In => {
+                    let saved = std::mem::replace(&mut self.tolerant, true);
+                    let t = self.ty_of(&a.value, env);
+                    self.tolerant = saved;
+                    t?
                 }
                 ParamKind::Value => self.ty_of(&a.value, env)?,
             };

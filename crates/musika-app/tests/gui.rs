@@ -1132,3 +1132,27 @@ fn repair_facts_see_local_names_and_the_definition_behind_a_name() {
     let a = c.rfind('f').unwrap();
     assert_eq!(musika_app::analysis::repair_facts(lib, &cells, 3, a, a + 1).def_cell, Some(2));
 }
+
+#[test]
+fn a_missing_field_message_offers_the_fallback_fix() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source(
+        "tempo = 120\nm = \"1 3\" | scale(c4, minor)\nv = e -> sine(e.value) * (1 + e.accent)\nout = m | play(v)\n",
+    );
+    h.run();
+    let k = cell_index(h.state(), "out");
+    let fixes: Vec<_> = h.state().analysis.infos.iter().flat_map(|i| i.fixes.clone()).collect();
+    assert_eq!(fixes.len(), 1, "{:?}", h.state().analysis.infos.iter().map(|i| i.messages.clone()).collect::<Vec<_>>());
+    assert_eq!(fixes[0].with, "(e.accent | fallback(0))");
+    h.state_mut().apply_fix(&fixes[0]);
+    h.run();
+    let kv = cell_index(h.state(), "v");
+    assert!(h.state().cells[kv].contains("(e.accent | fallback(0))"), "{}", h.state().cells[kv]);
+    let _ = k;
+    assert!(
+        h.state().analysis.infos.iter().all(|i| i.messages.is_empty()),
+        "{:?}",
+        h.state().analysis.infos.iter().map(|i| i.messages.clone()).collect::<Vec<_>>()
+    );
+}

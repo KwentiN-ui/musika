@@ -266,6 +266,20 @@ impl App {
         }
     }
 
+    /// Wendet die Reparatur einer Meldung an: ersetzt den Bereich im Text der Zelle und rechnet neu.
+    pub fn apply_fix(&mut self, f: &crate::analysis::Fix) {
+        let Some(cell) = self.committed.get(f.cell) else { return };
+        let cs: Vec<char> = cell.chars().collect();
+        if f.start > f.end || f.end > cs.len() || self.cells[f.cell] != self.committed[f.cell] {
+            return;
+        }
+        let mut new: String = cs[..f.start].iter().collect();
+        new.push_str(&f.with);
+        new.extend(cs[f.end..].iter());
+        self.cells[f.cell] = new;
+        self.commit(f.cell);
+    }
+
     /// Nach einer Änderung im Ausdruck: Auswahl mit neuem Ende wieder aufnehmen.
     fn reselect(&mut self, k: usize, start: usize, end: usize) {
         if !self.select_range(k, start, end) {
@@ -1112,6 +1126,18 @@ impl App {
                 }
                 for m in &msgs {
                     ui.label(RichText::new(m).monospace().color(Color32::from_rgb(220, 110, 110)));
+                }
+                // Ausweg aus der Meldung als Taste (nur für übernommenen Text)
+                if !live {
+                    for f in i.fixes.clone() {
+                        if ui
+                            .small_button(format!("fix: {}", f.label))
+                            .on_hover_text("Replaces the expression in the text")
+                            .clicked()
+                        {
+                            self.apply_fix(&f);
+                        }
+                    }
                 }
                 let has_focus = out.response.has_focus();
                 if has_focus && !live {
