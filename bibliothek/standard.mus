@@ -75,3 +75,8 @@ acid(in) = (in | play(acid_voice)) * 3
 glass(in) = (in | play(glass_voice)) * 0.9
 
 drums(in) = in | pick(kit) | play
+
+# Kammfilter: Verzögerung um 1 / freq mit Rückkopplung (resoniert bei freq und ihren Vielfachen)
+comb(in, freq, feedback: 0.5, mix: 1) =
+    y = in + delay(y, 1 / freq) * feedback
+    in * (1 - mix) + y * mix

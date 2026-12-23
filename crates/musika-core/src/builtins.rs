@@ -32,7 +32,7 @@ label_enum!(
         Gruppe "group", Dauer "duration", Anteil "amount", Stärke "strength", Abstand "spacing",
         Rückgabe "feedback", Teilung "division", Durch "replacement", Punkte "points", Datei "file",
         Aufnahme "recording", Tempo "tempo", Verlauf "progress", Farbe "color", Wert "value", Tonart "key",
-        K "k", A "a", Mitte "center", Release "release", Umgebung "around", Schwelle "threshold", Verhältnis "ratio", Knie "knee", Nachpegel "makeup", Seite "side", Gewinn "gain", Rate "rate", Tiefe "depth", Mix "mix", Vorlauf "delay",
+        K "k", A "a", Mitte "center", Release "release", Umgebung "around", Schwelle "threshold", Verhältnis "ratio", Knie "knee", Nachpegel "makeup", Seite "side", Gewinn "gain", Rate "rate", Tiefe "depth", Mix "mix", Vorlauf "delay", Stufenzahl "stages",
     }
 );
 
@@ -139,12 +139,12 @@ builtin_enum! {
     // Filter
     Tiefpass "lowpass" "in cutoff q?", Hochpass "highpass" "in cutoff q?",
     Bandpass "bandpass" "in cutoff q?", Kerbe "notch" "in cutoff q?", Allpass "allpass" "in cutoff q?",
-    Kamm "comb" "in cutoff q?", Equalizer "equalizer" "in cutoff gain? q?", Tiefregal "lowshelf" "in cutoff gain q?", Hochregal "highshelf" "in cutoff gain q?",
+    Equalizer "equalizer" "in cutoff gain? q?", Tiefregal "lowshelf" "in cutoff gain q?", Hochregal "highshelf" "in cutoff gain q?",
     // Verformen
     Sättigen "saturate" "in shape? drive?", Verzerren "distort" "in drive?", Falten "fold" "in drive?",
     Begrenzen "limit" "in", Stufen "crush" "in count?", Abtastrate "resample" "in freq?",
     // Raum und Dynamik
-    Hall "reverb" "in size?", Echo "echo" "in n? spacing? feedback? f?", Chor "chorus" "in rate? depth? delay? voices? mix?", Phaser "phaser" "in",
+    Hall "reverb" "in size?", Echo "echo" "in n? spacing? feedback? f?", Chor "chorus" "in rate? depth? delay? voices? mix?", Phaser "phaser" "in rate? center? depth? stages? feedback? mix?",
     Pan "pan" "in position", Breite "width" "in amount?", Kompressor "compressor" "in threshold? ratio? attack? release? knee? makeup? side?",
     // Aufnahmen
     Abspielen "play_sample" "recording decay? tempo?", Scheiben "chop" "in n", Fenster "window" "progress",

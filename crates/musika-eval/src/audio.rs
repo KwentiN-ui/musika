@@ -29,7 +29,16 @@ pub enum FiltKind {
     Notch,
 }
 
+/// Vorläufiger Verweis auf einen Wert, der erst nach seinem Gebrauch fertig wird (Rückkopplung).
+#[derive(Default)]
+pub struct RecCell(pub std::cell::RefCell<Option<Rc<Au>>>);
+
 pub enum Au {
+    /// Verweis auf eine Definition im Kreis; nur über `DelayLoop` (oder `integral`) erreichbar
+    Rec(Rc<RecCell>),
+    /// Verzögerung im Kreis: Ausgang aus dem Zustand, Eingang `x` wird erst am Schrittende geschrieben;
+    /// Zeit mindestens ein Abtastwert
+    DelayLoop(Rc<Au>, Rc<Au>, f64),
     Const(f64),
     Gate,
     /// Eingang von außen (Wirkung auf einer Spur)
@@ -64,6 +73,8 @@ pub enum Au {
     /// Verzögerung um `t` Sekunden (darf ein Verlauf sein), höchstens `max` Sekunden
     Delay(Rc<Au>, Rc<Au>, f64),
     Chorus(Box<ChorusArgs>),
+    /// Phaser: Eingang, Rate (Hz), Mitte (Hz), Tiefe (Halbtöne, gesamt), Stufen, Rückkopplung, Mix
+    Phaser(Box<PhaserArgs>),
     Limit(Rc<Au>),
     /// Hüllkurvenfolger (Betrag, bei Stereo der größere Kanal): Eingang, Anstieg, Abfall in Sekunden
     Level(Rc<Au>, Rc<Au>, Rc<Au>),
@@ -76,6 +87,44 @@ pub enum Au {
     Shape(ShapeKind, Rc<Au>, Rc<Au>),
     Crush(Rc<Au>, Rc<Au>),
     Resample(Rc<Au>, Rc<Au>),
+}
+
+impl Au {
+    /// Eingänge dieses Knotens (ohne die Eingänge hinter einem Verweis im Kreis).
+    fn kids(&self) -> Vec<&Rc<Au>> {
+        match self {
+            Au::Rec(_) | Au::Const(_) | Au::Gate | Au::Input | Au::Input2 | Au::Ctl(_) | Au::Noise => vec![],
+            Au::DelayLoop(_, t, _) => vec![t],
+            Au::Bin(_, a, _, b, _) => vec![a, b],
+            Au::Neg(a) | Au::Osc(_, a) | Au::Hall(a, _) | Au::Limit(a) | Au::Echo { x: a, .. } => vec![a],
+            Au::Abfall(a, b)
+            | Au::Smooth(a, b)
+            | Au::Pan(a, b)
+            | Au::Delay(a, b, _)
+            | Au::Width(a, b)
+            | Au::Shape(_, a, b)
+            | Au::Crush(a, b)
+            | Au::Resample(a, b) => vec![a, b],
+            Au::Adsr { gate, a, d, s, r } => vec![gate, a, d, s, r],
+            Au::Filt(_, a, b, c) | Au::Level(a, b, c) => vec![a, b, c],
+            Au::Eq(_, a, b, c, d) => vec![a, b, c, d],
+            Au::Sum(v) => v.iter().collect(),
+            Au::Chorus(c) => vec![&c.x, &c.rate, &c.mix],
+            Au::Phaser(c) => vec![&c.x, &c.rate, &c.center, &c.fb, &c.mix],
+            Au::Comp(c) => vec![&c.x, &c.side, &c.threshold, &c.ratio, &c.attack, &c.release, &c.knee, &c.makeup],
+        }
+    }
+
+    /// Hängt irgendwo ein Verweis im Kreis (`Rec`) im Graphen?
+    pub fn has_rec(self: &Rc<Au>) -> bool {
+        fn go(a: &Rc<Au>, seen: &mut std::collections::HashSet<*const Au>) -> bool {
+            if !seen.insert(Rc::as_ptr(a)) {
+                return false;
+            }
+            matches!(**a, Au::Rec(_)) || a.kids().into_iter().any(|k| go(k, seen))
+        }
+        go(self, &mut std::collections::HashSet::new())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,6 +140,17 @@ pub enum ShapeKind {
     Tanh,
     Hard,
     Fold,
+}
+
+/// Eingänge des Phasers
+pub struct PhaserArgs {
+    pub x: Rc<Au>,
+    pub rate: Rc<Au>,
+    pub center: Rc<Au>,
+    pub fb: Rc<Au>,
+    pub mix: Rc<Au>,
+    pub depth: f64,
+    pub stages: usize,
 }
 
 /// Eingänge des Chorus (Zeiten in Sekunden)
@@ -174,6 +234,8 @@ enum K {
     Echo { x: usize, fb: usize },
     Hall(usize),
     Delay(usize, usize, f64),
+    DelayOut(usize, f64),
+    Phaser { x: usize, rate: usize, center: usize, fb: usize, mix: usize, depth: f64, stages: usize },
     Chorus { x: usize, rate: usize, mix: usize, depth: f64, delay: f64, voices: usize },
     Limit(usize),
     Level(usize, usize, usize),
@@ -219,6 +281,12 @@ pub struct Proc {
     bars_per_s: f64,
     side: Option<Vec<P2>>,
     cur: usize,
+    /// Verzögerungen im Kreis, deren Eingang noch nachgetragen wird: (Rc, Knoten)
+    pending: Vec<(Rc<Au>, usize)>,
+    /// Schreibstellen am Schrittende: (Knoten der Verzögerung, Knoten des Eingangs)
+    sinks: Vec<(usize, usize)>,
+    resolving: Vec<*const Au>,
+    dead: bool,
 }
 
 impl Proc {
@@ -230,9 +298,25 @@ impl Proc {
 
     /// `start_bars`: Beginn der Stimme in Songzeit; `bars_per_s`: Takte je Sekunde.
     pub fn new(root: &Rc<Au>, start_bars: f64, bars_per_s: f64) -> Proc {
-        let mut p = Proc { nodes: vec![], out: 0, vals: vec![], start_bars, bars_per_s, side: None, cur: 0 };
+        let mut p = Proc {
+            nodes: vec![],
+            out: 0,
+            vals: vec![],
+            start_bars,
+            bars_per_s,
+            side: None,
+            cur: 0,
+            pending: vec![],
+            sinks: vec![],
+            resolving: vec![],
+            dead: false,
+        };
         let mut memo = HashMap::new();
         p.out = p.add(root, &mut memo);
+        while let Some((x, d)) = p.pending.pop() {
+            let xi = p.add(&x, &mut memo);
+            p.sinks.push((d, xi));
+        }
         let salt = start_bars.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15);
         for (_, st) in &mut p.nodes {
             st.rng ^= salt;
@@ -249,11 +333,37 @@ impl Proc {
         if let Some(i) = memo.get(&key) {
             return *i;
         }
+        if let Au::Rec(cell) = &**a {
+            // Verweis auflösen; ein Kreis ohne Verzögerung dazwischen bleibt Stille statt endloser Rekursion
+            let target = cell.0.borrow().clone();
+            let i = match target {
+                Some(t) if !self.resolving.contains(&Rc::as_ptr(&t)) => {
+                    self.resolving.push(Rc::as_ptr(&t));
+                    let i = self.add(&t, memo);
+                    self.resolving.pop();
+                    i
+                }
+                _ => {
+                    self.nodes.push((K::Const(0.0), St::default()));
+                    self.nodes.len() - 1
+                }
+            };
+            memo.insert(key, i);
+            return i;
+        }
         let mut st = St {
             rng: 0x2545_F491_4F6C_DD1D ^ (self.nodes.len() as u64).wrapping_mul(0x9E37_79B9),
             ..Default::default()
         };
         let k = match &**a {
+            Au::Rec(_) => unreachable!("handled above"),
+            Au::DelayLoop(x, t, max) => {
+                st.bufs.push((vec![0.0; ((max * SR) as usize + 3) * 2], 0));
+                let ti = self.add(t, memo);
+                let me = self.nodes.len();
+                self.pending.push((x.clone(), me));
+                K::DelayOut(ti, *max)
+            }
             Au::Const(v) => K::Const(*v),
             Au::Gate => K::Gate,
             Au::Input => K::Input,
@@ -305,6 +415,18 @@ impl Proc {
                     voices: c.voices,
                 }
             }
+            Au::Phaser(c) => {
+                st.bufs.push((vec![0.0; c.stages * 2], 0));
+                K::Phaser {
+                    x: self.add(&c.x, memo),
+                    rate: self.add(&c.rate, memo),
+                    center: self.add(&c.center, memo),
+                    fb: self.add(&c.fb, memo),
+                    mix: self.add(&c.mix, memo),
+                    depth: c.depth,
+                    stages: c.stages,
+                }
+            }
             Au::Limit(x) => K::Limit(self.add(x, memo)),
             Au::Level(x, a, d) => K::Level(self.add(x, memo), self.add(a, memo), self.add(d, memo)),
             Au::Comp(c) => K::Comp {
@@ -354,6 +476,34 @@ impl Proc {
                 let v = self.step(i, gate, tsec, input.and_then(|b| b.get(from + s)).copied().unwrap_or([0.0; 2]));
                 // Eine entgleiste Stimme darf die Mischung nicht zerstören.
                 self.vals[i] = [if v[0].is_finite() { v[0] } else { 0.0 }, if v[1].is_finite() { v[1] } else { 0.0 }];
+            }
+            // Schrittende: Verzögerungen im Kreis schreiben ihren Eingang; ein Zustand über 1000 stoppt die Stimme
+            for j in 0..self.sinks.len() {
+                let (d, xi) = self.sinks[j];
+                let v = self.vals[xi];
+                if v[0].abs() > 1000.0 || v[1].abs() > 1000.0 {
+                    self.dead = true;
+                    note(format!(
+                        "feedback loop grew without bound at bar {:.2}; keep the loop gain below 1 or add damping",
+                        self.start_bars + tsec * self.bars_per_s
+                    ));
+                    break;
+                }
+                let (buf, pos) = &mut self.nodes[d].1.bufs[0];
+                let n = buf.len() / 2;
+                buf[*pos * 2] = v[0];
+                buf[*pos * 2 + 1] = v[1];
+                *pos = (*pos + 1) % n;
+            }
+            if self.dead {
+                out.push([0.0; 2]);
+                for (_, st) in self.nodes.iter_mut() {
+                    for (b, _) in st.bufs.iter_mut() {
+                        b.fill(0.0);
+                    }
+                }
+                self.vals.fill([0.0; 2]);
+                continue;
             }
             out.push(self.vals[self.out]);
         }
@@ -512,6 +662,17 @@ impl Proc {
                 *pos = (*pos + 1) % n;
                 o
             }
+            K::DelayOut(t, max) => {
+                // mindestens ein Abtastwert Umlaufzeit
+                let want = vals[*t][0] * SR;
+                if want < 1.0 {
+                    note("delay in a feedback loop cannot be shorter than one step; high pitches are flattened".into());
+                }
+                let d = if vals[*t][0].is_finite() { want.clamp(1.0, *max * SR) } else { 1.0 };
+                let (buf, pos) = &st.bufs[0];
+                let n = buf.len() / 2;
+                delay_read(buf, (*pos + n - 1) % n, d - 1.0)
+            }
             K::Delay(x, t, max) => {
                 let d = (if vals[*t][0].is_finite() { vals[*t][0].clamp(0.0, *max) } else { 0.0 }) * SR;
                 let (buf, pos) = &mut st.bufs[0];
@@ -521,6 +682,30 @@ impl Proc {
                 }
                 let o = delay_read(buf, *pos, d);
                 *pos = (*pos + 1) % n;
+                o
+            }
+            K::Phaser { x, rate, center, fb, mix, depth, stages } => {
+                let ph = st.phase;
+                st.phase = (st.phase + vals[*rate][0].abs() / SR).fract();
+                let lfo = (ph * std::f64::consts::TAU).sin();
+                let f = (vals[*center][0] * 2f64.powf(*depth / 12.0 * 0.5 * lfo)).clamp(20.0, SR * 0.45);
+                let t = (std::f64::consts::PI * f / SR).tan();
+                let a = (t - 1.0) / (t + 1.0);
+                let g = vals[*fb][0].clamp(-0.95, 0.95);
+                let mx = vals[*mix][0].clamp(0.0, 1.0);
+                let (z, _) = &mut st.bufs[0];
+                let mut o = [0.0; 2];
+                for ch in 0..2 {
+                    let mut y = vals[*x][ch] + g * st.y[ch];
+                    for k in 0..*stages {
+                        let zk = &mut z[k * 2 + ch];
+                        let out = a * y + *zk;
+                        *zk = y - a * out;
+                        y = out;
+                    }
+                    st.y[ch] = y;
+                    o[ch] = vals[*x][ch] * (1.0 - mx) + y * mx;
+                }
                 o
             }
             K::Chorus { x, rate, mix, depth, delay, voices } => {
@@ -781,4 +966,23 @@ impl Track {
             }
         }
     }
+}
+
+thread_local! {
+    static NOTES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// Laufzeitmeldung merken (einmal je Text).
+fn note(m: String) {
+    NOTES.with(|n| {
+        let mut n = n.borrow_mut();
+        if !n.contains(&m) {
+            n.push(m);
+        }
+    });
+}
+
+/// Gesammelte Laufzeitmeldungen dieses Threads holen und leeren.
+pub fn take_notes() -> Vec<String> {
+    NOTES.with(|n| std::mem::take(&mut *n.borrow_mut()))
 }
