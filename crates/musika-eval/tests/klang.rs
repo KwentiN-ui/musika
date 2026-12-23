@@ -253,3 +253,59 @@ fn distort_balances_a_moving_drive_and_crush_keeps_silence_silent() {
     let z = fx("0 | crush(count: 16)", 0.1);
     assert!(z.iter().all(|s| s[0] == 0.0 && s[1] == 0.0));
 }
+
+#[test]
+fn delay_shifts_a_signal_and_follows_a_moving_time() {
+    // Sinus 1 kHz, um 10 ms verzögert: erste 10 ms still, danach volle Stärke
+    let b = fx("sine(1 kHz) | delay(10 ms)", 0.5);
+    assert!(b[..(0.0095 * SR) as usize].iter().all(|s| s[0].abs() < 1e-9));
+    assert!(rms(&b[(0.1 * SR) as usize..]) > 0.6);
+    // bewegte Zeit (Vibrato): Tonhöhe schwankt, Pegel bleibt
+    let v = fx("sine(1 kHz) | delay(5 ms + 1 ms * sine(5 Hz))", 0.5);
+    assert!(rms(&v[(0.1 * SR) as usize..]) > 0.6);
+    // Zeit 0 ist der Eingang selbst
+    let a = fx("sine(1 kHz)", 0.2);
+    let z = fx("sine(1 kHz) | delay(0 ms)", 0.2);
+    assert!(a.iter().zip(&z).all(|(x, y)| (x[0] - y[0]).abs() < 1e-9));
+}
+
+#[test]
+fn chorus_makes_stereo_and_keeps_level() {
+    let b = fx("sine(440 Hz) | chorus", 1.0);
+    let wide = b.iter().any(|s| (s[0] - s[1]).abs() > 0.05);
+    assert!(wide);
+    let r = rms(settled(&b));
+    assert!((0.3..1.0).contains(&r), "{r}");
+    assert!(b.iter().all(|s| s[0].is_finite() && s[1].is_finite()));
+    let dry = fx("sine(440 Hz) | chorus(mix: 0)", 0.3);
+    let plain = fx("sine(440 Hz)", 0.3);
+    assert!(dry.iter().zip(&plain).all(|(x, y)| (x[0] - y[0]).abs() < 1e-9));
+}
+
+#[test]
+fn delay_keeps_the_phase_for_whole_and_fractional_times() {
+    let w = std::f64::consts::TAU * 440.0;
+    // gebrochene Zeit: 10.01 ms sind kein Vielfaches der Abtastperiode
+    let b = fx("sine(440 Hz) | delay(10.01 ms)", 0.2);
+    let t0 = 0.01001;
+    for (i, s) in b.iter().enumerate().skip((0.0105 * SR) as usize) {
+        let want = (w * (i as f64 / SR - t0)).sin();
+        assert!((s[0] - want).abs() < 0.01, "Abtastwert {i}: {} gegen {want}", s[0]);
+    }
+    // ganzzahlige Verzögerung (441 Abtastwerte = 10 ms): exakt der verschobene Eingang
+    let a = fx("sine(440 Hz)", 0.2);
+    let d = fx("sine(440 Hz) | delay(10 ms)", 0.2);
+    for i in 442..a.len() {
+        assert!((d[i][0] - a[i - 441][0]).abs() < 1e-9, "Abtastwert {i}");
+    }
+}
+
+#[test]
+fn chorus_with_one_voice_and_mix_zero_is_exact_in_both_channels() {
+    let dry = fx("sine(440 Hz) | chorus(mix: 0)", 0.2);
+    let plain = fx("sine(440 Hz)", 0.2);
+    assert!(dry.iter().zip(&plain).all(|(x, y)| (x[0] - y[0]).abs() < 1e-9 && (x[1] - y[1]).abs() < 1e-9));
+    let one = fx("sine(440 Hz) | chorus(voices: 1, mix: 1)", 0.5);
+    let r = rms(settled(&one));
+    assert!((0.5..1.0).contains(&r), "{r}");
+}
