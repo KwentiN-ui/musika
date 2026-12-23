@@ -248,3 +248,6 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 ## 6e/6f Teil (2026-12-23)
 - 6e gebaut: Einheiten nach einer Zahl, Erklärsatz je häufiger Funktion (`complete::describe`, nicht für alle), Signatur mit hervorgehobenem Eingang unter dem Cursor (`complete::call_hint`). Offen: Felder nach `.` stammen noch aus allen Ereignisfeldern statt aus dem Typ, Rangfolge nach Typpassung, Erklärsätze für alle Eingebauten und aus Kommentaren eigener Definitionen, Schweben über einem Knoten zeigt keinen Wert an der Abspielmarke.
 - 6f gebaut: "extract as definition" und "insert definition" in der Knotenleiste (`repair.rs`). Offen: Meldungen mit Ausweg als Taste (`with(accent: 0)`, Einheit ergänzen; Diagnosen tragen noch keine strukturierte Reparatur), leere Zelle schlägt `output`/`tempo` vor.
+
+## 6g Teil (2026-12-23)
+- `progress` ist als Eingang benannt (Signal 0 bis 1 über den Abschnitt, sonst je Takt); `ramp(a, b)` ist `a + (b - a) * progress` und bleibt eingebaut (gleicher Klang, Stücke 4, 9, 13 unverändert). Offen: `length` und `instance` (der Name `length` ist die Listenfunktion), eigene Farbe für Zusammenhangs-Eingänge, Behälter im Zellenkopf, `ramp` in die Bibliothek. E5 (Taktleiste = Song, Schleife als Auswahl) ist mit #24/#31/#40 gebaut.

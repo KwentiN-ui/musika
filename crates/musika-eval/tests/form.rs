@@ -77,6 +77,16 @@ fn ramp_runs_over_the_length_of_its_section() {
 }
 
 #[test]
+fn progress_is_the_named_input_behind_ramp() {
+    let src = "a = { length: 8 bar, speed: 1 + progress * 2 }\nb = { length: 4 bar, speed: 1 }\nflow = sequence([a, b])\nsp = flow.speed";
+    assert_eq!(at(src, "sp", Ratio::from_integer(0)).as_deref(), Some("1"));
+    assert_eq!(at(src, "sp", Ratio::from_integer(4)).as_deref(), Some("2"));
+    assert_eq!(at(src, "sp", Ratio::from_integer(2)).as_deref(), Some("1.5"));
+    // der zweite Abschnitt beginnt bei 8 Takten mit seinem eigenen Wert
+    assert_eq!(at(src, "sp", Ratio::from_integer(8)).as_deref(), Some("1"));
+}
+
+#[test]
 fn song_with_sections_changes_key_and_chords() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../stuecke/04-song-abschnitte.mus");
     let src = std::fs::read_to_string(root).unwrap();

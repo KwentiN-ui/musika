@@ -220,6 +220,7 @@ pub fn describe(name: &str) -> &'static str {
         "triangle" => "triangle oscillator",
         "noise" => "noise source",
         "adsr" => "envelope with attack, decay, sustain and release",
+        "progress" => "0 to 1 over the length of the surrounding section",
         "ramp" => "goes linearly from one value to another",
         "curve" => "signal drawn through points",
         "notes" => "list of notes with start, duration and value",
