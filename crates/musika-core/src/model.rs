@@ -60,6 +60,8 @@ pub enum Lit {
     Takt(Time),
     /// Notenname mit Oktave als Halbtöne über `c0` (`a4` = 57).
     Note(i32),
+    /// Stufe mit Vorzeichen im Muster (`3#`, `7b`): ganze Zahl und Versatz in Halbtönen
+    Signed(i64, i64),
     Bool(bool),
     Text(String),
 }

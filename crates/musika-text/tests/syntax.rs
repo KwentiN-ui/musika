@@ -282,11 +282,14 @@ fn a_lone_dash_in_a_pattern_is_a_rest_and_stays_as_written() {
 #[test]
 fn scale_in_a_chain_picks_and_prints_short() {
     let short = musika_text::parse_project("x = \"1 3 5\" | scale(c4, minor)\n");
-    let long = musika_text::parse_project("x = \"1 3 5\" | pick(scale(c4, minor))\n");
+    let long = musika_text::parse_project("x = \"1 3 5\" | pitch(scale(c4, minor))\n");
     assert!(short.errors.is_empty(), "{:?}", short.errors);
     let a = musika_text::print_project(&short.project);
     assert_eq!(a, musika_text::print_project(&long.project));
     assert!(a.contains("| scale(c4, minor)") && !a.contains("pick"), "{a}");
+    // `pick(scale(..))` bleibt ohne Vorzeichen und wird so gedruckt
+    let plain = musika_text::parse_project("x = \"1 3 5\" | pick(scale(c4, minor))\n");
+    assert!(musika_text::print_project(&plain.project).contains("pick(scale(c4, minor))"));
     // `scale(c4, minor)` allein bleibt eine Liste von Frequenzen
     assert!(musika_text::parse_project("k = scale(c4, minor)\n").errors.is_empty());
 }

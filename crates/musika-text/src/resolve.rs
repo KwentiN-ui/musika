@@ -584,11 +584,11 @@ impl Resolver {
         ) {
             if n == "scale" && matches!(self.lookup(n, callee.pos), Ok(Found::Builtin(BuiltinId::Skala))) {
                 let inner = self.call(callee, None, args)?;
-                let pick = self.node(Expr::Builtin(BuiltinId::Wählen));
+                let pick = self.node(Expr::Builtin(BuiltinId::Tonhöhe));
                 let key = |k| ParamKey::Builtin(k);
                 let call_args = vec![
-                    Arg { key: key(musika_core::BuiltinParam::Nummer), value: m.clone() },
-                    Arg { key: key(musika_core::BuiltinParam::Aus), value: inner },
+                    Arg { key: key(musika_core::BuiltinParam::In), value: m.clone() },
+                    Arg { key: key(musika_core::BuiltinParam::Tonart), value: inner },
                 ];
                 return Ok(self.node(Expr::Call { func: pick, args: call_args }));
             }
@@ -718,6 +718,17 @@ impl Resolver {
         if first.is_ascii_digit() || first == '-' || first == '.' {
             if let Ok(n) = text.parse::<i64>() {
                 return Ok(self.node(Expr::Lit(Lit::Int(n))));
+            }
+            // Vorzeichen: `3#`, `7b`, `4##`
+            let digits = text.trim_end_matches(['#', 'b']);
+            let marks = &text[digits.len()..];
+            if let (Ok(n), false, true) = (
+                digits.parse::<i64>(),
+                marks.is_empty(),
+                marks.chars().all(|c| c == marks.chars().next().unwrap_or('#')),
+            ) {
+                let k = marks.chars().count() as i64;
+                return Ok(self.node(Expr::Lit(Lit::Signed(n, if marks.starts_with('#') { k } else { -k }))));
             }
             if let Ok(v) = text.parse::<f64>() {
                 return Ok(self.node(Expr::Lit(Lit::Num(v, Unit::None))));

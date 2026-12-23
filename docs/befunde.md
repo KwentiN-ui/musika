@@ -261,3 +261,8 @@ Für die nächste Konzeptrunde, noch nicht umgesetzt:
 
 ## S1 (2026-12-23)
 - `count` (Liste), `length`, `instance` (Behälter-Eingänge, Signale) gebaut; `instance` zählt je Quelldefinition im Ablauf und wertet nur Abschnitte neu aus, die es lesen (auch über Verweise). Offen: in einer Stimme `length = e.duration` und `instance` = Ereignisnummer; verschachtelte Definitionen (`intro = verse | change(...)`) sehen die Nummer nur, wenn sie selbst im Ablauf stehen; Hervorhebung in der Einfärbung.
+
+## S2 (2026-12-23)
+- Nach `klang.md` Abschnitt 2 gebaut: swing (Zeitverzerrung je Paar, `division`), humanize (Dreieck, Würfel je Seed/Beginn/Nummer unter gleichzeitigen Ereignissen; `time` mit Tempo gerechnet, konstantes Tempo), grid (`division`, `amount`), sometimes (`stack(nicht gewählte, f(gewählte))`), slice, mean (Frequenzen geometrisch), range, rotate (nur fester `n`, kein Verlauf), `window`, `lfo` (eingebaut: Signal 0..1, Formen sine/triangle/saw/square), `voice_lead` (eingebaut, ab Behälterbeginn ohne Zwischenspeicher: jede Abfrage rechnet vom Anfang), Vorzeichen `3#`/`7b` (`Lit::Signed`, Feld `offset`), `pitch` und `m | scale(..)` rechnen den Versatz ein, `pick` bleibt ohne Vorzeichen; `reorder` ist gestrichen.
+- Abweichungen: `lfo`/`window` sind eingebaut statt Bibliothek (die Bibliothek hat keine Sinusfunktion für Steuerwerte). Stück 10 ist bis auf `hats` und `tempo` scharf (Tempo als Verlauf: S9). Stück 15 braucht noch `weiches_klavier` (Stück-Definition fehlt) und `flow.progress`. `humanize` ohne Tempo-Verlauf.
+- Der Stückvergleich `pick(scale(..))` druckt jetzt `pick(..)` statt der Kurzform; `scale` in der Kette ist `pitch(scale(..))`.
