@@ -36,7 +36,7 @@ Vorbilder, bewusst gemischt:
 | Musikzeit | `1 bar`, `1/8 bar` | Takte, exakte Brüche; das Tempo rechnet in Sekunden um |
 | Frequenz | `440 Hz`, `2 kHz`, `a4`, `fs3`, `eb2` | logarithmische Größe; Notennamen immer mit Oktave (sonst wären `a`, `b`, `d`, `e` keine freien Namen mehr) |
 | Intervall | `7 ht`, `2 oct`, `10 cent` | Frequenz + Intervall = Frequenz |
-| Pegel | `-6 dB` | Signal * Pegel verstärkt; Pegel + Pegel addiert sich |
+| Pegel | `-6 dB` | ein Abstand wie `oct`: Zahl * Pegel skaliert ihn (`x * 24 dB`), Pegel + Pegel addiert sich; angewendet wird er mit `gain(-6 dB)` |
 
 Rechnen prüft Dimensionen (`1 / 440 Hz` ist eine Zeit, `Hz + dB` ist ein Fehler).
 Wo eine Zeit erwartet wird, darf Musikzeit stehen; umgerechnet wird laufend über `tempo`.

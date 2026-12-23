@@ -69,7 +69,17 @@ zu langsam, darf er eingebaut werden; der Bibliothekstext bleibt als Vergleich i
 | `chorus(in, rate: 0.8 Hz, depth: 4 ms, delay: 15 ms, voices: 3, mix: 0.5)` | | je Stimme ein `delay` mit schwingender Zeit, Phasen gleich verteilt, im Stereobild verteilt; Ausgang stereo | L |
 | `phaser(in, rate: 0.4 Hz, center: 800 Hz, depth: 2 oct, stages: 4, feedback: 0.5, mix: 0.5)` | | Kette aus `allpass`, Frequenz schwingt um `center`, mit Rückkopplung | L |
 
-`distort(drive: intensity * 24 dB)` aus Stück 8 gilt so.
+### Rechnen mit Pegeln (entschieden 2026-12-23)
+
+`dB` verhält sich zum Pegel wie `oct` zur Frequenz: Es ist ein Abstand im Logarithmus, kein Faktor.
+- `Zahl * Pegel` und `Pegel * Zahl` ergeben einen **skalierten Pegel**: `0.5 * 24 dB` ist `12 dB`. Die Zahl darf
+  ein Verlauf sein. Damit gilt `distort(drive: intensity * 24 dB)` aus Stück 8, genau wie `3 oct * opening`.
+- `Pegel + Pegel`, `Pegel - Pegel`, `Pegel / Zahl` bleiben Pegel. `Pegel / Pegel` ist eine Zahl. `Pegel * Pegel` ist ein Fehler.
+- **Verstärken heißt `gain`**: `x | gain(-6 dB)`. `Signal * Pegel` als Verstärkung entfällt, weil ein Signal von
+  einer Zahl nicht zu unterscheiden ist (Regel 1) und die Schreibweise sonst zweierlei hieße.
+- Umrechnen: `gain(1, p)` ist der Faktor zu einem Pegel, `to_db(x)` der Pegel zu einem Faktor.
+- Wo ein Eingang eine Zahl als Faktor erwartet (`times`, `feedback:`), ist ein Pegel ein Fehler mit der Reparatur
+  "`gain(...)` verwenden".
 
 ## 4. Gedächtnis: `delay` und `integral`
 
