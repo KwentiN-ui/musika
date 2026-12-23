@@ -366,3 +366,32 @@ fn comb_resonates_at_its_frequency_and_phaser_keeps_energy() {
     let mixed = rms(settled(&fx("noise | phaser(feedback: 0, mix: 0.5)", 1.0)));
     assert!(mixed < dry * 0.9, "{mixed} {dry}");
 }
+
+#[test]
+fn undamped_oscillator_keeps_its_amplitude_over_ten_seconds() {
+    let src = "tempo = 120\nv(e) =\n    w = 2 * pi * 110 Hz\n    v = integral(-w * w * x, start: w)\n    x = integral(v)\n    x\nx = \"1\" | slow(8) | play(v)";
+    let b = render(src, "x", 10.0);
+    let peak_in = |a: f64, z: f64| peak(&b[(a * SR) as usize..(z * SR) as usize]);
+    let (first, last) = (peak_in(0.1, 0.5), peak_in(9.5, 9.99));
+    assert!((first - 1.0).abs() < 0.02, "{first}");
+    assert!((last - first).abs() / first < 0.01, "{first} {last}");
+    // Frequenz stimmt: 110 Hz
+    let f = pitch(&b[(2.0 * SR) as usize..(2.5 * SR) as usize], 80.0, 150.0);
+    assert!((f - 110.0).abs() < 1.5, "{f}");
+}
+
+#[test]
+fn drum_skin_swings_and_decays_with_falling_pitch() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = std::fs::read_to_string(root.join("stuecke/07-trommelfell.mus")).unwrap();
+    let b = render(&src, "hits", 3.0);
+    let early = peak(&b[(0.005 * SR) as usize..(0.05 * SR) as usize]);
+    let late = peak(&b[(1.5 * SR) as usize..(1.6 * SR) as usize]);
+    assert!(early > 0.5 && late < early * 0.1 && late > 0.0, "{early} {late}");
+    assert!(b.iter().all(|s| s[0].is_finite()));
+    // Tonhöhe fällt: Nulldurchgänge je 50 ms vorn gegen hinten
+    let zc = |a: f64| {
+        b[(a * SR) as usize..((a + 0.05) * SR) as usize].windows(2).filter(|w| w[0][0] < 0.0 && w[1][0] >= 0.0).count()
+    };
+    assert!(zc(0.0) > zc(0.3), "{} {}", zc(0.0), zc(0.3));
+}

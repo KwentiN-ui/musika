@@ -39,6 +39,8 @@ pub enum Au {
     /// Verzögerung im Kreis: Ausgang aus dem Zustand, Eingang `x` wird erst am Schrittende geschrieben;
     /// Zeit mindestens ein Abtastwert
     DelayLoop(Rc<Au>, Rc<Au>, f64),
+    /// Zeitintegral: Eingang, Anfangswert (einmal bei Beginn gelesen); Ausgang ist der Zustand
+    Integral(Rc<Au>, Rc<Au>),
     Const(f64),
     Gate,
     /// Eingang von außen (Wirkung auf einer Spur)
@@ -95,6 +97,7 @@ impl Au {
         match self {
             Au::Rec(_) | Au::Const(_) | Au::Gate | Au::Input | Au::Input2 | Au::Ctl(_) | Au::Noise => vec![],
             Au::DelayLoop(_, t, _) => vec![t],
+            Au::Integral(_, st) => vec![st],
             Au::Bin(_, a, _, b, _) => vec![a, b],
             Au::Neg(a) | Au::Osc(_, a) | Au::Hall(a, _) | Au::Limit(a) | Au::Echo { x: a, .. } => vec![a],
             Au::Abfall(a, b)
@@ -235,6 +238,7 @@ enum K {
     Hall(usize),
     Delay(usize, usize, f64),
     DelayOut(usize, f64),
+    IntOut(usize),
     Phaser { x: usize, rate: usize, center: usize, fb: usize, mix: usize, depth: f64, stages: usize },
     Chorus { x: usize, rate: usize, mix: usize, depth: f64, delay: f64, voices: usize },
     Limit(usize),
@@ -282,11 +286,16 @@ pub struct Proc {
     side: Option<Vec<P2>>,
     cur: usize,
     /// Verzögerungen im Kreis, deren Eingang noch nachgetragen wird: (Rc, Knoten)
-    pending: Vec<(Rc<Au>, usize)>,
+    pending: Vec<(Rc<Au>, usize, bool)>,
     /// Schreibstellen am Schrittende: (Knoten der Verzögerung, Knoten des Eingangs)
-    sinks: Vec<(usize, usize)>,
+    sinks: Vec<(usize, usize, bool)>,
+    /// Abtastrate dieses Graphen (Überabtastung bei Integralen im Kreis)
+    sr: f64,
+    os: usize,
     resolving: Vec<*const Au>,
     dead: bool,
+    /// Ein Knoten lieferte keine endliche Zahl
+    bad: bool,
 }
 
 impl Proc {
@@ -297,7 +306,19 @@ impl Proc {
     }
 
     /// `start_bars`: Beginn der Stimme in Songzeit; `bars_per_s`: Takte je Sekunde.
+    /// Enthält der Graph ein Integral, rechnet er überabgetastet (siehe `set_oversampling`).
     pub fn new(root: &Rc<Au>, start_bars: f64, bars_per_s: f64) -> Proc {
+        let p = Proc::build(root, start_bars, bars_per_s, 1);
+        if p.sinks.iter().any(|(_, _, int)| *int) {
+            let os = OVERSAMPLE.with(|o| o.get()).max(1);
+            if os > 1 {
+                return Proc::build(root, start_bars, bars_per_s, os);
+            }
+        }
+        p
+    }
+
+    fn build(root: &Rc<Au>, start_bars: f64, bars_per_s: f64, os: usize) -> Proc {
         let mut p = Proc {
             nodes: vec![],
             out: 0,
@@ -310,12 +331,15 @@ impl Proc {
             sinks: vec![],
             resolving: vec![],
             dead: false,
+            bad: false,
+            sr: SR * os as f64,
+            os,
         };
         let mut memo = HashMap::new();
         p.out = p.add(root, &mut memo);
-        while let Some((x, d)) = p.pending.pop() {
+        while let Some((x, d, int)) = p.pending.pop() {
             let xi = p.add(&x, &mut memo);
-            p.sinks.push((d, xi));
+            p.sinks.push((d, xi, int));
         }
         let salt = start_bars.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15);
         for (_, st) in &mut p.nodes {
@@ -357,11 +381,17 @@ impl Proc {
         };
         let k = match &**a {
             Au::Rec(_) => unreachable!("handled above"),
+            Au::Integral(x, start) => {
+                let si = self.add(start, memo);
+                let me = self.nodes.len();
+                self.pending.push((x.clone(), me, true));
+                K::IntOut(si)
+            }
             Au::DelayLoop(x, t, max) => {
-                st.bufs.push((vec![0.0; ((max * SR) as usize + 3) * 2], 0));
+                st.bufs.push((vec![0.0; ((max * self.sr) as usize + 3) * 2], 0));
                 let ti = self.add(t, memo);
                 let me = self.nodes.len();
-                self.pending.push((x.clone(), me));
+                self.pending.push((x.clone(), me, false));
                 K::DelayOut(ti, *max)
             }
             Au::Const(v) => K::Const(*v),
@@ -386,26 +416,26 @@ impl Proc {
             Au::Pan(x, l) => K::Pan(self.add(x, memo), self.add(l, memo)),
             Au::Sum(v) => K::Sum(v.iter().map(|x| self.add(x, memo)).collect()),
             Au::Echo { x, secs, fb } => {
-                let n = ((secs * SR) as usize).max(1);
+                let n = ((secs * self.sr) as usize).max(1);
                 st.bufs.push((vec![0.0; n * 2], 0));
                 K::Echo { x: self.add(x, memo), fb: self.add(fb, memo) }
             }
             Au::Hall(x, size) => {
                 let size = size.clamp(0.1, 2.0);
                 for ms in [29.7, 37.1, 41.1, 43.7] {
-                    st.bufs.push((vec![0.0; ((ms * size / 1000.0 * SR) as usize).max(2) * 2], 0));
+                    st.bufs.push((vec![0.0; ((ms * size / 1000.0 * self.sr) as usize).max(2) * 2], 0));
                 }
                 for ms in [5.0, 1.7] {
-                    st.bufs.push((vec![0.0; ((ms / 1000.0 * SR) as usize).max(2) * 2], 0));
+                    st.bufs.push((vec![0.0; ((ms / 1000.0 * self.sr) as usize).max(2) * 2], 0));
                 }
                 K::Hall(self.add(x, memo))
             }
             Au::Delay(x, t, max) => {
-                st.bufs.push((vec![0.0; ((max * SR) as usize + 3) * 2], 0));
+                st.bufs.push((vec![0.0; ((max * self.sr) as usize + 3) * 2], 0));
                 K::Delay(self.add(x, memo), self.add(t, memo), *max)
             }
             Au::Chorus(c) => {
-                st.bufs.push((vec![0.0; (((c.delay + c.depth) * SR) as usize + 3) * 2], 0));
+                st.bufs.push((vec![0.0; (((c.delay + c.depth) * self.sr) as usize + 3) * 2], 0));
                 K::Chorus {
                     x: self.add(&c.x, memo),
                     rate: self.add(&c.rate, memo),
@@ -470,30 +500,28 @@ impl Proc {
         let mut out = Vec::with_capacity(n);
         for s in 0..n {
             let gate = if from + s < gate_n { 1.0 } else { 0.0 };
-            let tsec = (from + s) as f64 / SR;
+            let inp = input.and_then(|b| b.get(from + s)).copied().unwrap_or([0.0; 2]);
             self.cur = from + s;
-            for i in 0..self.nodes.len() {
-                let v = self.step(i, gate, tsec, input.and_then(|b| b.get(from + s)).copied().unwrap_or([0.0; 2]));
-                // Eine entgleiste Stimme darf die Mischung nicht zerstören.
-                self.vals[i] = [if v[0].is_finite() { v[0] } else { 0.0 }, if v[1].is_finite() { v[1] } else { 0.0 }];
-            }
-            // Schrittende: Verzögerungen im Kreis schreiben ihren Eingang; ein Zustand über 1000 stoppt die Stimme
-            for j in 0..self.sinks.len() {
-                let (d, xi) = self.sinks[j];
-                let v = self.vals[xi];
-                if v[0].abs() > 1000.0 || v[1].abs() > 1000.0 {
-                    self.dead = true;
-                    note(format!(
-                        "feedback loop grew without bound at bar {:.2}; keep the loop gain below 1 or add damping",
-                        self.start_bars + tsec * self.bars_per_s
-                    ));
+            let mut acc = [0.0; 2];
+            for sub in 0..self.os {
+                let tsec = (from + s) as f64 / SR + sub as f64 / self.sr;
+                if self.dead {
                     break;
                 }
-                let (buf, pos) = &mut self.nodes[d].1.bufs[0];
-                let n = buf.len() / 2;
-                buf[*pos * 2] = v[0];
-                buf[*pos * 2 + 1] = v[1];
-                *pos = (*pos + 1) % n;
+                for i in 0..self.nodes.len() {
+                    let v = self.step(i, gate, tsec, inp);
+                    if !(v[0].is_finite() && v[1].is_finite()) {
+                        self.bad = true;
+                    }
+                    // Eine entgleiste Stimme darf die Mischung nicht zerstören.
+                    self.vals[i] =
+                        [if v[0].is_finite() { v[0] } else { 0.0 }, if v[1].is_finite() { v[1] } else { 0.0 }];
+                }
+                self.finish_step(tsec);
+                if !self.dead {
+                    acc[0] += self.vals[self.out][0];
+                    acc[1] += self.vals[self.out][1];
+                }
             }
             if self.dead {
                 out.push([0.0; 2]);
@@ -505,13 +533,84 @@ impl Proc {
                 self.vals.fill([0.0; 2]);
                 continue;
             }
-            out.push(self.vals[self.out]);
+            // Herunterteilen: Mittel über die Teilschritte
+            out.push([acc[0] / self.os as f64, acc[1] / self.os as f64]);
         }
         out
     }
 
+    /// Schrittende: Verzögerungen im Kreis schreiben ihren Eingang, Integrale schreiten fort (in
+    /// Schreibreihenfolge; reine Rechenknoten werden dazwischen mit den neuen Zuständen neu gerechnet).
+    /// Ein Zustand über der Grenze oder keine Zahl stoppt die Stimme.
+    fn finish_step(&mut self, tsec: f64) {
+        let h = 1.0 / self.sr;
+        if self.bad && !self.sinks.is_empty() {
+            self.bad = false;
+            self.dead = true;
+            note(
+                "runaway",
+                format!(
+                    "feedback loop produced no number at bar {:.2}; keep the loop gain below 1 or add damping",
+                    self.start_bars + tsec * self.bars_per_s
+                ),
+            );
+            return;
+        }
+        self.bad = false;
+        for j in 0..self.sinks.len() {
+            let (d, xi, int) = self.sinks[j];
+            let v = self.vals[xi];
+            // Grenze für den Zustand: Verzögerung über 1000; ein Integral darf größere Anfangswerte haben
+            // (Stück 7 startet mit der Winkelgeschwindigkeit), daher 1e6; geprüft wird der neue Zustand
+            let (val, limit) =
+                if int { (self.nodes[d].1.val + h * v[0], 1.0e6) } else { (v[0].abs().max(v[1].abs()), 1000.0) };
+            if !val.is_finite() || val.abs() > limit {
+                self.dead = true;
+                note(
+                    "runaway",
+                    format!(
+                        "feedback loop grew without bound at bar {:.2}; keep the loop gain below 1 or add damping",
+                        self.start_bars + tsec * self.bars_per_s
+                    ),
+                );
+                return;
+            }
+            if int {
+                let st = &mut self.nodes[d].1;
+                st.val += h * v[0];
+                self.vals[d] = [st.val; 2];
+                self.refresh_pure();
+            } else {
+                let (buf, pos) = &mut self.nodes[d].1.bufs[0];
+                let n = buf.len() / 2;
+                buf[*pos * 2] = v[0];
+                buf[*pos * 2 + 1] = v[1];
+                *pos = (*pos + 1) % n;
+            }
+        }
+    }
+
+    /// Rechenknoten neu rechnen, die von Integral-Zuständen abhängen (Konstanten, `+ - * /`, Vorzeichen).
+    fn refresh_pure(&mut self) {
+        for i in 0..self.nodes.len() {
+            let v = match &self.nodes[i].0 {
+                K::Bin(op, a, da, b, db) => Some([
+                    ar(*op, self.vals[*a][0], *da, self.vals[*b][0], *db),
+                    ar(*op, self.vals[*a][1], *da, self.vals[*b][1], *db),
+                ]),
+                K::Neg(a) => Some([-self.vals[*a][0], -self.vals[*a][1]]),
+                K::IntOut(_) => Some([self.nodes[i].1.val; 2]),
+                _ => None,
+            };
+            if let Some(v) = v {
+                self.vals[i] = v;
+            }
+        }
+    }
+
     #[allow(clippy::needless_range_loop)] // Kanäle werden in mehreren Feldern gleichzeitig indiziert
     fn step(&mut self, i: usize, gate: f64, tsec: f64, input: P2) -> P2 {
+        let sr = self.sr;
         let vals = &self.vals;
         let m = |j: usize| vals[j][0];
         let (k, st) = &mut self.nodes[i];
@@ -531,7 +630,7 @@ impl Proc {
             K::Neg(a) => [-vals[*a][0], -vals[*a][1]],
             K::Osc(form, f) => {
                 let f = m(*f).abs();
-                let dt = (f / SR).min(0.5);
+                let dt = (f / sr).min(0.5);
                 let p = st.phase;
                 st.phase = (st.phase + dt).fract();
                 let y = match form {
@@ -560,7 +659,7 @@ impl Proc {
                 }
                 st.prev_gate = gt;
                 let y = if st.active { (-4.6 * st.t / m(*time).max(1e-4)).exp() } else { 0.0 };
-                st.t += 1.0 / SR;
+                st.t += 1.0 / sr;
                 [y; 2]
             }
             K::Adsr { gate: g, a, d, s, r } => {
@@ -575,14 +674,14 @@ impl Proc {
                 let sus = m(*s);
                 match st.stage {
                     1 => {
-                        st.val += 1.0 / (m(*a).max(1e-4) * SR);
+                        st.val += 1.0 / (m(*a).max(1e-4) * sr);
                         if st.val >= 1.0 {
                             st.val = 1.0;
                             st.stage = 2;
                         }
                     }
                     2 => {
-                        st.val -= (1.0 - sus) / (m(*d).max(1e-4) * SR);
+                        st.val -= (1.0 - sus) / (m(*d).max(1e-4) * sr);
                         if st.val <= sus {
                             st.val = sus;
                             st.stage = 3;
@@ -590,7 +689,7 @@ impl Proc {
                     }
                     3 => st.val = sus,
                     4 => {
-                        st.val -= st.rel_from / (m(*r).max(1e-4) * SR);
+                        st.val -= st.rel_from / (m(*r).max(1e-4) * sr);
                         if st.val <= 0.0 {
                             st.val = 0.0;
                             st.stage = 0;
@@ -601,7 +700,7 @@ impl Proc {
                 [st.val; 2]
             }
             K::Smooth(x, t) => {
-                let c = (-1.0 / (m(*t).max(1e-5) * SR)).exp();
+                let c = (-1.0 / (m(*t).max(1e-5) * sr)).exp();
                 if !st.init {
                     st.y = vals[*x];
                     st.init = true;
@@ -612,9 +711,9 @@ impl Proc {
                 st.y
             }
             K::Filt(kind, x, c, q) => {
-                let fc = m(*c).clamp(10.0, SR * 0.45);
+                let fc = m(*c).clamp(10.0, sr * 0.45);
                 let q = m(*q).clamp(0.05, 30.0);
-                let w0 = std::f64::consts::TAU * fc / SR;
+                let w0 = std::f64::consts::TAU * fc / sr;
                 let (sn, cs) = w0.sin_cos();
                 let al = sn / (2.0 * q);
                 let (b0, b1, b2) = match kind {
@@ -662,19 +761,33 @@ impl Proc {
                 *pos = (*pos + 1) % n;
                 o
             }
+            K::IntOut(start) => {
+                if !st.init {
+                    st.val = vals[*start][0];
+                    st.init = true;
+                }
+                [st.val; 2]
+            }
             K::DelayOut(t, max) => {
                 // mindestens ein Abtastwert Umlaufzeit
-                let want = vals[*t][0] * SR;
-                if want < 1.0 {
-                    note("delay in a feedback loop cannot be shorter than one step; high pitches are flattened".into());
+                let want = vals[*t][0] * sr;
+                if want < 1.0 && !st.init {
+                    st.init = true;
+                    note(
+                        "short-delay",
+                        format!(
+                            "delay in a feedback loop cannot be shorter than one step; pitches above {:.0} Hz are flattened",
+                            sr
+                        ),
+                    );
                 }
-                let d = if vals[*t][0].is_finite() { want.clamp(1.0, *max * SR) } else { 1.0 };
+                let d = if vals[*t][0].is_finite() { want.clamp(1.0, *max * sr) } else { 1.0 };
                 let (buf, pos) = &st.bufs[0];
                 let n = buf.len() / 2;
                 delay_read(buf, (*pos + n - 1) % n, d - 1.0)
             }
             K::Delay(x, t, max) => {
-                let d = (if vals[*t][0].is_finite() { vals[*t][0].clamp(0.0, *max) } else { 0.0 }) * SR;
+                let d = (if vals[*t][0].is_finite() { vals[*t][0].clamp(0.0, *max) } else { 0.0 }) * sr;
                 let (buf, pos) = &mut st.bufs[0];
                 let n = buf.len() / 2;
                 for ch in 0..2 {
@@ -686,10 +799,10 @@ impl Proc {
             }
             K::Phaser { x, rate, center, fb, mix, depth, stages } => {
                 let ph = st.phase;
-                st.phase = (st.phase + vals[*rate][0].abs() / SR).fract();
+                st.phase = (st.phase + vals[*rate][0].abs() / sr).fract();
                 let lfo = (ph * std::f64::consts::TAU).sin();
-                let f = (vals[*center][0] * 2f64.powf(*depth / 12.0 * 0.5 * lfo)).clamp(20.0, SR * 0.45);
-                let t = (std::f64::consts::PI * f / SR).tan();
+                let f = (vals[*center][0] * 2f64.powf(*depth / 12.0 * 0.5 * lfo)).clamp(20.0, sr * 0.45);
+                let t = (std::f64::consts::PI * f / sr).tan();
                 let a = (t - 1.0) / (t + 1.0);
                 let g = vals[*fb][0].clamp(-0.95, 0.95);
                 let mx = vals[*mix][0].clamp(0.0, 1.0);
@@ -715,11 +828,11 @@ impl Proc {
                     buf[*pos * 2 + ch] = vals[*x][ch];
                 }
                 let ph = st.phase;
-                st.phase = (st.phase + vals[*rate][0].abs() / SR).fract();
+                st.phase = (st.phase + vals[*rate][0].abs() / sr).fract();
                 let mut wet = [0.0; 2];
                 for v in 0..*voices {
                     let lfo = ((ph + v as f64 / *voices as f64) * std::f64::consts::TAU).sin();
-                    let d = (*delay + *depth * lfo).max(0.0) * SR;
+                    let d = (*delay + *depth * lfo).max(0.0) * sr;
                     let y = delay_read(buf, *pos, d);
                     let p = if *voices == 1 { 0.0 } else { -1.0 + 2.0 * v as f64 / (*voices - 1) as f64 };
                     let a = (p + 1.0) * std::f64::consts::FRAC_PI_4;
@@ -763,7 +876,7 @@ impl Proc {
             K::Level(x, a, d) => {
                 let rect = vals[*x][0].abs().max(vals[*x][1].abs());
                 let t = if rect > st.val { m(*a) } else { m(*d) };
-                let c = (-1.0 / (t.max(1e-5) * SR)).exp();
+                let c = (-1.0 / (t.max(1e-5) * sr)).exp();
                 st.val = c * st.val + (1.0 - c) * rect;
                 [st.val; 2]
             }
@@ -772,7 +885,7 @@ impl Proc {
                     (m(a[0]), m(a[1]).max(1.0), m(a[2]), m(a[3]), m(a[4]), m(a[5]));
                 let rect = vals[*side][0].abs().max(vals[*side][1].abs());
                 let t = if rect > st.val { att } else { rel };
-                let c = (-1.0 / (t.max(1e-5) * SR)).exp();
+                let c = (-1.0 / (t.max(1e-5) * sr)).exp();
                 st.val = c * st.val + (1.0 - c) * rect;
                 let lv = 20.0 * st.val.max(1e-9).log10();
                 let over = lv - thr;
@@ -794,10 +907,10 @@ impl Proc {
                 [mid + side, mid - side]
             }
             K::Eq(kind, x, c, q, g) => {
-                let fc = m(*c).clamp(10.0, SR * 0.45);
+                let fc = m(*c).clamp(10.0, sr * 0.45);
                 let q = m(*q).clamp(0.05, 30.0);
                 let a_lin = 10f64.powf(m(*g) / 40.0);
-                let w0 = std::f64::consts::TAU * fc / SR;
+                let w0 = std::f64::consts::TAU * fc / sr;
                 let (sn, cs) = w0.sin_cos();
                 let al = sn / (2.0 * q);
                 let beta = 2.0 * a_lin.sqrt() * al;
@@ -866,7 +979,7 @@ impl Proc {
                 [f(vals[*x][0]), f(vals[*x][1])]
             }
             K::Resample(x, f) => {
-                st.phase += m(*f).max(1.0) / SR;
+                st.phase += m(*f).max(1.0) / sr;
                 if st.phase >= 1.0 || !st.init {
                     st.phase = st.phase.fract();
                     st.y = vals[*x];
@@ -969,20 +1082,26 @@ impl Track {
 }
 
 thread_local! {
-    static NOTES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+    static OVERSAMPLE: std::cell::Cell<usize> = const { std::cell::Cell::new(4) };
 }
 
-/// Laufzeitmeldung merken (einmal je Text).
-fn note(m: String) {
-    NOTES.with(|n| {
-        let mut n = n.borrow_mut();
-        if !n.contains(&m) {
-            n.push(m);
+/// Überabtastung für Graphen mit Integral im Kreis: live 4, Export 16 (gilt je Thread).
+pub fn set_oversampling(n: usize) {
+    OVERSAMPLE.with(|o| o.set(n.max(1)));
+}
+
+static NOTES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Laufzeitmeldung merken; je `key` nur die erste.
+fn note(key: &str, m: String) {
+    if let Ok(mut n) = NOTES.lock() {
+        if !n.iter().any(|(k, _)| k == key) {
+            n.push((key.to_string(), m));
         }
-    });
+    }
 }
 
-/// Gesammelte Laufzeitmeldungen dieses Threads holen und leeren.
+/// Gesammelte Laufzeitmeldungen (aller Threads) holen und leeren.
 pub fn take_notes() -> Vec<String> {
-    NOTES.with(|n| std::mem::take(&mut *n.borrow_mut()))
+    NOTES.lock().map(|mut n| std::mem::take(&mut *n).into_iter().map(|(_, m)| m).collect()).unwrap_or_default()
 }

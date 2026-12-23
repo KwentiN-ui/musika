@@ -88,6 +88,8 @@ fn main() -> ExitCode {
         }
         "render" => {
             let Some(out) = args.get(2) else { return usage() };
+            // Export: Rückkopplungen mit Integral rechnen sechzehnfach überabgetastet
+            musika_eval::audio::set_oversampling(16);
             let secs: f64 = args.get(3).and_then(|b| b.parse().ok()).unwrap_or(8.0);
             let named =
                 args.get(4).and_then(|n| parsed.project.defs.iter().find(|d| d.name == *n && !d.library)).map(|d| d.id);
@@ -111,6 +113,9 @@ fn main() -> ExitCode {
                     if let Err(e) = std::fs::write(out, musika_eval::wav::to_wav(&buf)) {
                         eprintln!("Error: {out} not writable: {e}");
                         return ExitCode::FAILURE;
+                    }
+                    for n in musika_eval::audio::take_notes() {
+                        eprintln!("Note: {n}");
                     }
                     println!("{out}: {secs} s, Spitze {peak:.3}");
                     ExitCode::SUCCESS

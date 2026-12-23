@@ -1,5 +1,6 @@
 # Stück 7: Trommel als Feder-Masse-System
 # Abgeschrieben aus docs/stuecke.md.
+#! stage1: hits
 
 skin(e) =
     f = 55 Hz + 2 oct * decay(30 ms)             # Spannung lässt nach
@@ -7,3 +8,5 @@ skin(e) =
     v = integral(-w*w * x - (6 / 1 s) * v, start: w)     # Anstoß als Anfangsgeschwindigkeit
     x = integral(v)
     x
+
+hits = "1 ~ ~ ~" | play(skin)

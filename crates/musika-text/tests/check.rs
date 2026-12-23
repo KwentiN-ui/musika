@@ -254,3 +254,20 @@ fn signs_pitch_sometimes_and_slice_type_check() {
     assert_eq!(ty(src, "s"), "events (integer)");
     assert_eq!(ty(src, "w"), "number without unit");
 }
+
+#[test]
+fn feedback_through_delay_or_integral_is_allowed_but_a_loop_inside_is_not() {
+    // Kreis über delay: erlaubt
+    let ok = "tempo = 120\na = delay(b, 10 ms)\nb = a * 0.5 + noise\n";
+    assert!(typed(ok).2.is_empty(), "{:?}", typed(ok).2);
+    // der Kreis b <-> c hat kein Gedächtnis, auch wenn er im Eingang eines delay beginnt
+    let bad = "tempo = 120\na = delay(b, 10 ms)\nb = c + 1\nc = b * 2\n";
+    let d = typed(bad).2;
+    assert!(d.iter().any(|m| m.message.contains("Cycle without memory")), "{d:?}");
+    // Stück 7 in klein: v und x über integral, Einheiten gehen auf
+    let drum = "tempo = 120\nw = 2 * pi * 100 Hz\nv = integral(-w * w * x, start: w)\nx = integral(v)\n";
+    assert!(typed(drum).2.is_empty(), "{:?}", typed(drum).2);
+    // falsche start-Einheit wird gemeldet
+    let wrong = "tempo = 120\nv = integral(-1 * x, start: 3)\nx = integral(v)\n";
+    assert!(!typed(wrong).2.is_empty());
+}

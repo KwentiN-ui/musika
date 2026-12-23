@@ -675,6 +675,20 @@ impl Interp {
                 };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb: fb.clone() })
             }
+            B::Integral => {
+                let input = self.need(&args, P::In)?;
+                let a = au_of(&input).ok_or_else(|| format!("integral needs a signal, found {}", input.kind()))?;
+                let start = match self.arg(&args, P::Start)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(0.0)),
+                };
+                let dim = match Dim::times(a.dim, Dim::TIME) {
+                    Some(d) => d,
+                    None if a.node.has_rec() => Dim::NONE,
+                    None => return Err("integral: the unit of the input cannot be integrated".into()),
+                };
+                Ok(mk(Au::Integral(a.node, start), dim))
+            }
             B::Verzögerung => {
                 let bar = self.bar_secs()?;
                 let tv = self.need(&args, P::Zeit)?;
@@ -1894,6 +1908,10 @@ fn audio_bin(op: Op, a: &Value, b: &Value) -> R {
         Op::Div => Dim::over(x.dim, y.dim),
         _ => Some(Dim::NONE),
     }
+    .or_else(|| {
+        // Rückbezüge in einer Rückkopplung kennen ihre Einheit erst später (der Prüfer hat sie geprüft)
+        (x.node.has_rec() || y.node.has_rec()).then_some(if x.node.has_rec() { y.dim } else { x.dim })
+    })
     .ok_or_else(|| format!("{} and {} do not fit together", x.dim.name(), y.dim.name()))?;
     Ok(mk(Au::Bin(op, x.node, x.dim, y.node, y.dim), dim))
 }
