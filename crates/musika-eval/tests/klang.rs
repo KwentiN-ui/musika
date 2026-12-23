@@ -465,3 +465,27 @@ fn a_string_next_to_an_unrelated_integral_keeps_its_pitch_and_a_gain_behind_it_i
     assert!(peak(&loud) > 1.0, "{}", peak(&loud));
     assert!(musika_eval::audio::take_notes().is_empty());
 }
+
+#[test]
+fn sound_window_reads_a_track_and_carries_sound_over_the_bar_line() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = std::fs::read_to_string(root.join("stuecke/07-trommelfell.mus")).unwrap();
+    let p = parse_with_library(&lib(), &src);
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let id = p.project.defs.iter().find(|d| d.name == "hits" && !d.library).unwrap().id;
+    let it = Interp::new(p.project);
+    let v = it.def_value(id).unwrap();
+    let pk = |w: Vec<f64>| w.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
+    // Anschlag am Taktbeginn: das Fell schwingt im ersten Fenster über ±1 hinaus
+    let at0 = pk(it.sound_window(&v, 0.0, 0.0, 4096).unwrap());
+    assert!(at0 > 1.0, "Spitze am Anschlag {at0}");
+    // später im Takt deutlich leiser, aber nicht stumm
+    let later = pk(it.sound_window(&v, 0.5, 0.0, 4096).unwrap());
+    assert!(later > 0.0 && later < 0.6 * at0, "{later} gegen {at0}");
+    // Puffer ab Vorlauftakt: der Anschlag im Takt davor klingt am Taktbeginn noch nach
+    let buf = it.sound_buffer(&v, 0.0, 3.0).unwrap();
+    assert!(buf.iter().all(|x| x.is_finite()));
+    let bar = it.bar_secs().unwrap();
+    let after = pk(buf[(bar * SR) as usize..(bar * SR) as usize + 2048].to_vec());
+    assert!(after > 0.0, "nach der Taktgrenze stumm");
+}

@@ -1156,3 +1156,46 @@ fn a_missing_field_message_offers_the_fallback_fix() {
         h.state().analysis.infos.iter().map(|i| i.messages.clone()).collect::<Vec<_>>()
     );
 }
+
+fn sound_cell(app: &App) -> usize {
+    app.analysis.infos.iter().position(|i| matches!(i.probe, musika_app::analysis::Probe::Sound(_))).unwrap()
+}
+
+#[test]
+fn a_sound_cell_shows_scope_and_spectrum_around_the_marker() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    let k = sound_cell(h.state());
+    h.state_mut().set_sound_mode_for_test(k, false);
+    h.state_mut().scroll_to_for_test(k);
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("scope");
+    h.state_mut().set_sound_mode_for_test(k, true);
+    h.run();
+    #[cfg(target_os = "linux")]
+    h.snapshot("spectrum");
+}
+
+#[test]
+fn listening_to_a_selected_part_plays_only_that_expression() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().hear_part("sine(440 Hz) * 0.5");
+    // Er spielt von selbst und zeichnet deshalb ständig neu: Schritte statt `run`
+    let t = Instant::now();
+    while h.state().is_busy() && t.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(50));
+        h.step();
+    }
+    h.step();
+    assert!(h.state().status.contains("selected part"), "{}", h.state().status);
+    let c = h.state().core.clone().unwrap();
+    c.play();
+    let mut out = vec![0.0f32; 2 * 4410];
+    c.fill(&mut out, 2, 44100.0);
+    // ein reiner Ton von 440 Hz: 44 steigende Nulldurchgänge in 100 ms
+    let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+    let rising = left.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    assert!((43..=45).contains(&rising), "{rising}");
+}

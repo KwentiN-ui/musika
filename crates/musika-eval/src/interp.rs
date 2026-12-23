@@ -346,6 +346,8 @@ impl Interp {
         let one = |v: &Value| -> R<Buf> {
             match v {
                 Value::Track(t) => t.render(secs, limit, bar, from),
+                // ein bloßes Klangsignal (z. B. ein abgehörter Teilausdruck) klingt ab dem Beginn der Strecke
+                Value::Audio(a) => Ok(Proc::new(&a.node, from, 1.0 / bar).run(n, n, None)),
                 v => Err(format!("`output` holds {}, a track was expected", v.kind())),
             }
         };
@@ -363,6 +365,44 @@ impl Interp {
             }
             v => one(&v),
         }
+    }
+
+    /// Mono-Klang von Takt `from_bar` an für `secs` Sekunden (Spur, Klangsignal oder Liste davon). Die Sonden
+    /// rechnen damit einmal je Takt und schneiden ihre Fenster daraus.
+    pub fn sound_buffer(self: &Rc<Self>, v: &Value, from_bar: f64, secs: f64) -> Result<Vec<f64>, String> {
+        let bar = self.bar_secs()?;
+        let from = from_bar.floor().max(0.0);
+        let n = (secs * SR) as usize;
+        let one = |v: &Value| -> R<Buf> {
+            match v {
+                Value::Track(t) => t.render(secs, secs, bar, from),
+                Value::Audio(a) => {
+                    let mut p = Proc::new(&a.node, from, 1.0 / bar);
+                    Ok(p.run(n, n, None))
+                }
+                v => Err(format!("{} has no sound", v.kind())),
+            }
+        };
+        let buf = match v {
+            Value::List(l) => {
+                let mut acc: Buf = vec![[0.0; 2]; n];
+                for item in &l.items {
+                    add_into(&mut acc, &one(item)?, 0);
+                }
+                acc
+            }
+            v => one(v)?,
+        };
+        Ok((0..n).map(|i| buf.get(i).map_or(0.0, |s| 0.5 * (s[0] + s[1]))).collect())
+    }
+
+    /// Fenster von `len` Abtastwerten, `pre` Sekunden vor der Marke `at_bars` (Takte), aus `sound_buffer`.
+    pub fn sound_window(self: &Rc<Self>, v: &Value, at_bars: f64, pre: f64, len: usize) -> Result<Vec<f64>, String> {
+        let bar = self.bar_secs()?;
+        let from = at_bars.floor().max(0.0);
+        let off = (((at_bars - from) * bar - pre).max(0.0) * SR) as usize;
+        let buf = self.sound_buffer(v, from, (off + len) as f64 / SR + 0.001)?;
+        Ok(buf[off..off + len].to_vec())
     }
 
     /// Funktionswert mit einem Eingang aufrufen.

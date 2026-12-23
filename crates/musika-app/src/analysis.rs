@@ -44,6 +44,22 @@ pub enum Probe {
     Text(String),
     Events(Vec<Ev>),
     Curve(Vec<f64>),
+    /// Klang: die Oberfläche rechnet je nach Tab eine Wellenform oder ein Frequenzbild um die Abspielmarke
+    Sound(SoundRef),
+    /// Wellenform (scope), Abtastwerte -1..1
+    Scope(Vec<f32>),
+    /// Frequenzbild (spectrum) in dB, 20 Hz bis 20 kHz logarithmisch
+    Spectrum(Vec<f32>),
+}
+
+/// Ein Klangwert (Spur oder Klangsignal) für die Sonden.
+#[derive(Clone)]
+pub struct SoundRef(pub Value);
+
+impl std::fmt::Debug for SoundRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SoundRef({})", self.0.kind())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -264,7 +280,7 @@ pub struct Analysis {
     pub nodes: Vec<musika_text::resolve::NodeSpan>,
     /// Zeile, in der jede Zelle im zusammengesetzten Text beginnt (1-basiert)
     pub first_line: Vec<usize>,
-    interp: Option<std::rc::Rc<Interp>>,
+    pub interp: Option<std::rc::Rc<Interp>>,
 }
 
 impl Analysis {
@@ -409,7 +425,12 @@ fn probe_of(p: &musika_core::Project, v: &Value, bars: i64, from: i64) -> Probe 
                     .collect(),
             )
         }
-        Value::Track(_) => Probe::Text("Sound: play it with the Listen button".into()),
+        Value::Track(_) | Value::Audio(_) => Probe::Sound(SoundRef(v.clone())),
+        Value::List(l)
+            if !l.items.is_empty() && l.items.iter().all(|i| matches!(i, Value::Track(_) | Value::Audio(_))) =>
+        {
+            Probe::Sound(SoundRef(v.clone()))
+        }
         Value::Func(_) => Probe::Text("function".into()),
         v => Probe::Text(v.to_string()),
     }
