@@ -220,6 +220,7 @@ pub fn describe(name: &str) -> &'static str {
         "triangle" => "triangle oscillator",
         "noise" => "noise source",
         "adsr" => "envelope with attack, decay, sustain and release",
+        "progress" => "0 to 1 over the length of the surrounding section",
         "ramp" => "goes linearly from one value to another",
         "curve" => "signal drawn through points",
         "notes" => "list of notes with start, duration and value",
@@ -234,6 +235,65 @@ pub fn describe(name: &str) -> &'static str {
         "compressor" => "evens out loud and quiet parts",
         _ => "",
     }
+}
+
+/// Die Funktion, in deren Klammern der Cursor steht: Name, Eingänge als Text und Index des Eingangs unter dem Cursor.
+pub fn call_hint(text: &str, cursor: usize) -> Option<(String, Vec<String>, usize)> {
+    let cs: Vec<char> = text.chars().collect();
+    let cursor = cursor.min(cs.len());
+    let line_start = cs[..cursor].iter().rposition(|c| *c == '\n').map_or(0, |p| p + 1);
+    // Kommentare und Zeichenketten: keine Hilfe
+    if cs[line_start..cursor].contains(&'#') || cs[line_start..cursor].iter().filter(|c| **c == '"').count() % 2 == 1 {
+        return None;
+    }
+    let (mut depth, mut commas, mut i) = (0i32, 0usize, cursor);
+    while i > 0 {
+        i -= 1;
+        match cs[i] {
+            ')' | ']' => depth += 1,
+            '[' if depth == 0 => return None,
+            '[' => depth -= 1,
+            ',' if depth == 0 => commas += 1,
+            '(' if depth > 0 => depth -= 1,
+            '(' => {
+                let mut s = i;
+                while s > 0 && is_word(cs[s - 1]) {
+                    s -= 1;
+                }
+                let name: String = cs[s..i].iter().collect();
+                let b = builtins::lookup(&name)?;
+                let params: Vec<String> = builtins::info(b)
+                    .params
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "{}{}",
+                            p.id.label(),
+                            if p.variadic {
+                                "..."
+                            } else if p.optional {
+                                "?"
+                            } else {
+                                ""
+                            }
+                        )
+                    })
+                    .collect();
+                // Ein vorangestellter Wert aus `x | f(..)` füllt den ersten Eingang
+                let piped = cs[..s].iter().rev().find(|c| !c.is_whitespace()) == Some(&'|');
+                // Ein benannter Eingang (`cutoff: 800`) zeigt direkt auf sich
+                let seg: String = cs[i + 1..cursor].iter().collect();
+                let seg = seg.rsplit(',').next().unwrap_or("").trim().to_string();
+                let named = seg
+                    .split_once(':')
+                    .and_then(|(n, _)| params.iter().position(|p| p.trim_end_matches(['?', '.']) == n.trim()));
+                let active = named.unwrap_or((commas + usize::from(piped)).min(params.len().saturating_sub(1)));
+                return Some((name, params, active));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Eingänge der umgebenden Funktion, die noch nicht belegt sind.
@@ -350,6 +410,20 @@ mod tests {
         let t = "x = m | rev";
         let c = complete(t, t.chars().count(), &scope()).unwrap();
         assert!(!c.items[0].doc.is_empty());
+    }
+
+    #[test]
+    fn call_hint_marks_the_input_under_the_cursor() {
+        let t = "x = lowpass(1, cu";
+        let (n, ps, a) = call_hint(t, t.chars().count()).unwrap();
+        assert_eq!((n.as_str(), ps.len(), a), ("lowpass", 3, 1));
+        let t = "x = m | lowpass(cutoff: 800 Hz, ";
+        assert_eq!(call_hint(t, t.chars().count()).unwrap().2, 2);
+        let t = "x = m | lowpass(cutoff: 8";
+        assert_eq!(call_hint(t, t.chars().count()).unwrap().2, 1);
+        let t = "x = m | lowpass(";
+        assert_eq!(call_hint(t, t.chars().count()).unwrap().2, 1);
+        assert!(call_hint("x = 1 + 2", 9).is_none() && call_hint("# f(", 4).is_none());
     }
 
     #[test]

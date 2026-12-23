@@ -107,7 +107,7 @@ builtin_enum! {
     Eq "==" "in b", Ne "!=" "in b", Lt "<" "in b", Gt ">" "in b", Le "<=" "in b", Ge ">=" "in b",
     // Konstanten
     Dur "major" "", Moll "minor" "", PentatonikDur "major_pentatonic" "", PentatonikMoll "minor_pentatonic" "", Dorisch "dorian" "", Mixolydisch "mixolydian" "",
-    Phrygisch "phrygian" "", Lydisch "lydian" "", Pi "pi" "",
+    Phrygisch "phrygian" "", Lydisch "lydian" "", Pi "pi" "", Fortschritt "progress" "",
     // Quellen
     Kurve "curve" "points", Folge "sequence" "list", Aufnahme "recording" "$file", Regler "knob" "default",
     Noten "notes" "items...", Anordnung "arrangement" "list", Bei "at" "time value",

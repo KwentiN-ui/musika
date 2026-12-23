@@ -569,18 +569,16 @@ impl Interp {
                 let seed = self.need(&args, P::Saat)?.as_f64().ok_or("seed must be a number")? as u64;
                 Ok(Value::Sig(SigV::new(move |t| Some(plain(hash01(seed, t, 0))))))
             }
+            B::Fortschritt => {
+                let len = *self.ambient_len.borrow();
+                Ok(Value::Sig(SigV::new(move |t| Some(plain(progress_at(len, t))))))
+            }
             B::Rampe => {
                 let (v, w) = (self.need(&args, P::Von)?, self.need(&args, P::Bis)?);
                 let (v, w) = (v.as_f64().ok_or("ramp needs numbers")?, w.as_f64().ok_or("ramp needs numbers")?);
                 let len = *self.ambient_len.borrow();
-                Ok(Value::Sig(SigV::new(move |t| {
-                    let frac = match len {
-                        // über die Länge des Abschnitts, danach gehalten
-                        Some(l) if l > Ratio::from_integer(0) => (t.to_f() / l.to_f()).clamp(0.0, 1.0),
-                        _ => (t - Ratio::from_integer(floor_t(t))).to_f(),
-                    };
-                    Some(plain(v + (w - v) * frac))
-                })))
+                // `ramp(a, b)` ist `a + (b - a) * progress`
+                Ok(Value::Sig(SigV::new(move |t| Some(plain(v + (w - v) * progress_at(len, t))))))
             }
             B::Runden => lift1(
                 &self.need(&args, P::In)?,
@@ -1448,4 +1446,12 @@ fn windowed(p: Pat, a: Time, z: Time) -> Pat {
 pub fn sound_flags(project: &musika_core::Project, ids: &[Id<musika_core::Def>]) -> Vec<bool> {
     let it = Interp::new(project.clone());
     ids.iter().map(|&id| matches!(it.def_value(id), Ok(Value::Track(_)))).collect()
+}
+
+/// Anteil 0 bis 1 über den umgebenden Behälter: über die Länge des Abschnitts (danach gehalten), sonst je Takt.
+fn progress_at(len: Option<Time>, t: Time) -> f64 {
+    match len {
+        Some(l) if l > Ratio::from_integer(0) => (t.to_f() / l.to_f()).clamp(0.0, 1.0),
+        _ => (t - Ratio::from_integer(floor_t(t))).to_f(),
+    }
 }

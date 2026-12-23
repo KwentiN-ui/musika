@@ -41,6 +41,8 @@ pub struct App {
     pub sel: Option<Sel>,
     /// Zelle und Zeitpunkt der letzten Eingabe: nach einer Tipppause wird fehlerfrei Lesbares übernommen
     edit_clock: Option<(usize, std::time::Instant)>,
+    /// Was der Auflöser zur Auswahl weiß (Schlüssel: Zelle, Bereich, Text)
+    repair: Option<((usize, usize, usize, String), crate::analysis::RepairFacts)>,
     /// Zelle, in der gerade im Fach-Editor gezogen wird (Text läuft mit, übernommen wird beim Loslassen)
     drag_cell: Option<usize>,
     /// Zeiten der Ausdrucks-Punkte einer Kurvenzelle: (Zelle, Text bei der Analyse, Zeit je Punkt)
@@ -120,6 +122,7 @@ impl App {
             solo: None,
             sel: None,
             edit_clock: None,
+            repair: None,
             drag_cell: None,
             curve_times: None,
             sel_probe: None,
@@ -1038,6 +1041,38 @@ impl App {
                     }
                 }
                 let shown = self.popup.clone().filter(|p| p.0 == k);
+                // Ohne Vorschlagsliste: die Signatur der Funktion unter dem Cursor, der aktuelle Eingang hervorgehoben
+                if shown.is_none() {
+                    if let Some((name, params, active)) = cur.and_then(|c| complete::call_hint(&self.cells[k], c)) {
+                        egui::Area::new(egui::Id::unique(("signature", k)))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(out.response.rect.left_bottom())
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 0.0;
+                                        ui.label(format!("{name}("));
+                                        for (n, p) in params.iter().enumerate() {
+                                            if n > 0 {
+                                                ui.label(", ");
+                                            }
+                                            let t = egui::RichText::new(p);
+                                            ui.label(if n == active {
+                                                t.strong().color(egui::Color32::from_rgb(250, 200, 90))
+                                            } else {
+                                                t
+                                            });
+                                        }
+                                        ui.label(")");
+                                    });
+                                    let d = complete::describe(&name);
+                                    if !d.is_empty() {
+                                        ui.weak(d);
+                                    }
+                                });
+                            });
+                    }
+                }
                 if let Some((_, comp, sel, cur)) = shown {
                     let mut clicked = None;
                     egui::Area::new(egui::Id::unique(("complete", k)))
@@ -1108,6 +1143,72 @@ impl App {
                             }
                             if n.start == sel.start && n.end == sel.end {
                                 break;
+                            }
+                        }
+                    });
+                    // Umbau: Ausdruck als Definition herausziehen oder eine Definition wieder einsetzen. Gerechnet wird
+                    // nur, wenn sich Zelle oder Auswahl ändern; gesperrt, solange Text noch nicht übernommen ist.
+                    let applied = self.cells[k] == self.committed[k];
+                    let key = (k, sel.start, sel.end, join_cells(&self.committed));
+                    if self.repair.as_ref().is_none_or(|r| r.0 != key) {
+                        let f = crate::analysis::repair_facts(&self.lib, &self.committed, k, sel.start, sel.end);
+                        self.repair = Some((key, f));
+                    }
+                    let facts = self.repair.as_ref().map(|r| r.1.clone()).unwrap_or_default();
+                    let cell = self.committed[k].clone();
+                    let (ba, bb) = (char_to_byte(&cell, sel.start), char_to_byte(&cell, sel.end));
+                    let name = crate::repair::fresh_name(&self.committed, "part");
+                    let can_extract =
+                        crate::repair::extract(&cell, ba, bb, &name).filter(|_| applied && !facts.has_local);
+                    let can_inline = facts
+                        .def_cell
+                        .filter(|&d| d != k && applied)
+                        .and_then(|d| crate::repair::inline(&cell, ba, bb, &self.committed[d]));
+                    let why_extract = if !applied {
+                        "First apply the cell (Ctrl+Enter)"
+                    } else if facts.has_local {
+                        "The expression uses a local name (parameter or block value) and cannot leave its scope"
+                    } else {
+                        "Moves the selected expression into its own cell and refers to it by name"
+                    };
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(can_extract.is_some(), egui::Button::new("extract as definition").small())
+                            .on_hover_text(why_extract)
+                            .on_disabled_hover_text(why_extract)
+                            .clicked()
+                        {
+                            if let Some((def, new)) = &can_extract {
+                                self.cells[k] = new.clone();
+                                self.committed[k] = new.clone();
+                                self.cells.insert(k, def.clone());
+                                self.committed.insert(k, def.clone());
+                                // Indizes der Zellen haben sich verschoben
+                                self.popup = None;
+                                self.curve_times = None;
+                                self.edit_clock = None;
+                                self.set_sel(None);
+                                self.reanalyze();
+                                self.request_render();
+                            }
+                        }
+                        let why_inline = if !applied {
+                            "First apply the cell (Ctrl+Enter)"
+                        } else if can_inline.is_some() {
+                            "Replaces the name by the expression it stands for"
+                        } else {
+                            "Select a name that refers to a one-line definition of another cell"
+                        };
+                        if ui
+                            .add_enabled(can_inline.is_some(), egui::Button::new("insert definition").small())
+                            .on_hover_text(why_inline)
+                            .on_disabled_hover_text(why_inline)
+                            .clicked()
+                        {
+                            if let Some(new) = &can_inline {
+                                self.cells[k] = new.clone();
+                                self.commit(k);
+                                self.set_sel(None);
                             }
                         }
                     });

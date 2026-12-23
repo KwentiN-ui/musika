@@ -1083,3 +1083,52 @@ fn the_pattern_sheet_opens_the_outer_form_and_keeps_blocks_locked() {
     let t = h.state().cells[k].clone();
     assert!(t.contains("<-1 - 2 - 3 - <8 7> - 6>*6"), "{t}");
 }
+
+#[test]
+fn a_selected_expression_can_be_extracted_as_a_definition_and_put_back() {
+    let mut h = harness();
+    wait_for_render(&mut h);
+    h.state_mut().load_source("tempo = 120\nm = \"1 3 5\"\nlead = m | fast(2) | slow(2)\n");
+    h.run();
+    let k = cell_index(h.state(), "lead");
+    let text = h.state().cells[k].clone();
+    let a = text.find("fast").unwrap() + 1;
+    let n = h.state().analysis.path_in_cell(k, &text, a).into_iter().find(|n| n.label == "| fast(…)").unwrap();
+    assert!(h.state_mut().select_range(k, n.start, n.end));
+    h.run();
+    h.get_by_label("extract as definition").click();
+    h.run();
+    let src = h.state().cells.join("\n");
+    assert!(src.contains("part = m | fast(2)") && src.contains("lead = part | slow(2)"), "{src}");
+    // wieder einsetzen
+    let k = cell_index(h.state(), "lead");
+    let text = h.state().cells[k].clone();
+    let a = text.find("part").unwrap();
+    assert!(h.state_mut().select_range(k, a, a + 4));
+    h.run();
+    h.get_by_label("insert definition").click();
+    h.run();
+    let k = cell_index(h.state(), "lead");
+    assert_eq!(h.state().cells[k], "lead = (m | fast(2)) | slow(2)");
+}
+
+#[test]
+fn repair_facts_see_local_names_and_the_definition_behind_a_name() {
+    let cells: Vec<String> = ["tempo = 120", "m = \"1 3\"", "f(x) = x | fast(2) | slow(2)", "out = m | f"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let lib = include_str!("../../../bibliothek/standard.mus");
+    // `x | fast(2)` in der Funktion enthält den Parameter `x`
+    let c = &cells[2];
+    let a = c.find("x |").unwrap();
+    let b = c.find(" | slow").unwrap();
+    assert!(musika_app::analysis::repair_facts(lib, &cells, 2, a, b).has_local);
+    // `m` in der letzten Zelle ist an die Zelle 1 gebunden
+    let c = &cells[3];
+    let a = c.find("m |").unwrap();
+    assert_eq!(musika_app::analysis::repair_facts(lib, &cells, 3, a, a + 1).def_cell, Some(1));
+    // `f` ebenso
+    let a = c.rfind('f').unwrap();
+    assert_eq!(musika_app::analysis::repair_facts(lib, &cells, 3, a, a + 1).def_cell, Some(2));
+}

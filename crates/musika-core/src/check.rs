@@ -960,6 +960,7 @@ impl Cx<'_> {
             }
             b if SCALE_KINDS.contains(&b) => Ok(Ty::ScaleKind),
             B::Pi => Ok(Ty::NUM),
+            B::Fortschritt => Ok(Ty::sig(Ty::NUM)),
             B::Skala => {
                 let g = self.need(call, b, tys, P::Grundton)?;
                 self.expect(name, g, P::Grundton, Expect::Freq)?;
