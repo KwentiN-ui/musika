@@ -47,6 +47,8 @@ pub struct Interp {
     active: RefCell<Vec<Id<musika_core::Def>>>,
     /// Länge des Behälters (Abschnitts), in dem gerade Felder gerechnet werden: `ramp` läuft darüber.
     ambient_len: RefCell<Option<Time>>,
+    /// Knotennummer der zuletzt aufgerufenen Eingebauten (Stelle im Text für Zufallsströme)
+    sites: HashMap<Id<Node>, u64>,
     /// Nummer des Abschnitts unter gleichen Quelldefinitionen im Ablauf (ab 1), solange er ausgewertet wird
     ambient_instance: RefCell<Option<i64>>,
     /// Verweise auf Definitionen im Kreis (Rückkopplung), solange sie noch gerechnet werden
@@ -57,8 +59,10 @@ type Args = Vec<(ParamKey, Src)>;
 
 impl Interp {
     pub fn new(project: Project) -> Rc<Interp> {
+        let sites = noise_sites(&project);
         Rc::new(Interp {
             project,
+            sites,
             cache: RefCell::new(HashMap::new()),
             active: RefCell::new(vec![]),
             ambient_len: RefCell::new(None),
@@ -185,7 +189,10 @@ impl Interp {
             Expr::Call { func, args } => {
                 let a: Args = args.iter().map(|a| (a.key, Src::Node(a.value.clone(), env.clone()))).collect();
                 match &func.expr {
-                    Expr::Builtin(b) => self.builtin(*b, a, env),
+                    Expr::Builtin(b) => {
+                        let site = self.sites.get(&n.id).copied().unwrap_or(0);
+                        self.builtin(*b, a, env, site)
+                    }
                     _ => {
                         let f = self.eval(func, env)?;
                         self.apply(&f, a, env)
@@ -198,7 +205,7 @@ impl Interp {
     fn apply(self: &Rc<Self>, f: &Value, args: Args, env: &Env) -> R {
         let Value::Func(fv) = f else { return Err(format!("{} cannot be called", f.kind())) };
         match &**fv {
-            FuncV::Builtin(b) => self.builtin(*b, args, env),
+            FuncV::Builtin(b) => self.builtin(*b, args, env, 0),
             FuncV::Def(id) => {
                 let v = self.def_value(*id)?;
                 self.apply(&v, args, env)
@@ -440,7 +447,7 @@ impl Interp {
         }
     }
 
-    fn builtin(self: &Rc<Self>, b: BuiltinId, args: Args, env: &Env) -> R {
+    fn builtin(self: &Rc<Self>, b: BuiltinId, args: Args, env: &Env, site: u64) -> R {
         let _ = env;
         use BuiltinId as B;
         if let Some(op) = op_of(b) {
@@ -485,7 +492,7 @@ impl Interp {
                             }
                         })
                         .collect();
-                    out.push(self.builtin(b, a2, env)?);
+                    out.push(self.builtin(b, a2, env, site)?);
                 }
                 return Ok(Value::list(out));
             }
@@ -525,7 +532,21 @@ impl Interp {
                 };
                 Ok(mk(Au::Osc(form, f), Dim::NONE))
             }
-            B::Rauschen => Ok(mk(Au::Noise, Dim::NONE)),
+            B::Rauschen | B::Wandern => {
+                // ohne `seed` hat jede Stelle im Text ihren eigenen festen Strom (aus der Knotennummer)
+                let (seed, fixed) = match self.arg(&args, P::Saat)? {
+                    Some(v) => (v.as_f64().ok_or("seed must be a number")?.to_bits(), true),
+                    None => (site, false),
+                };
+                if b == B::Rauschen {
+                    return Ok(mk(Au::Noise(seed, fixed), Dim::NONE));
+                }
+                let rate = match self.arg(&args, P::Rate)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(1.0)),
+                };
+                Ok(mk(Au::Wander(rate, seed, fixed), Dim::NONE))
+            }
             B::Abfall => {
                 let t = rc(&self.need(&args, P::Zeit)?)?;
                 let g = match self.arg(&args, P::Tor)? {
@@ -543,7 +564,14 @@ impl Interp {
             }
             B::Glätten => {
                 let t = rc(&self.need(&args, P::Zeit)?)?;
-                self.fx(&self.need(&args, P::In)?, |x| Au::Smooth(x, t))
+                // ohne `start` beginnt die Glättung beim ersten Eingangswert (richtig für Steuerwerte)
+                let s0 = match self.arg(&args, P::Start)? {
+                    None => None,
+                    Some(Value::Int(i)) => Some(i as f64),
+                    Some(Value::Num(x, _)) => Some(x),
+                    Some(v) => return Err(format!("smooth: `start` expects a number, found {}", v.kind())),
+                };
+                self.fx(&self.need(&args, P::In)?, |x| Au::Smooth(x, t, s0))
             }
             B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe => {
                 let c = rc(&self.need(&args, P::Grenze)?)?;
@@ -704,13 +732,15 @@ impl Interp {
             B::Echo => {
                 let bar = self.bar_secs()?;
                 let secs = match self.arg(&args, P::Abstand)? {
-                    Some(v) => to_secs(&v, bar)?.clamp(0.001, 10.0),
+                    Some(v) => lim(to_secs(&v, bar)?, 0.001, 10.0, "echo-gap", "An echo gap", "s"),
                     None => bar * 0.1875,
                 };
                 // Rückgabe ab 1 würde ohne Grenze aufschaukeln.
                 let fb: Rc<Au> = match self.arg(&args, P::Rückgabe)? {
                     Some(Value::Sig(g)) => Rc::new(Au::Ctl(g)),
-                    Some(v) => Rc::new(Au::Const(to_gain(&v)?.clamp(-0.99, 0.99))),
+                    Some(v) => {
+                        Rc::new(Au::Const(lim(to_gain(&v)?, -0.99, 0.99, "echo-feedback", "An echo feedback", "")))
+                    }
                     None => Rc::new(Au::Const(0.4)),
                 };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb: fb.clone() })
@@ -759,7 +789,9 @@ impl Interp {
                 let tv = self.need(&args, P::Zeit)?;
                 // feste Zeit: Puffer genau so lang; ein Verlauf darf bis 0.5 s reichen
                 let max = match &tv {
-                    Value::Num(..) | Value::Takt(_) => to_secs(&tv, bar)?.clamp(0.0, 10.0),
+                    Value::Num(..) | Value::Takt(_) => {
+                        lim(to_secs(&tv, bar)?, 0.0, 10.0, "delay-time", "A delay time", "s")
+                    }
                     _ => 0.5,
                 };
                 let t = match &tv {
@@ -778,7 +810,7 @@ impl Interp {
                 let bar = self.bar_secs()?;
                 let secs = |v: Option<Value>, d: f64| -> R<f64> {
                     Ok(match v {
-                        Some(v) => to_secs(&v, bar)?.clamp(0.0, 0.5),
+                        Some(v) => lim(to_secs(&v, bar)?, 0.0, 0.5, "chorus-time", "A chorus time", "s"),
                         None => d,
                     })
                 };
@@ -979,7 +1011,7 @@ impl Interp {
                         (k, s.clone())
                     })
                     .collect();
-                let v = self.builtin(B::Wählen, remap, env)?;
+                let v = self.builtin(B::Wählen, remap, env, 0)?;
                 let key = FieldKey::Builtin(BuiltinField::Versatz);
                 match v {
                     Value::Events(p) => Ok(Value::Events(p.map_events(move |mut e| {
@@ -1167,7 +1199,7 @@ impl Interp {
                             return Err("grid: division must be greater than zero".into());
                         }
                         let amount = match self.arg(&args, P::Anteil)? {
-                            Some(v) => plain_num(&v, "amount")?.clamp(0.0, 1.0),
+                            Some(v) => lim(plain_num(&v, "amount")?, 0.0, 1.0, "grid-amount", "A grid amount", ""),
                             None => 1.0,
                         };
                         let am = Ratio::new((amount * 10000.0).round() as i64, 10000);
@@ -1912,6 +1944,39 @@ fn choose(l: &ListV, n: &Value) -> R {
     }
 }
 
+/// Stelle jedes `noise`/`wander` ohne Startwert: aus Name der Definition, Nummer unter gleichnamigen und
+/// laufender Nummer der Stelle in ihr. Neue Zeilen davor ändern den Strom nicht.
+fn noise_sites(p: &Project) -> HashMap<Id<Node>, u64> {
+    fn go(n: &Node, base: u64, k: &mut u64, out: &mut HashMap<Id<Node>, u64>) {
+        if let Expr::Call { func, .. } = &n.expr {
+            if matches!(&func.expr, Expr::Builtin(BuiltinId::Rauschen | BuiltinId::Wandern)) {
+                *k += 1;
+                out.insert(n.id, base.wrapping_add(*k).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            }
+        }
+        for c in n.children() {
+            go(c, base, k, out);
+        }
+    }
+    let mut out = HashMap::new();
+    let mut seen: HashMap<&str, u64> = HashMap::new();
+    for d in &p.defs {
+        let nth = seen.entry(&d.name).or_insert(0);
+        *nth += 1;
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ *nth;
+        for b in d.name.bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+        go(&d.body, h << 8, &mut 0, &mut out);
+    }
+    out
+}
+
+/// Wert begrenzen und es einmal melden (keine stillen Grenzen).
+fn lim(v: f64, lo: f64, hi: f64, key: &str, what: &str, unit: &str) -> f64 {
+    crate::audio::limit(v, lo, hi, key, what, unit)
+}
+
 fn mk(node: Au, dim: Dim) -> Value {
     Value::Audio(AuV { node: Rc::new(node), dim })
 }
@@ -1921,9 +1986,21 @@ fn au_of(v: &Value) -> Option<AuV> {
         Value::Audio(a) => Some(a.clone()),
         Value::Int(i) => Some(AuV { node: Rc::new(Au::Const(*i as f64)), dim: Dim::NONE }),
         Value::Num(x, d) => Some(AuV { node: Rc::new(Au::Const(*x)), dim: *d }),
-        Value::Sig(s) => Some(AuV { node: Rc::new(Au::Ctl(s.clone())), dim: Dim::NONE }),
+        Value::Sig(s) => Some(AuV { node: Rc::new(Au::Ctl(s.clone())), dim: sig_dim(s) }),
         _ => None,
     }
+}
+
+/// Einheit eines Steuersignals: aus einem Probewert (der Prüfer hat sie geprüft; sie hängt nicht von der Zeit ab).
+fn sig_dim(s: &SigV) -> Dim {
+    [(0, 1), (1, 2), (1, 1), (2, 1), (4, 1)]
+        .iter()
+        .find_map(|&(n, d)| match s.at(Ratio::new(n, d))? {
+            Value::Num(_, d) => Some(d),
+            Value::Int(_) => Some(Dim::NONE),
+            _ => None,
+        })
+        .unwrap_or(Dim::NONE)
 }
 
 fn rc(v: &Value) -> R<Rc<Au>> {

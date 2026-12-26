@@ -35,7 +35,8 @@ pub enum AK {
     Int(i64),
     Num(f64, Unit),
     Takt(Time),
-    Note(i32),
+    /// Notenwert und der Name, wie er geschrieben steht (ein eigener Name gleichen Wortlauts hat Vorrang).
+    Note(i32, String),
     Bool(bool),
     Str(String),
     Name(String),

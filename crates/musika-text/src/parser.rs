@@ -565,7 +565,7 @@ impl Parser {
                 if s == "true" || s == "false" {
                     AK::Bool(s == "true")
                 } else if let Some(n) = note_value(&s) {
-                    AK::Note(n)
+                    AK::Note(n, s)
                 } else {
                     AK::Name(s)
                 }

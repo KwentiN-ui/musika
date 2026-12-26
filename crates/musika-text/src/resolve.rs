@@ -77,7 +77,7 @@ fn label_of(a: &A) -> String {
             }
         }
         AK::Takt(t) => format!("{} bar", t),
-        AK::Note(_) => "note".into(),
+        AK::Note(..) => "note".into(),
         AK::Bool(b) => b.to_string(),
         AK::Str(s) => {
             let t: String = s.chars().take(14).collect();
@@ -340,6 +340,13 @@ impl Resolver {
         self.project.field_named(name)
     }
 
+    /// Hat der Nutzer diesen Namen vergeben (Eingang, lokaler Name, Definition)? Dann verdeckt er einen
+    /// gleichlautenden Notennamen wie `f0` oder `a1`.
+    fn is_bound(&self, name: &str) -> bool {
+        self.scopes.iter().any(|s| s.contains_key(name))
+            || self.globals.get(name).is_some_and(|ids| ids.iter().any(|i| self.library.contains(i) == self.in_library))
+    }
+
     fn lookup(&mut self, name: &str, pos: Pos) -> R<Found> {
         if !self.allow_reserved && musika_core::is_unnamed(name) {
             return Err(perr(
@@ -465,7 +472,8 @@ impl Resolver {
             AK::Int(n) => Expr::Lit(Lit::Int(*n)),
             AK::Num(v, u) => Expr::Lit(Lit::Num(*v, *u)),
             AK::Takt(t) => Expr::Lit(Lit::Takt(*t)),
-            AK::Note(n) => Expr::Lit(Lit::Note(*n)),
+            AK::Note(_, name) if self.is_bound(name) => return self.name_value(name, a.pos),
+            AK::Note(n, _) => Expr::Lit(Lit::Note(*n)),
             AK::Bool(b) => Expr::Lit(Lit::Bool(*b)),
             AK::Str(s) => return self.pattern(s, a.pos),
             AK::Name(n) => return self.name_value(n, a.pos),
@@ -735,7 +743,7 @@ impl Resolver {
             }
             return Err(perr(pos, format!("`{text}` is not a number")));
         }
-        if let Some(n) = crate::parser::note_value(text) {
+        if let Some(n) = crate::parser::note_value(text).filter(|_| !self.is_bound(text)) {
             return Ok(self.node(Expr::Lit(Lit::Note(n))));
         }
         self.name_value(text, pos)

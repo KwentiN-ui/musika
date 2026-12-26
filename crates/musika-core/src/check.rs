@@ -198,7 +198,7 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
         ) => Expect::Audio,
         (B::Hall, P::Größe) => Expect::NumNone,
         (B::Gain, P::Pegel) => Expect::Level,
-        (B::Chor | B::Phaser, P::Rate) => Expect::Freq,
+        (B::Chor | B::Phaser | B::Wandern, P::Rate) => Expect::Freq,
         (B::Phaser, P::Mitte) => Expect::Freq,
         (B::Phaser, P::Tiefe) => Expect::Interval,
         (B::Phaser, P::Stufenzahl) => Expect::Int,
@@ -208,7 +208,7 @@ fn expect_of(b: BuiltinId, p: BuiltinParam) -> Expect {
         (B::Chor, P::Mix) => Expect::NumNone,
         (B::Echo, P::Abstand) => Expect::Time,
         (B::Echo, P::Rückgabe) => Expect::NumNone,
-        (B::Rauschen, P::Farbe) => Expect::NumNone,
+        (B::Rauschen, P::Farbe | P::Saat) | (B::Wandern, P::Saat) => Expect::NumNone,
         (B::Skala, P::Grundton) => Expect::Freq,
         (B::Zufall, P::Saat) => Expect::NumNone,
         (B::Rampe, P::Von | P::Bis) => Expect::NumNone,
@@ -260,6 +260,7 @@ fn is_audio_fn(b: BuiltinId) -> bool {
             | B::Phase
             | B::Oszillator
             | B::Rauschen
+            | B::Wandern
             | B::Tiefpass
             | B::Hochpass
             | B::Bandpass
