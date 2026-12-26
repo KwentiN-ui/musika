@@ -48,7 +48,7 @@ pub struct Interp {
     /// Länge des Behälters (Abschnitts), in dem gerade Felder gerechnet werden: `ramp` läuft darüber.
     ambient_len: RefCell<Option<Time>>,
     /// Knotennummer der zuletzt aufgerufenen Eingebauten (Stelle im Text für Zufallsströme)
-    site: std::cell::Cell<u64>,
+    sites: HashMap<Id<Node>, u64>,
     /// Nummer des Abschnitts unter gleichen Quelldefinitionen im Ablauf (ab 1), solange er ausgewertet wird
     ambient_instance: RefCell<Option<i64>>,
     /// Verweise auf Definitionen im Kreis (Rückkopplung), solange sie noch gerechnet werden
@@ -59,12 +59,13 @@ type Args = Vec<(ParamKey, Src)>;
 
 impl Interp {
     pub fn new(project: Project) -> Rc<Interp> {
+        let sites = noise_sites(&project);
         Rc::new(Interp {
             project,
+            sites,
             cache: RefCell::new(HashMap::new()),
             active: RefCell::new(vec![]),
             ambient_len: RefCell::new(None),
-            site: std::cell::Cell::new(0),
             ambient_instance: RefCell::new(None),
             recs: RefCell::new(HashMap::new()),
         })
@@ -189,8 +190,8 @@ impl Interp {
                 let a: Args = args.iter().map(|a| (a.key, Src::Node(a.value.clone(), env.clone()))).collect();
                 match &func.expr {
                     Expr::Builtin(b) => {
-                        self.site.set(n.id.raw());
-                        self.builtin(*b, a, env)
+                        let site = self.sites.get(&n.id).copied().unwrap_or(0);
+                        self.builtin(*b, a, env, site)
                     }
                     _ => {
                         let f = self.eval(func, env)?;
@@ -204,7 +205,7 @@ impl Interp {
     fn apply(self: &Rc<Self>, f: &Value, args: Args, env: &Env) -> R {
         let Value::Func(fv) = f else { return Err(format!("{} cannot be called", f.kind())) };
         match &**fv {
-            FuncV::Builtin(b) => self.builtin(*b, args, env),
+            FuncV::Builtin(b) => self.builtin(*b, args, env, 0),
             FuncV::Def(id) => {
                 let v = self.def_value(*id)?;
                 self.apply(&v, args, env)
@@ -446,7 +447,7 @@ impl Interp {
         }
     }
 
-    fn builtin(self: &Rc<Self>, b: BuiltinId, args: Args, env: &Env) -> R {
+    fn builtin(self: &Rc<Self>, b: BuiltinId, args: Args, env: &Env, site: u64) -> R {
         let _ = env;
         use BuiltinId as B;
         if let Some(op) = op_of(b) {
@@ -491,7 +492,7 @@ impl Interp {
                             }
                         })
                         .collect();
-                    out.push(self.builtin(b, a2, env)?);
+                    out.push(self.builtin(b, a2, env, site)?);
                 }
                 return Ok(Value::list(out));
             }
@@ -535,12 +536,15 @@ impl Interp {
                 // ohne `seed` hat jede Stelle im Text ihren eigenen festen Strom (aus der Knotennummer)
                 let (seed, fixed) = match self.arg(&args, P::Saat)? {
                     Some(v) => (v.as_f64().ok_or("seed must be a number")?.to_bits(), true),
-                    None => (self.site.get().wrapping_mul(0x9E37_79B9_7F4A_7C15), false),
+                    None => (site, false),
                 };
                 if b == B::Rauschen {
                     return Ok(mk(Au::Noise(seed, fixed), Dim::NONE));
                 }
-                let rate = rc(&self.need(&args, P::Rate)?)?;
+                let rate = match self.arg(&args, P::Rate)? {
+                    Some(v) => rc(&v)?,
+                    None => Rc::new(Au::Const(1.0)),
+                };
                 Ok(mk(Au::Wander(rate, seed, fixed), Dim::NONE))
             }
             B::Abfall => {
@@ -1007,7 +1011,7 @@ impl Interp {
                         (k, s.clone())
                     })
                     .collect();
-                let v = self.builtin(B::Wählen, remap, env)?;
+                let v = self.builtin(B::Wählen, remap, env, 0)?;
                 let key = FieldKey::Builtin(BuiltinField::Versatz);
                 match v {
                     Value::Events(p) => Ok(Value::Events(p.map_events(move |mut e| {
@@ -1938,6 +1942,34 @@ fn choose(l: &ListV, n: &Value) -> R {
         }
         v => Err(format!("pick: index expected, found {}", v.kind())),
     }
+}
+
+/// Stelle jedes `noise`/`wander` ohne Startwert: aus Name der Definition, Nummer unter gleichnamigen und
+/// laufender Nummer der Stelle in ihr. Neue Zeilen davor ändern den Strom nicht.
+fn noise_sites(p: &Project) -> HashMap<Id<Node>, u64> {
+    fn go(n: &Node, base: u64, k: &mut u64, out: &mut HashMap<Id<Node>, u64>) {
+        if let Expr::Call { func, .. } = &n.expr {
+            if matches!(&func.expr, Expr::Builtin(BuiltinId::Rauschen | BuiltinId::Wandern)) {
+                *k += 1;
+                out.insert(n.id, base.wrapping_add(*k).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            }
+        }
+        for c in n.children() {
+            go(c, base, k, out);
+        }
+    }
+    let mut out = HashMap::new();
+    let mut seen: HashMap<&str, u64> = HashMap::new();
+    for d in &p.defs {
+        let nth = seen.entry(&d.name).or_insert(0);
+        *nth += 1;
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ *nth;
+        for b in d.name.bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+        go(&d.body, h << 8, &mut 0, &mut out);
+    }
+    out
 }
 
 /// Wert begrenzen und es einmal melden (keine stillen Grenzen).

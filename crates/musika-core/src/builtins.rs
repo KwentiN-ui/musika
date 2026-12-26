@@ -131,7 +131,7 @@ builtin_enum! {
     // Erzeuger
     Phase "phase" "freq", Oszillator "oscillator" "freq shape", Sinus "sine" "freq",
     Säge "saw" "freq", Dreieck "triangle" "freq", Rechteck "square" "width? freq?",
-    Rauschen "noise" "color? seed?", Wandern "wander" "rate seed?",
+    Rauschen "noise" "color? seed?", Wandern "wander" "rate? seed?",
     // Formen und Steuern
     Integral "integral" "in start?", Verzögerung "delay" "in time", Abfall "decay" "time gate?",
     Adsr "adsr" "gate attack decay sustain release", Hüllkurve "envelope" "gate curve", Auslösen "trigger" "in curve",

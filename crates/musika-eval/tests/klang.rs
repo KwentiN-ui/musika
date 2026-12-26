@@ -526,6 +526,21 @@ fn slow_filters_differ_and_limits_are_reported_and_smooth_can_start_at_zero() {
     musika_eval::audio::take_notes();
     render(src, "low", 0.2);
     assert!(musika_eval::audio::take_notes().iter().any(|n| n.contains("filter frequency")));
+    // je Art nur einmal gemeldet, nicht je Abtastwert (Meldungen sind prozessweit: alles in einem Test)
+    musika_eval::audio::take_notes();
+    render("tempo = 60\np = sine(100 Hz) | pan(2)\n", "p", 0.5);
+    let n = musika_eval::audio::take_notes();
+    assert_eq!(n.iter().filter(|m| m.contains("pan position")).count(), 1, "{n:?}");
     assert!(render(src, "s_first", 0.01)[10][0] > 0.9);
     assert!(render(src, "s_zero", 0.01)[10][0] < 0.05);
+}
+
+#[test]
+fn the_noise_stream_does_not_move_when_lines_are_added_above() {
+    let a = "tempo = 60\nn = noise\n";
+    let b = "tempo = 60\nextra = 3\nmore = sine(10 Hz)\nn = noise\n";
+    assert_eq!(render(a, "n", 0.2), render(b, "n", 0.2));
+    // zwei Aufrufe derselben Funktion sind die gleiche Stelle, zwei Definitionen nicht
+    let c = "tempo = 60\nn1 = noise\nn2 = noise\nd = n1 - n2\n";
+    assert!(peak(&render(c, "d", 0.2)) > 0.5);
 }

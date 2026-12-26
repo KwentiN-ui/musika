@@ -909,7 +909,8 @@ impl Proc {
                 [st.val; 2]
             }
             K::Smooth(x, t, s0) => {
-                let c = (-1.0 / (limit(m(*t), 1e-5, f64::MAX, "smooth-time", "A smoothing time", "s") * sr)).exp();
+                let c =
+                    (-1.0 / (limit(m(*t), 0.0, f64::MAX, "smooth-time", "A smoothing time", "s").max(1e-5) * sr)).exp();
                 if !st.init {
                     st.y = s0.map_or(vals[*x], |s| [s; 2]);
                     st.init = true;
@@ -1316,15 +1317,42 @@ fn next_unit(rng: &mut u64) -> f64 {
     (*rng >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
 }
 
+/// Schlüssel der Grenzmeldungen; je Schlüssel ein Bit in `REPORTED`, damit nur die erste Überschreitung
+/// Zeit kostet (kein Formatieren und kein Sperren je Abtastwert).
+const LIMIT_KEYS: [&str; 16] = [
+    "filter-freq",
+    "filter-q",
+    "pan",
+    "delay-feedback",
+    "phaser-feedback",
+    "osc-freq",
+    "smooth-time",
+    "wander-rate",
+    "echo-gap",
+    "echo-feedback",
+    "delay-time",
+    "chorus-time",
+    "grid-amount",
+    "",
+    "",
+    "",
+];
+static REPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Wert auf `lo..=hi` begrenzen und es einmal melden (keine stillen Grenzen).
 pub(crate) fn limit(v: f64, lo: f64, hi: f64, key: &str, what: &str, unit: &str) -> f64 {
+    use std::sync::atomic::Ordering::Relaxed;
     if v >= lo && v <= hi {
         return v;
     }
     if v.is_finite() {
-        let u = if unit.is_empty() { String::new() } else { format!(" {unit}") };
-        let shown = |x: f64| format!("{}{u}", (x * 1000.0).round() / 1000.0);
-        note(key, format!("{what} of {} is limited to {} .. {}", shown(v), shown(lo), shown(hi)));
+        let bit = LIMIT_KEYS.iter().position(|k| *k == key).map_or(0, |i| 1u32 << i);
+        if bit == 0 || REPORTED.load(Relaxed) & bit == 0 {
+            REPORTED.fetch_or(bit, Relaxed);
+            let u = if unit.is_empty() { String::new() } else { format!(" {unit}") };
+            let shown = |x: f64| format!("{}{u}", (x * 1000.0).round() / 1000.0);
+            note(key, format!("{what} of {} is limited to {} .. {}", shown(v), shown(lo), shown(hi)));
+        }
     }
     v.clamp(lo, hi)
 }
@@ -1342,5 +1370,6 @@ fn note(key: &str, m: String) {
 
 /// Gesammelte Laufzeitmeldungen (aller Threads) holen und leeren.
 pub fn take_notes() -> Vec<String> {
+    REPORTED.store(0, std::sync::atomic::Ordering::Relaxed);
     NOTES.lock().map(|mut n| std::mem::take(&mut *n).into_iter().map(|(_, m)| m).collect()).unwrap_or_default()
 }
