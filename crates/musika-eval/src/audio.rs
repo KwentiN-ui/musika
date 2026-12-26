@@ -52,7 +52,10 @@ pub enum Au {
     Bin(Op, Rc<Au>, Dim, Rc<Au>, Dim),
     Neg(Rc<Au>),
     Osc(Form, Rc<Au>),
-    Noise,
+    /// Rauschen mit festem Strom: (Startwert, ob er unabhängig von der Stimme gilt)
+    Noise(u64, bool),
+    /// Langsamer Zufall von -1 bis 1: (Rate, Startwert, ob er unabhängig von der Stimme gilt)
+    Wander(Rc<Au>, u64, bool),
     Abfall(Rc<Au>, Rc<Au>),
     Adsr {
         gate: Rc<Au>,
@@ -61,7 +64,8 @@ pub enum Au {
         s: Rc<Au>,
         r: Rc<Au>,
     },
-    Smooth(Rc<Au>, Rc<Au>),
+    /// Glättung; mit `Some(s)` beginnt sie bei `s`, sonst beim ersten Eingangswert
+    Smooth(Rc<Au>, Rc<Au>, Option<f64>),
     Filt(FiltKind, Rc<Au>, Rc<Au>, Rc<Au>),
     Pan(Rc<Au>, Rc<Au>),
     Sum(Vec<Rc<Au>>),
@@ -95,13 +99,18 @@ impl Au {
     /// Eingänge dieses Knotens (ohne die Eingänge hinter einem Verweis im Kreis).
     fn kids(&self) -> Vec<&Rc<Au>> {
         match self {
-            Au::Rec(_) | Au::Const(_) | Au::Gate | Au::Input | Au::Input2 | Au::Ctl(_) | Au::Noise => vec![],
+            Au::Rec(_) | Au::Const(_) | Au::Gate | Au::Input | Au::Input2 | Au::Ctl(_) | Au::Noise(..) => vec![],
             Au::DelayLoop(_, t, _) => vec![t],
             Au::Integral(_, st) => vec![st],
             Au::Bin(_, a, _, b, _) => vec![a, b],
-            Au::Neg(a) | Au::Osc(_, a) | Au::Hall(a, _) | Au::Limit(a) | Au::Echo { x: a, .. } => vec![a],
+            Au::Neg(a)
+            | Au::Wander(a, _, _)
+            | Au::Osc(_, a)
+            | Au::Hall(a, _)
+            | Au::Limit(a)
+            | Au::Echo { x: a, .. } => vec![a],
             Au::Abfall(a, b)
-            | Au::Smooth(a, b)
+            | Au::Smooth(a, b, _)
             | Au::Pan(a, b)
             | Au::Delay(a, b, _)
             | Au::Width(a, b)
@@ -223,10 +232,11 @@ enum K {
     Bin(Op, usize, Dim, usize, Dim),
     Neg(usize),
     Osc(Form, usize),
-    Noise,
+    Noise(bool),
+    Wander(usize, bool),
     Abfall(usize, usize),
     Adsr { gate: usize, a: usize, d: usize, s: usize, r: usize },
-    Smooth(usize, usize),
+    Smooth(usize, usize, Option<f64>),
     Filt(FiltKind, usize, usize, usize),
     Pan(usize, usize),
     Sum(Vec<usize>),
@@ -251,17 +261,23 @@ impl K {
     /// Knoten, deren Wert dieser im selben Schritt braucht (ohne die Schreibkanten der Kreise).
     fn deps(&self) -> Vec<usize> {
         match self {
-            K::Const(_) | K::Gate | K::Input | K::Input2 | K::Ctl(_) | K::Noise => vec![],
+            K::Const(_) | K::Gate | K::Input | K::Input2 | K::Ctl(_) | K::Noise(..) => vec![],
             K::Bin(_, a, _, b, _)
             | K::Abfall(a, b)
-            | K::Smooth(a, b)
+            | K::Smooth(a, b, _)
             | K::Pan(a, b)
             | K::Width(a, b)
             | K::Shape(_, a, b)
             | K::Crush(a, b)
             | K::Resample(a, b)
             | K::Delay(a, b, _) => vec![*a, *b],
-            K::Neg(a) | K::Osc(_, a) | K::Hall(a) | K::Limit(a) | K::DelayOut(a, _) | K::IntOut(a) => vec![*a],
+            K::Neg(a)
+            | K::Osc(_, a)
+            | K::Hall(a)
+            | K::Limit(a)
+            | K::DelayOut(a, _)
+            | K::IntOut(a)
+            | K::Wander(a, _) => vec![*a],
             K::Adsr { gate, a, d, s, r } => vec![*gate, *a, *d, *s, *r],
             K::Filt(_, a, b, c) | K::Level(a, b, c) => vec![*a, *b, *c],
             K::Eq(_, a, b, c, d) => vec![*a, *b, *c, *d],
@@ -287,7 +303,7 @@ fn signal_input(k: &K, dep: usize) -> bool {
         | K::Shape(_, x, _)
         | K::Crush(x, _)
         | K::Resample(x, _)
-        | K::Smooth(x, _)
+        | K::Smooth(x, _, _)
         | K::Delay(x, _, _)
         | K::Filt(_, x, _, _)
         | K::Level(x, _, _)
@@ -409,7 +425,11 @@ impl Proc {
         }
         p.sinks.sort_by_key(|(d, _, int)| (*int, *d));
         let salt = start_bars.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        for (_, st) in &mut p.nodes {
+        for (k, st) in &mut p.nodes {
+            // ein ausdrücklicher Startwert gibt in jeder Stimme denselben Strom
+            if matches!(k, K::Noise(true) | K::Wander(_, true)) {
+                continue;
+            }
             st.rng ^= salt;
             if st.rng == 0 {
                 st.rng = 1;
@@ -517,7 +537,14 @@ impl Proc {
             Au::Bin(op, x, dx, y, dy) => K::Bin(*op, self.add(x, memo), *dx, self.add(y, memo), *dy),
             Au::Neg(x) => K::Neg(self.add(x, memo)),
             Au::Osc(f, x) => K::Osc(*f, self.add(x, memo)),
-            Au::Noise => K::Noise,
+            Au::Noise(seed, fixed) => {
+                st.rng = seed_stream(*seed);
+                K::Noise(*fixed)
+            }
+            Au::Wander(r, seed, fixed) => {
+                st.rng = seed_stream(*seed);
+                K::Wander(self.add(r, memo), *fixed)
+            }
             Au::Abfall(t, g) => K::Abfall(self.add(t, memo), self.add(g, memo)),
             Au::Adsr { gate, a, d, s, r } => K::Adsr {
                 gate: self.add(gate, memo),
@@ -526,7 +553,7 @@ impl Proc {
                 s: self.add(s, memo),
                 r: self.add(r, memo),
             },
-            Au::Smooth(x, t) => K::Smooth(self.add(x, memo), self.add(t, memo)),
+            Au::Smooth(x, t, s0) => K::Smooth(self.add(x, memo), self.add(t, memo), *s0),
             Au::Filt(k, x, c, q) => K::Filt(*k, self.add(x, memo), self.add(c, memo), self.add(q, memo)),
             Au::Pan(x, l) => K::Pan(self.add(x, memo), self.add(l, memo)),
             Au::Sum(v) => K::Sum(v.iter().map(|x| self.add(x, memo)).collect()),
@@ -802,7 +829,7 @@ impl Proc {
             K::Neg(a) => [-vals[*a][0], -vals[*a][1]],
             K::Osc(form, f) => {
                 let f = m(*f).abs();
-                let dt = (f / sr).min(0.5);
+                let dt = limit(f, 0.0, sr * 0.5, "osc-freq", "An oscillator frequency", "Hz") / sr;
                 let p = st.phase;
                 st.phase = (st.phase + dt).fract();
                 let y = match form {
@@ -816,12 +843,22 @@ impl Proc {
                 };
                 [y; 2]
             }
-            K::Noise => {
-                st.rng ^= st.rng << 13;
-                st.rng ^= st.rng >> 7;
-                st.rng ^= st.rng << 17;
-                let y = (st.rng >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0;
-                [y; 2]
+            K::Noise(..) => [next_unit(&mut st.rng); 2],
+            K::Wander(rate, ..) => {
+                if !st.init {
+                    st.init = true;
+                    st.y = [next_unit(&mut st.rng), next_unit(&mut st.rng)];
+                    st.phase = 0.0;
+                }
+                st.phase += limit(m(*rate).abs(), 0.0, sr * 0.5, "wander-rate", "A wander rate", "Hz") / sr;
+                while st.phase >= 1.0 {
+                    st.phase -= 1.0;
+                    st.y = [st.y[1], next_unit(&mut st.rng)];
+                }
+                // zwischen zwei Zufallswerten kubisch (Steigung null an den Werten): bleibt in -1 bis 1
+                let t = st.phase;
+                let w = t * t * (3.0 - 2.0 * t);
+                [st.y[0] + (st.y[1] - st.y[0]) * w; 2]
             }
             K::Abfall(time, g) => {
                 let gt = m(*g);
@@ -871,10 +908,10 @@ impl Proc {
                 }
                 [st.val; 2]
             }
-            K::Smooth(x, t) => {
-                let c = (-1.0 / (m(*t).max(1e-5) * sr)).exp();
+            K::Smooth(x, t, s0) => {
+                let c = (-1.0 / (limit(m(*t), 1e-5, f64::MAX, "smooth-time", "A smoothing time", "s") * sr)).exp();
                 if !st.init {
-                    st.y = vals[*x];
+                    st.y = s0.map_or(vals[*x], |s| [s; 2]);
                     st.init = true;
                 }
                 for ch in 0..2 {
@@ -883,8 +920,8 @@ impl Proc {
                 st.y
             }
             K::Filt(kind, x, c, q) => {
-                let fc = m(*c).clamp(10.0, sr * 0.45);
-                let q = m(*q).clamp(0.05, 30.0);
+                let fc = limit(m(*c), 0.01, sr * 0.45, "filter-freq", "A filter frequency", "Hz");
+                let q = limit(m(*q), 0.05, 30.0, "filter-q", "A filter quality", "");
                 let w0 = std::f64::consts::TAU * fc / sr;
                 let (sn, cs) = w0.sin_cos();
                 let al = sn / (2.0 * q);
@@ -908,7 +945,7 @@ impl Proc {
                 out
             }
             K::Pan(x, l) => {
-                let l = m(*l).clamp(-1.0, 1.0);
+                let l = limit(m(*l), -1.0, 1.0, "pan", "A pan position", "");
                 let ang = (l + 1.0) * std::f64::consts::FRAC_PI_4;
                 let mono = vals[*x][0];
                 [mono * ang.cos() * std::f64::consts::SQRT_2, mono * ang.sin() * std::f64::consts::SQRT_2]
@@ -928,7 +965,8 @@ impl Proc {
                 for ch in 0..2 {
                     let d = buf[*pos * 2 + ch];
                     o[ch] = vals[*x][ch] + d;
-                    buf[*pos * 2 + ch] = vals[*x][ch] + d * vals[*fb][0].clamp(-0.99, 0.99);
+                    buf[*pos * 2 + ch] =
+                        vals[*x][ch] + d * limit(vals[*fb][0], -0.99, 0.99, "delay-feedback", "A delay feedback", "");
                 }
                 *pos = (*pos + 1) % n;
                 o
@@ -976,7 +1014,7 @@ impl Proc {
                 let f = (vals[*center][0] * 2f64.powf(*depth / 12.0 * 0.5 * lfo)).clamp(20.0, sr * 0.45);
                 let t = (std::f64::consts::PI * f / sr).tan();
                 let a = (t - 1.0) / (t + 1.0);
-                let g = vals[*fb][0].clamp(-0.95, 0.95);
+                let g = limit(vals[*fb][0], -0.95, 0.95, "phaser-feedback", "A phaser feedback", "");
                 let mx = vals[*mix][0].clamp(0.0, 1.0);
                 let (z, _) = &mut st.bufs[0];
                 let mut o = [0.0; 2];
@@ -1079,8 +1117,8 @@ impl Proc {
                 [mid + side, mid - side]
             }
             K::Eq(kind, x, c, q, g) => {
-                let fc = m(*c).clamp(10.0, sr * 0.45);
-                let q = m(*q).clamp(0.05, 30.0);
+                let fc = limit(m(*c), 0.01, sr * 0.45, "filter-freq", "A filter frequency", "Hz");
+                let q = limit(m(*q), 0.05, 30.0, "filter-q", "A filter quality", "");
                 let a_lin = 10f64.powf(m(*g) / 40.0);
                 let w0 = std::f64::consts::TAU * fc / sr;
                 let (sn, cs) = w0.sin_cos();
@@ -1260,6 +1298,35 @@ thread_local! {
 /// Überabtastung für Graphen mit Integral im Kreis: live 4, Export 16 (gilt je Thread).
 pub fn set_oversampling(n: usize) {
     OVERSAMPLE.with(|o| o.set(n.max(1)));
+}
+
+/// Anfangszustand eines Zufallsstroms aus einem Startwert (nie null).
+fn seed_stream(seed: u64) -> u64 {
+    let mut x = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (x ^ (x >> 31)) | 1
+}
+
+/// Nächster Zufallswert von -1 bis 1 (xorshift).
+fn next_unit(rng: &mut u64) -> f64 {
+    *rng ^= *rng << 13;
+    *rng ^= *rng >> 7;
+    *rng ^= *rng << 17;
+    (*rng >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+}
+
+/// Wert auf `lo..=hi` begrenzen und es einmal melden (keine stillen Grenzen).
+pub(crate) fn limit(v: f64, lo: f64, hi: f64, key: &str, what: &str, unit: &str) -> f64 {
+    if v >= lo && v <= hi {
+        return v;
+    }
+    if v.is_finite() {
+        let u = if unit.is_empty() { String::new() } else { format!(" {unit}") };
+        let shown = |x: f64| format!("{}{u}", (x * 1000.0).round() / 1000.0);
+        note(key, format!("{what} of {} is limited to {} .. {}", shown(v), shown(lo), shown(hi)));
+    }
+    v.clamp(lo, hi)
 }
 
 static NOTES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());

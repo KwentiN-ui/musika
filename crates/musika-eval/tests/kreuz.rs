@@ -46,3 +46,56 @@ fn checked_type_matches_evaluated_kind() {
     }
     assert!(n >= 8, "zu wenige Definitionen geprüft: {n}");
 }
+
+/// Was der Prüfer bei Rechenarten über Einheiten und Zeitformen annimmt, muss sich rechnen lassen und die
+/// geprüfte Einheit liefern (Verlässlichkeit V2).
+#[test]
+fn checked_arithmetic_over_units_and_time_forms_evaluates() {
+    let fixed = ["2", "3 Hz", "2 ht", "5 dB", "100 ms"];
+    let signals = ["sine(0.2 Hz)", "curve([at(0 bar, 0), at(1 bar, 1)])"];
+    let mut operands: Vec<String> = fixed.iter().map(|s| s.to_string()).collect();
+    for s in signals {
+        operands.push(s.to_string());
+        for u in ["1 ht", "1 Hz", "1 dB", "1 s"] {
+            operands.push(format!("{s} * {u}"));
+        }
+    }
+    let mut bad = vec![];
+    let mut checked = 0;
+    for a in &operands {
+        for b in &operands {
+            for op in ["+", "-", "*", "/"] {
+                let src = format!("tempo = 60\nx = ({a}) {op} ({b})\n");
+                let p = parse_with_library("", &src);
+                if !p.errors.is_empty() {
+                    continue;
+                }
+                let (c, _) = p.check();
+                let id = p.project.defs.iter().find(|d| d.name == "x").unwrap().id;
+                if c.diagnostics.iter().any(|d| d.def == id) {
+                    continue;
+                }
+                let ty = c.def_types.get(&id).map(|t| t.to_string()).unwrap_or_default();
+                let it = Interp::new(p.project);
+                checked += 1;
+                match it.def_value(id) {
+                    Err(e) => bad.push(format!("{src:?}: geprüft `{ty}`, Fehler: {e}")),
+                    Ok(Value::Audio(au)) => {
+                        let name = au.dim.name();
+                        if !ty.contains(name.as_str()) && name != "number without unit" {
+                            bad.push(format!("{src:?}: geprüft `{ty}`, gerechnet {name}"));
+                        }
+                    }
+                    Ok(_) => {}
+                }
+            }
+        }
+    }
+    assert!(checked > 100, "zu wenige geprüft: {checked}");
+    assert!(
+        bad.is_empty(),
+        "{} Abweichungen, z. B.:\n{}",
+        bad.len(),
+        bad.iter().take(15).cloned().collect::<Vec<_>>().join("\n")
+    );
+}

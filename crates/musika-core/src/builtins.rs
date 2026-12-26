@@ -131,11 +131,11 @@ builtin_enum! {
     // Erzeuger
     Phase "phase" "freq", Oszillator "oscillator" "freq shape", Sinus "sine" "freq",
     Säge "saw" "freq", Dreieck "triangle" "freq", Rechteck "square" "width? freq?",
-    Rauschen "noise" "color?",
+    Rauschen "noise" "color? seed?", Wandern "wander" "rate seed?",
     // Formen und Steuern
     Integral "integral" "in start?", Verzögerung "delay" "in time", Abfall "decay" "time gate?",
     Adsr "adsr" "gate attack decay sustain release", Hüllkurve "envelope" "gate curve", Auslösen "trigger" "in curve",
-    Glätten "smooth" "in time", PegelFn "level" "in attack? decay?",
+    Glätten "smooth" "in time start?", PegelFn "level" "in attack? decay?",
     // Filter
     Tiefpass "lowpass" "in cutoff q?", Hochpass "highpass" "in cutoff q?",
     Bandpass "bandpass" "in cutoff q?", Kerbe "notch" "in cutoff q?", Allpass "allpass" "in cutoff q?",

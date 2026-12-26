@@ -47,6 +47,8 @@ pub struct Interp {
     active: RefCell<Vec<Id<musika_core::Def>>>,
     /// Länge des Behälters (Abschnitts), in dem gerade Felder gerechnet werden: `ramp` läuft darüber.
     ambient_len: RefCell<Option<Time>>,
+    /// Knotennummer der zuletzt aufgerufenen Eingebauten (Stelle im Text für Zufallsströme)
+    site: std::cell::Cell<u64>,
     /// Nummer des Abschnitts unter gleichen Quelldefinitionen im Ablauf (ab 1), solange er ausgewertet wird
     ambient_instance: RefCell<Option<i64>>,
     /// Verweise auf Definitionen im Kreis (Rückkopplung), solange sie noch gerechnet werden
@@ -62,6 +64,7 @@ impl Interp {
             cache: RefCell::new(HashMap::new()),
             active: RefCell::new(vec![]),
             ambient_len: RefCell::new(None),
+            site: std::cell::Cell::new(0),
             ambient_instance: RefCell::new(None),
             recs: RefCell::new(HashMap::new()),
         })
@@ -185,7 +188,10 @@ impl Interp {
             Expr::Call { func, args } => {
                 let a: Args = args.iter().map(|a| (a.key, Src::Node(a.value.clone(), env.clone()))).collect();
                 match &func.expr {
-                    Expr::Builtin(b) => self.builtin(*b, a, env),
+                    Expr::Builtin(b) => {
+                        self.site.set(n.id.raw());
+                        self.builtin(*b, a, env)
+                    }
                     _ => {
                         let f = self.eval(func, env)?;
                         self.apply(&f, a, env)
@@ -525,7 +531,18 @@ impl Interp {
                 };
                 Ok(mk(Au::Osc(form, f), Dim::NONE))
             }
-            B::Rauschen => Ok(mk(Au::Noise, Dim::NONE)),
+            B::Rauschen | B::Wandern => {
+                // ohne `seed` hat jede Stelle im Text ihren eigenen festen Strom (aus der Knotennummer)
+                let (seed, fixed) = match self.arg(&args, P::Saat)? {
+                    Some(v) => (v.as_f64().ok_or("seed must be a number")?.to_bits(), true),
+                    None => (self.site.get().wrapping_mul(0x9E37_79B9_7F4A_7C15), false),
+                };
+                if b == B::Rauschen {
+                    return Ok(mk(Au::Noise(seed, fixed), Dim::NONE));
+                }
+                let rate = rc(&self.need(&args, P::Rate)?)?;
+                Ok(mk(Au::Wander(rate, seed, fixed), Dim::NONE))
+            }
             B::Abfall => {
                 let t = rc(&self.need(&args, P::Zeit)?)?;
                 let g = match self.arg(&args, P::Tor)? {
@@ -543,7 +560,14 @@ impl Interp {
             }
             B::Glätten => {
                 let t = rc(&self.need(&args, P::Zeit)?)?;
-                self.fx(&self.need(&args, P::In)?, |x| Au::Smooth(x, t))
+                // ohne `start` beginnt die Glättung beim ersten Eingangswert (richtig für Steuerwerte)
+                let s0 = match self.arg(&args, P::Start)? {
+                    None => None,
+                    Some(Value::Int(i)) => Some(i as f64),
+                    Some(Value::Num(x, _)) => Some(x),
+                    Some(v) => return Err(format!("smooth: `start` expects a number, found {}", v.kind())),
+                };
+                self.fx(&self.need(&args, P::In)?, |x| Au::Smooth(x, t, s0))
             }
             B::Tiefpass | B::Hochpass | B::Bandpass | B::Kerbe => {
                 let c = rc(&self.need(&args, P::Grenze)?)?;
@@ -704,13 +728,15 @@ impl Interp {
             B::Echo => {
                 let bar = self.bar_secs()?;
                 let secs = match self.arg(&args, P::Abstand)? {
-                    Some(v) => to_secs(&v, bar)?.clamp(0.001, 10.0),
+                    Some(v) => lim(to_secs(&v, bar)?, 0.001, 10.0, "echo-gap", "An echo gap", "s"),
                     None => bar * 0.1875,
                 };
                 // Rückgabe ab 1 würde ohne Grenze aufschaukeln.
                 let fb: Rc<Au> = match self.arg(&args, P::Rückgabe)? {
                     Some(Value::Sig(g)) => Rc::new(Au::Ctl(g)),
-                    Some(v) => Rc::new(Au::Const(to_gain(&v)?.clamp(-0.99, 0.99))),
+                    Some(v) => {
+                        Rc::new(Au::Const(lim(to_gain(&v)?, -0.99, 0.99, "echo-feedback", "An echo feedback", "")))
+                    }
                     None => Rc::new(Au::Const(0.4)),
                 };
                 self.fx(&self.need(&args, P::In)?, |x| Au::Echo { x, secs, fb: fb.clone() })
@@ -759,7 +785,9 @@ impl Interp {
                 let tv = self.need(&args, P::Zeit)?;
                 // feste Zeit: Puffer genau so lang; ein Verlauf darf bis 0.5 s reichen
                 let max = match &tv {
-                    Value::Num(..) | Value::Takt(_) => to_secs(&tv, bar)?.clamp(0.0, 10.0),
+                    Value::Num(..) | Value::Takt(_) => {
+                        lim(to_secs(&tv, bar)?, 0.0, 10.0, "delay-time", "A delay time", "s")
+                    }
                     _ => 0.5,
                 };
                 let t = match &tv {
@@ -778,7 +806,7 @@ impl Interp {
                 let bar = self.bar_secs()?;
                 let secs = |v: Option<Value>, d: f64| -> R<f64> {
                     Ok(match v {
-                        Some(v) => to_secs(&v, bar)?.clamp(0.0, 0.5),
+                        Some(v) => lim(to_secs(&v, bar)?, 0.0, 0.5, "chorus-time", "A chorus time", "s"),
                         None => d,
                     })
                 };
@@ -1167,7 +1195,7 @@ impl Interp {
                             return Err("grid: division must be greater than zero".into());
                         }
                         let amount = match self.arg(&args, P::Anteil)? {
-                            Some(v) => plain_num(&v, "amount")?.clamp(0.0, 1.0),
+                            Some(v) => lim(plain_num(&v, "amount")?, 0.0, 1.0, "grid-amount", "A grid amount", ""),
                             None => 1.0,
                         };
                         let am = Ratio::new((amount * 10000.0).round() as i64, 10000);
@@ -1912,6 +1940,11 @@ fn choose(l: &ListV, n: &Value) -> R {
     }
 }
 
+/// Wert begrenzen und es einmal melden (keine stillen Grenzen).
+fn lim(v: f64, lo: f64, hi: f64, key: &str, what: &str, unit: &str) -> f64 {
+    crate::audio::limit(v, lo, hi, key, what, unit)
+}
+
 fn mk(node: Au, dim: Dim) -> Value {
     Value::Audio(AuV { node: Rc::new(node), dim })
 }
@@ -1921,9 +1954,21 @@ fn au_of(v: &Value) -> Option<AuV> {
         Value::Audio(a) => Some(a.clone()),
         Value::Int(i) => Some(AuV { node: Rc::new(Au::Const(*i as f64)), dim: Dim::NONE }),
         Value::Num(x, d) => Some(AuV { node: Rc::new(Au::Const(*x)), dim: *d }),
-        Value::Sig(s) => Some(AuV { node: Rc::new(Au::Ctl(s.clone())), dim: Dim::NONE }),
+        Value::Sig(s) => Some(AuV { node: Rc::new(Au::Ctl(s.clone())), dim: sig_dim(s) }),
         _ => None,
     }
+}
+
+/// Einheit eines Steuersignals: aus einem Probewert (der Prüfer hat sie geprüft; sie hängt nicht von der Zeit ab).
+fn sig_dim(s: &SigV) -> Dim {
+    [(0, 1), (1, 2), (1, 1), (2, 1), (4, 1)]
+        .iter()
+        .find_map(|&(n, d)| match s.at(Ratio::new(n, d))? {
+            Value::Num(_, d) => Some(d),
+            Value::Int(_) => Some(Dim::NONE),
+            _ => None,
+        })
+        .unwrap_or(Dim::NONE)
 }
 
 fn rc(v: &Value) -> R<Rc<Au>> {

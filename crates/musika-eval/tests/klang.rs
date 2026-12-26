@@ -489,3 +489,43 @@ fn sound_window_reads_a_track_and_carries_sound_over_the_bar_line() {
     let after = pk(buf[(bar * SR) as usize..(bar * SR) as usize + 2048].to_vec());
     assert!(after > 0.0, "nach der Taktgrenze stumm");
 }
+
+fn crossings(b: &[[f64; 2]]) -> usize {
+    (1..b.len()).filter(|&i| b[i - 1][0] < 0.0 && b[i][0] >= 0.0).count()
+}
+
+#[test]
+fn own_names_hide_note_names() {
+    let src = "tempo = 60\ntone(f0) = sine(f0) * 0.3\nx = tone(100 Hz)\nf1 = 200 Hz\ny = sine(f1) * 0.3\n";
+    let c = crossings(&render(src, "x", 1.0));
+    assert!((98..=101).contains(&c), "{c}");
+    let c = crossings(&render(src, "y", 1.0));
+    assert!((198..=201).contains(&c), "{c}");
+}
+
+#[test]
+fn noise_is_a_fixed_stream_per_place_in_the_text_and_wander_stays_in_range() {
+    let src =
+        "tempo = 60\na = noise\nb = noise - noise\nc = noise(0, 7)\nd = noise(0, 7) - noise(0, 7)\nw = wander(5 Hz)\n";
+    assert_eq!(render(src, "a", 0.3), render(src, "a", 0.3), "zwei Läufe bitgleich");
+    assert_eq!(render(src, "c", 0.3), render(src, "c", 0.3));
+    assert!(peak(&render(src, "b", 0.3)) > 0.5, "zwei Stellen, zwei Ströme");
+    assert!(peak(&render(src, "d", 0.3)) < 1e-12, "gleicher Startwert, gleicher Strom");
+    let w = render(src, "w", 4.0);
+    let (lo, hi) = w.iter().fold((9.0f64, -9.0f64), |(l, h), s| (l.min(s[0]), h.max(s[0])));
+    assert!(lo >= -1.0 && hi <= 1.0 && hi - lo > 0.5, "{lo} .. {hi}");
+}
+
+#[test]
+fn slow_filters_differ_and_limits_are_reported_and_smooth_can_start_at_zero() {
+    let src =
+        "tempo = 60\nlp1 = noise | lowpass(1 Hz)\nlp10 = noise | lowpass(10 Hz)\nlow = noise | lowpass(0.001 Hz)\n\
+               one = sine(100 Hz) * 0 + 1\ns_first = one | smooth(500 ms)\ns_zero = one | smooth(500 ms, start: 0)\n";
+    let (a, b) = (rms(&render(src, "lp1", 2.0)), rms(&render(src, "lp10", 2.0)));
+    assert!(a < 0.6 * b, "{a} gegen {b}");
+    musika_eval::audio::take_notes();
+    render(src, "low", 0.2);
+    assert!(musika_eval::audio::take_notes().iter().any(|n| n.contains("filter frequency")));
+    assert!(render(src, "s_first", 0.01)[10][0] > 0.9);
+    assert!(render(src, "s_zero", 0.01)[10][0] < 0.05);
+}
