@@ -178,10 +178,38 @@ Jeder Schritt ein PR mit Klangtest. Reihenfolge ist Pflicht.
 | **S6** | `integral`, Überabtastung, Typen im Verbund | Stück 7 scharf: Ausschlag beginnt bei 1, Spitze zwischen 1,5 und 2, Tonhöhe fällt wie `f`; ungedämpfter Schwinger hält seine Amplitude über 10 s auf 1 % |
 | **S7** | Abschnitt 7: scope, spectrum, Teilausdruck abhören | Bildtests |
 | **Testpunkt** | Quentin: Stücke 6 und 7 laden, Dämpfung und Spannung mit dem Regler ändern, scope und spectrum ansehen; dann einen eigenen Klang aus einem Instrument der Bibliothek ableiten | |
+| **V1 bis V4** | Abschnitt 10 (Verlässlichkeit), vor allem anderen | siehe dort |
 | **S8** | Abschnitt 6: Formen, Listen im Oszillator, Blenden mit `pick`, Gleiten | Stück 11 scharf |
 | **S9** | Tempo als Verlauf über die Songzeit (Musikzeit ist das Integral des Tempos), `pickup` | Stück 15 scharf |
 
 ## 9. Später, nicht in Stufe 7
 
-- **Stufe 8 Aufnahmen**: `recording`, `play_sample`, `chop`, gesampeltes Klavier als Bibliotheksstück; Stück 12.
+- **Stufe 8 Aufnahmen**, direkt nach S8 und vor S9 (vorgezogen, siehe Abschnitt 10): `recording`,
+  `play_sample(recording, speed: 1, decay?, tempo?)` mit `speed` als Verlauf (langsamer heißt tiefer), `chop`,
+  gesampeltes Klavier als Bibliotheksstück; Stück 12. Dazu Export: `musika render --mono`, `--bits 16|24|32f`.
 - **Danach**: `detect_pitch`, `detect_onsets`, `spectrum(recording)` (Zerlegen von Aufnahmen), Mikrofon und MIDI.
+
+## 10. Verlässlichkeit (Lehren aus dem Failsafe-Versuch, 2026-12-26)
+
+Ein anderer Thread hat mit Musika Geräusche für ein Spiel gebaut (Auswertung:
+`/mnt/project-files/failsafe-sounds/auswertung-musika.md`). Die Synthese überzeugte nicht, am besten klang eine
+verlangsamte, gefilterte echte Aufnahme. Teuer waren nicht fehlende Bausteine, sondern Stellen, an denen
+`check` grün war und der Klang falsch. Daraus drei Grundsätze und vier Schritte.
+
+**Grundsätze**
+1. **Grün heißt: klingt wie geschrieben.** Was der Prüfer annimmt, muss der Rechner rechnen können.
+2. **Nichts geschieht stillschweigend.** Begrenzt der Rechner einen Wert des Nutzers, meldet er es einmal je
+   Definition als Laufzeitmeldung (wie schon bei `delay` im Kreis).
+3. **Gleicher Text, gleiche Welle.** Zufall ist überall eine feste Funktion eines Startwerts.
+
+| Schritt | Inhalt | Abnahme |
+|---|---|---|
+| **V1 Eigene Namen schlagen Notennamen** | Eingänge, lokale Namen und Definitionen verdecken Notennamen (`f0`, `a1`, `c3`, `e2`, `b3` ...), wie eigene Definitionen die Bibliothek schlagen. Dazu ein Hinweis an der Definition: "`f0` is also the note F0 (21.8 Hz); here it means your input". Die Einfärbung zeigt den Unterschied ohnehin | `tone(f0) = sine(f0)` mit 100 Hz klingt bei 100 Hz |
+| **V2 Prüfer und Rechner stimmen überein** | Intervall + Intervall bleibt Intervall in jeder Zeitform (fest, Ereignisse, Signal), ebenso Pegel und Zeit. Der Kreuztest (`kreuz.rs`) deckt alle Rechenarten über alle Einheiten mal alle Zeitformen ab: Was der Prüfer annimmt, muss sich rechnen lassen und die geprüfte Einheit liefern | `curve(...) * 1 ht + sine(0.2 Hz) * 1 ht` rechnet |
+| **V3 Keine stillen Grenzen** | Filterfrequenzen gelten von 0,01 Hz bis knapp unter die halbe Abtastrate; außerhalb wird begrenzt und gemeldet. Alle übrigen Begrenzungen im Rechner (Güte, Rückkopplung, Stimmenzahl) einmal durchsehen und ebenso melden. `smooth(in, time, start?)`: ohne `start` beginnt es wie bisher beim ersten Eingangswert (richtig für Steuerwerte), mit `start: 0` bei null | `lowpass(1 Hz)` und `lowpass(10 Hz)` unterscheiden sich |
+| **V4 Zufall mit Startwert** | `noise(color, seed?)`: ohne `seed` hat jede Stelle im Text ihren eigenen, festen Strom (aus der Stelle und der Nummer der Stimme), `noise - noise` ist also nicht null, aber jeder Lauf gleich; gleicher `seed` gibt denselben Strom. Neu: `wander(rate: 1 Hz, seed?)`, langsamer Zufall von -1 bis 1 (Zufallswerte im Abstand `1 / rate`, kubisch verbunden) | Zwei Läufe derselben Datei sind bitgleich; `wander` bleibt in -1 bis 1 |
+
+**Zur Klangfrage.** Vermutung, nicht belegt: Echtes Material hat viele Unregelmäßigkeiten, die miteinander
+zusammenhängen (ein Ruck ändert Stärke, Farbe und Abstand zugleich). In Musika ist das ein Name, der an mehreren
+Stellen eingeht (`r = wander(3 Hz)`), kein neuer Begriff. Für realistische Geräusche ist die Aufnahme der kürzere
+Weg; deshalb rückt Stufe 8 vor S9. Ein eigener Reibungs-Baustein wird erst danach geprüft.
